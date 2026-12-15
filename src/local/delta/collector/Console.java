@@ -1,0 +1,747 @@
+package local.delta.collector;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+import java.text.SimpleDateFormat;
+import java.util.*;
+
+final class Console extends Ui {
+    final LinearLayout root, body, overlay, nav, taskHead, content;
+    final FrameLayout layers;
+    final TextView[] recipes=new TextView[4], clocks=new TextView[4], levels=new TextView[4];
+    final Button[] tabs=new Button[4];
+    TextView session, history;
+    FrameLayout idle;
+    Button run, quick;
+    LinearLayout planRow;
+    TextView planMode,planHint;
+    Button planButton;
+    boolean showingOutput;
+    final RunLog runLog;
+    LinearLayout footer, overview, strategyHost, logHost, settingsGroup;
+    final Button[] sections=new Button[3];
+    int section;
+    final HomePanel home;
+    final StrategyPanel strategy;
+
+    int active, marketLevel=2, marketDept;
+    ProfitPlan snapshot;
+    String marketError="";
+    private MarketGate.Cooldown cooldown;
+    private TextView cooldownHint;
+    boolean loading;
+    long fetched;
+    final android.os.Handler timer=new android.os.Handler(android.os.Looper.getMainLooper());
+    final Runnable tick=new Runnable(){public void run(){refresh();timer.postDelayed(this,1000);}};
+    Console(Main app){
+        super(app);
+        runLog=new RunLog(app.getSharedPreferences("run_log",0));
+        root=column();
+        app.setContentView(root);
+        layers=new FrameLayout(app);
+        root.addView(layers,new LinearLayout.LayoutParams(-1,0,1));
+        body=sheet();
+        overlay=sheet();
+        ((View)overlay.getParent()).setVisibility(View.GONE);
+        taskHead=column();
+        body.addView(taskHead);
+        content=column();
+        footer=column();
+        footer.setPadding(d(16),0,d(16),d(6));
+        root.addView(footer);
+        nav=row(root);
+        nav.setPadding(d(6),d(3),d(6),d(3));
+        home=new HomePanel(app,this);
+        strategy=new StrategyPanel(app,this);
+        if(prefs.contains("history"))prefs.edit().remove("history").apply();
+    }
+
+    private LinearLayout sheet(){
+        ScrollView scroll=new ScrollView(app);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        layers.addView(scroll,-1,-1);
+        LinearLayout container=column();
+        container.setPadding(d(16),d(12),d(16),d(12));
+        scroll.addView(container);
+        return container;
+    }
+    void buildTaskPanels(){
+        if(content.getParent()==null)body.addView(content);
+        root.setBackgroundColor(bg);
+        nav.setBackgroundColor(surface);
+        footer.setBackgroundColor(surface);
+        String[] names={"首页","任务台","收益榜","设置"};
+        for(int i=0;i<4;i++){
+            final int n=i;
+            Button button=action(nav,names[i],()->{if(n==2 || (n==1 && section==1))ensureStrategyPrices();tab(n);});
+            tabs[i]=button;
+            button.setTextSize(12);
+            button.setCompoundDrawablePadding(d(4));
+            button.setLayoutParams(new LinearLayout.LayoutParams(0,d(58),1));
+            press(button,Color.TRANSPARENT,14);
+        }
+        LinearLayout header=pageTitle(taskHead,"任务台");
+        session=label(header,"",12,muted);
+        session.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        session.setMaxWidth(d(205));
+        connectionColor=0;
+        app.frame.setBackgroundColor(Color.BLACK);
+        gap(content,12);
+        LinearLayout selectors=segmentGroup(content);
+        String[] labels={"制造总览","制造策略","日志"};
+        for(int i=0;i<3;i++){
+            final int index=i;
+            sections[i]=action(selectors,labels[i],()->showSection(index));
+        }
+        gap(content,12);
+        overview=column();content.addView(overview);
+        strategyHost=column();content.addView(strategyHost);
+        logHost=column();content.addView(logHost);
+        for(int row=0;row<2;row++){
+            LinearLayout pair=row(overview);
+            pair.setGravity(Gravity.TOP);
+            for(int k=0;k<2;k++){
+                int i=row*2+k;
+                LinearLayout card=column();
+                card.setPadding(d(13),d(11),d(10),d(11));
+                press(card,surface,16);
+                LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,-1,1);
+                size.setMargins(k*d(5),0,(1-k)*d(5),d(10));
+                pair.addView(card,size);
+                stationHeader(card,i);
+                recipes[i]=label(card,"",13,muted);
+                recipes[i].setMaxLines(2);
+                recipes[i].setEllipsize(TextUtils.TruncateAt.END);
+                gap(card,4);
+                clocks[i]=strong(card,"",19,accent);
+                clocks[i].setFontFeatureSettings("tnum");
+                card.setOnClickListener(v->showSection(1));
+            }
+        }
+        action(row(overview),"同步四站状态",this::syncStations);
+        planRow=row(footer);
+        planRow.setMinimumHeight(d(48));
+        planMode=strong(planRow,"",14,ink);
+        planHint=flex(planRow,"",11,muted);
+        planHint.setPadding(d(6),0,d(4),0);
+        planHint.setMaxLines(2);
+        planHint.setEllipsize(TextUtils.TruncateAt.END);
+        planButton=compact(planRow,"任务计划",()->new PlanPanel(this).show());
+        planButton.setCompoundDrawables(null,null,icon("up",14,accent),null);
+        planButton.setCompoundDrawablePadding(d(4));
+        LinearLayout commands=row(footer);
+        run=action(commands,"开始任务",app::startFromConsole);
+        run.setTextSize(16);
+        run.setTypeface(null,Typeface.BOLD);
+        quick=action(commands,"快捷选项",this::quickOptions);
+        quick.setTextColor(accent);
+        press(quick,tint,14);
+        LinearLayout.LayoutParams mainSize=new LinearLayout.LayoutParams(0,d(48),1.65f);
+        mainSize.rightMargin=d(10);
+        run.setLayoutParams(mainSize);
+        quick.setLayoutParams(new LinearLayout.LayoutParams(0,d(48),1));
+        renderSection(section);
+    }
+    void showSection(int index){
+        if(index==1)ensureStrategyPrices();
+        renderSection(index);
+    }
+    private void renderSection(int index){
+        section=index;
+        if(app.feedback!=null)app.feedback.refreshVisibility();
+        overview.setVisibility(index==0?View.VISIBLE:View.GONE);
+        strategyHost.setVisibility(index==1?View.VISIBLE:View.GONE);
+        logHost.setVisibility(index==2?View.VISIBLE:View.GONE);
+        for(int i=0;i<sections.length;i++)segment(sections[i],i==index);
+        if(index==0)refreshStations();
+        if(index==1)strategy.show(strategyHost);
+        if(index==2)showLogs();
+        if(app.status!=null)app.status.setVisibility(index==2?View.GONE:View.VISIBLE);
+    }
+    private void showLogs(){
+        logHost.removeAllViews();history=null;
+        LinearLayout switches=row(logHost);
+        Button liveLog=compact(switches,"运行日志",()->{showingOutput=false;showLogs();});
+        switches.addView(new View(app),d(6),1);
+        Button totals=compact(switches,"产出日志",()->{showingOutput=true;showLogs();});
+        Button inactive=showingOutput?liveLog:totals;
+        press(inactive,surface,12);inactive.setTextColor(muted);
+        gap(logHost,10);
+        if(!showingOutput){
+            history=label(logHost,"",14,ink);
+            history.setBackground(shape(surface,16));
+            history.setPadding(d(15),d(14),d(15),d(14));
+            history.setLineSpacing(d(2),1);
+            history.setTextIsSelectable(true);
+            renderHistory();return;
+        }
+        switches.addView(new View(app),new LinearLayout.LayoutParams(0,1,1));
+        Button clear=compact(switches,"清空产出日志",()->new AlertDialog.Builder(app)
+            .setTitle("清空产出日志？").setMessage("将删除四个制造站的全部产出统计。队列进度会保留。")
+            .setNegativeButton("取消",null).setPositiveButton("清空",(dialog,id)->{
+                Production.clear(prefs);showLogs();
+            }).show());
+        clear.setTextColor(danger);press(clear,Color.TRANSPARENT,12);
+        org.json.JSONObject data=Production.counts(prefs);
+        clear.setEnabled(data.length()!=0);
+        if(data.length()==0){
+            label(card(logHost),"暂无产出，脚本确认开工后会在这里累计。",14,muted);
+            clear.setAlpha(.45f);
+        }
+        for(int i=0;i<4;i++){
+            org.json.JSONObject station=data.optJSONObject(String.valueOf(i));
+            if(station==null || station.length()==0)continue;
+            LinearLayout group=card(logHost);
+            stationName(group,i);
+            ArrayList<String> keys=new ArrayList<>();
+            station.keys().forEachRemaining(keys::add);
+            Collections.sort(keys);
+            for(String name:keys){
+                divide(group,0);
+                LinearLayout line=row(group);line.setMinimumHeight(d(52));
+                ItemIcon image=new ItemIcon(this);image.bind(i,name,STATION_ICONS[i]);
+                line.addView(image,d(34),d(34));
+                flex(line,name,14,ink).setPadding(d(10),d(6),d(8),d(6));
+                strong(line,station.optLong(name)+" 次",15,accent);
+            }
+        }
+    }
+    void productionChanged(){
+        if(app.isDestroyed())return;
+        refreshStrategy();
+        if(section==2 && showingOutput)showLogs();
+    }
+    void clearRunLog(){
+        runLog.reset();
+        if(history!=null && section==2)renderHistory();
+    }
+    private void renderHistory(){
+        history.setText(runLog.styled(muted,danger));
+    }
+    void quickOptions(){
+        Dialog dialog=new Dialog(app);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel=column();panel.setPadding(d(18),d(16),d(18),d(14));panel.setBackground(shape(surface,16));
+        label(panel,"快捷选项",20,ink).setTypeface(null,Typeface.BOLD);gap(panel,10);
+        LinearLayout first=new LinearLayout(app);panel.addView(first);
+        action(first,"打开游戏",()->{dialog.dismiss();app.open();});
+        action(first,"重置配方排除记录",()->{dialog.dismiss();resetRecipeExclusions();});
+        LinearLayout second=new LinearLayout(app);panel.addView(second);
+        action(second,"异常样本采集",()->{dialog.dismiss();app.feedback.show();});
+        action(second,"登号时间",()->{dialog.dismiss();scheduleSettings();});
+        LinearLayout stopRow=new LinearLayout(app);panel.addView(stopRow);
+        action(stopRow,"关闭虚拟屏并停止游戏",()->{dialog.dismiss();app.closeGameNow();}).setTextColor(danger);
+        Switch lock=toggle(panel,"任务结束后自动锁屏",prefs.getBoolean(RoundLockPolicy.KEY,false));
+        label(panel,"每轮收菜成功后锁屏。定时上线前手机已亮屏解锁，或执行中操作了助手时跳过。",12,muted);
+        lock.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(RoundLockPolicy.KEY,on).apply());
+        dialog.setContentView(panel);Window window=dialog.getWindow();
+        window.setBackgroundDrawableResource(android.R.color.transparent);window.setGravity(Gravity.BOTTOM);
+        dialog.show();window.setLayout(-1,-2);
+    }
+    private void resetRecipeExclusions(){
+        RecipeAccess.reset(prefs);
+        refreshStations();
+        refreshStrategy();
+        Toast.makeText(app,"已重置配方排除记录",Toast.LENGTH_SHORT).show();
+    }
+    void syncStations(){app.syncStations();}
+
+    private void previewCover(){
+        idle=new FrameLayout(app);
+        TextView open=strong(null,"打开游戏",15,0xff182640);
+        open.setGravity(Gravity.CENTER);
+        open.setCompoundDrawables(icon("play",15,0xff182640),null,null,null);
+        open.setCompoundDrawablePadding(d(7));
+        open.setPadding(d(19),0,d(19),0);
+        press(open,0xf5ffffff,24);
+        FrameLayout.LayoutParams size=new FrameLayout.LayoutParams(-2,d(44),Gravity.CENTER);
+        idle.addView(open,size);
+        app.frame.addView(idle,-1,-1);
+        idle.setOnClickListener(v->{if(!app.live && !app.busy)app.open();});
+        idle.setBackground(new Landscape(delta,dark,true));
+        app.frame.setOutlineProvider(new ViewOutlineProvider(){
+            public void getOutline(View v,Outline o){
+                o.setRoundRect(0,0,v.getWidth(),v.getHeight(),app.live?0:d(radius(17)));
+            }
+        });
+        app.frame.setClipToOutline(true);
+    }
+    void finish(){
+        previewCover();
+        tab(0);
+        tick.run();
+    }
+    void changeTheme(){
+        applyPalette();
+        int scrollY=((ScrollView)overlay.getParent()).getScrollY();
+        nav.removeAllViews();footer.removeAllViews();taskHead.removeAllViews();
+        content.removeAllViews();
+        app.frame.removeView(idle);
+        history=null;
+        buildTaskPanels();
+        previewCover();
+        app.status.setTextColor(muted);
+        app.feedback.build();
+        tab(active);
+        refresh();
+        ((ScrollView)overlay.getParent()).post(()->((ScrollView)overlay.getParent()).scrollTo(0,scrollY));
+    }
+    private void chooseTheme(){
+        Dialog dialog=new Dialog(app);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel=column();
+        panel.setPadding(d(20),d(20),d(20),d(20));
+        panel.setBackground(shape(surface,22));
+        strong(panel,"外观主题",21,ink);
+        gap(panel,14);
+        for(int i=0;i<THEMES.length;i++){
+            final int index=i;
+            LinearLayout item=row(panel);
+            press(item,theme==i?tint:Color.TRANSPARENT,14);
+            item.setPadding(d(10),d(9),d(12),d(9));
+            View swatch=new View(app);
+            if(i==0){
+                GradientDrawable half=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                        new int[]{0xffdee8ff,0xffdee8ff,0xff1c2541,0xff1c2541});
+                half.setCornerRadius(d(9));
+                swatch.setBackground(half);
+            }else{
+                swatch.setBackground(new Landscape(i==3,i!=1,false));
+                swatch.setOutlineProvider(new ViewOutlineProvider(){
+                    public void getOutline(View v,Outline o){o.setRoundRect(0,0,v.getWidth(),v.getHeight(),d(9));}
+                });
+                swatch.setClipToOutline(true);
+            }
+            item.addView(swatch,d(88),d(42));
+            TextView name=flex(item,THEMES[i],16,theme==i?accent:ink);
+            name.setPadding(d(14),0,0,0);
+            if(i==theme)name.setTypeface(null,Typeface.BOLD);
+            RadioButton mark=new RadioButton(app);
+            mark.setChecked(i==theme);
+            mark.setClickable(false);
+            mark.setFocusable(false);
+            mark.setButtonTintList(android.content.res.ColorStateList.valueOf(i==theme?accent:muted));
+            item.addView(mark);
+            item.setSelected(theme==i);
+            item.setOnClickListener(v->{
+                dialog.dismiss();
+                if(index==theme)return;
+                prefs.edit().putInt("appearance",index).apply();
+                changeTheme();
+            });
+        }
+        dialog.setContentView(panel);
+        Window window=dialog.getWindow();
+        window.setBackgroundDrawableResource(android.R.color.transparent);
+        window.setGravity(Gravity.BOTTOM);
+        dialog.show();
+        window.setLayout(-1,-2);
+    }
+    private void group(String name){
+        TextView title=strong(overlay,name,13,muted);
+        title.setPadding(d(4),d(2),0,d(8));
+        settingsGroup=card(overlay);
+        settingsGroup.setPadding(d(14),d(3),d(14),d(3));
+    }
+    private void option(String symbol,String name,String desc,Runnable click){
+        if(settingsGroup.getChildCount()>0)divide(settingsGroup,42);
+        LinearLayout item=row(settingsGroup);
+        item.setPadding(0,d(10),0,d(10));
+        item.setMinimumHeight(d(54));
+        press(item,Color.TRANSPARENT,10);
+        ImageView icon=symbol(item,symbol,accent,32);
+        icon.setPadding(d(7),d(7),d(7),d(7));
+        icon.setBackground(shape(tint,10));
+        LinearLayout texts=column();
+        texts.setPadding(d(11),0,d(8),0);
+        item.addView(texts,new LinearLayout.LayoutParams(0,-2,1));
+        label(texts,name,16,ink);
+        if(!desc.isEmpty()){
+            gap(texts,2);
+            label(texts,desc,12,muted);
+        }
+        symbol(item,"right",muted,15);
+        item.setOnClickListener(v->click.run());
+    }
+    void tab(int n){
+        cooldownHint=null;
+        active=n;
+        app.updatePreviewTarget();
+        String[] icons={"home","task","chart","settings"};
+        for(int i=0;i<4;i++){
+            int color=i==n?accent:muted;
+            tabs[i].setTextColor(color);
+            tabs[i].setSelected(i==n);
+            tabs[i].setTypeface(null,i==n?Typeface.BOLD:Typeface.NORMAL);
+            tabs[i].setCompoundDrawables(null,icon(icons[i],22,color),null,null);
+        }
+        View layer=(View)overlay.getParent();layer.setVisibility(n==1?View.GONE:View.VISIBLE);
+        ((View)body.getParent()).setVisibility(n==1?View.VISIBLE:View.INVISIBLE);
+        refreshRunControl();
+        overlay.removeAllViews();((ScrollView)layer).scrollTo(0,0);
+        if(n==0)home.show(overlay);
+        if(n==1)renderSection(section);
+        if(n==2)market();
+        if(n==3){
+            pageTitle(overlay,"设置");
+            group("偏好设置");
+            option("palette","外观主题",THEMES[theme],this::chooseTheme);
+            option("phone","游戏启动入口",prefs.getString("entryLabel","选择已安装的游戏"),()->{app.chooseApp();});
+            option("sliders","制造策略","四站配方、队列模式与补料预算",()->{tab(1);showSection(1);});
+            option("clock","登号时间","上线时间与收菜后的游戏关闭时间",()->scheduleSettings());
+            group("工具与通知");
+            option("play","流程测试","延时上线，进入特勤处制造总览后结束",()->new AlertDialog.Builder(app)
+                    .setTitle("选择流程测试开始时间")
+                    .setItems(new String[]{"1 分钟后","2 分钟后","5 分钟后","10 分钟后","30 分钟后"},
+                        (dialog,index)->app.scheduleFlowTest(new int[]{1,2,5,10,30}[index]))
+                    .setNegativeButton("取消",null).show());
+            option("camera","异常样本采集","查看停止步骤、捕捉画面并导出反馈",()->app.feedback.show());
+            option("bell","消息推送",prefs.getString("hook","").isEmpty()?"本机异常通知 · Webhook 未设置":"Webhook 已设置 · 收菜完成、任务异常与满仓",this::alerts);
+            option("refresh","重置配方排除记录","换号后可重新尝试此前明确提示未解锁的配方",this::resetRecipeExclusions);
+            group("帮助与关于");
+            option("book","使用指南","快速上手与安全说明",app::reviewGuide);
+            option("info","关于","特勤处助手 0.19.14",()->new AlertDialog.Builder(app).setTitle("关于特勤处助手").setMessage("独立开发的安卓客户端。配方目录与 OCR 模型来自 MaaDeltaForce v1.0.3（MIT）。使用 Shizuku API、libsu 与 ONNX Runtime。行情来源为 moligod。").setPositiveButton("关闭",null).show());
+        }
+    }
+    void alerts(){
+        Panel panel=new Panel(this,"消息推送");
+        LinearLayout form=panel.content;
+        heading(form,"本机通知","bell");
+        gap(form,5);
+        label(form,"任务异常或仓库已满时，助手会发送本机通知。",13,muted);
+        gap(form,14);
+        divide(form,0);
+        gap(form,14);
+        strong(form,"Webhook 推送",16,ink);
+        gap(form,6);
+        label(form,"支持钉钉、飞书和通用 Webhook。每轮收菜完成后推送四站状态，异常停止时推送原因。",13,muted);
+        gap(form,12);
+        EditText field=new EditText(app);
+        field.setSingleLine(true);
+        field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        field.setHint("HTTPS Webhook 地址（选填）");
+        field.setText(prefs.getString("hook",""));
+        field.setTextSize(14);
+        field.setTextColor(ink);
+        field.setHintTextColor(muted);
+        field.setBackground(shape(soft,12));
+        field.setPadding(d(12),0,d(12),0);
+        form.addView(field,-1,d(48));
+        gap(form,7);
+        Button test=action(row(form),"发送测试通知",()->{});
+        test.setTextColor(accent);
+        press(test,tint,12);
+        gap(form,5);
+        label(form,"测试不会保存地址。清空地址并保存可关闭推送。",12,muted);
+        gap(panel.footer,14);
+        LinearLayout buttons=row(panel.footer);
+        action(buttons,"取消",panel.dialog::dismiss);
+        panel.primary(action(buttons,"保存",()->{
+            String url=field.getText().toString().trim();
+            if(!url.isEmpty() && !Webhook.valid(url)){field.setError("请输入完整的 HTTPS 地址");return;}
+            prefs.edit().putString("hook",url).apply();
+            panel.dialog.dismiss();
+            tab(3);
+        }));
+        panel.show();
+        test.setOnClickListener(v->{
+            String url=field.getText().toString().trim();
+            if(!Webhook.valid(url)){field.setError("请输入完整的 HTTPS 地址");return;}
+            test.setEnabled(false);
+            test.setText("发送中…");
+            new Thread(()->{
+                boolean ok=Webhook.send(url,Webhook.TEST);
+                app.runOnUiThread(()->{
+                    if(app.isDestroyed())return;
+                    test.setEnabled(true);
+                    test.setText("发送测试通知");
+                    Toast.makeText(app,ok?"测试通知已发送":"推送失败，请检查网络、地址和机器人安全设置",Toast.LENGTH_LONG).show();
+                });
+            },"webhook-test").start();
+        });
+    }
+    void scheduleSettings(){new TimingDialog(this).show();}
+    private void marketHeader(){
+        LinearLayout top=new LinearLayout(app);
+        top.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setMinimumHeight(d(44));
+        TextView title=flex(top,"收益榜",26,ink);
+        title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        Button refresh=compact(top,loading?"刷新中…":"刷新行情",this::loadMarket);
+        refresh.setEnabled(!loading);
+        refresh.setMinimumHeight(d(38));
+        refresh.getLayoutParams().height=ViewGroup.LayoutParams.WRAP_CONTENT;
+
+        String prefix="数据来源：";
+        SpannableString text=new SpannableString(prefix+"moligod.com ↗");
+        text.setSpan(new android.text.style.ForegroundColorSpan(accent),prefix.length(),text.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        TextView source=label(null,"",11,muted);
+        source.setText(text);
+        source.setMinimumHeight(d(36));
+        source.setGravity(Gravity.CENTER_VERTICAL);
+        source.setOnClickListener(v->{
+            try{
+                app.startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://moligod.com/crafting"))
+                        .addCategory(Intent.CATEGORY_BROWSABLE));
+            }catch(ActivityNotFoundException | SecurityException error){
+                Toast.makeText(app,"无法打开浏览器，请手动访问 moligod.com/crafting",Toast.LENGTH_LONG).show();
+            }
+        });
+        FrameLayout header=new FrameLayout(app){
+            @Override protected void onMeasure(int widthSpec,int heightSpec){
+                top.measure(widthSpec,MeasureSpec.UNSPECIFIED);
+                source.measure(MeasureSpec.UNSPECIFIED,MeasureSpec.UNSPECIFIED);
+                int offset=(int)Math.ceil(title.getPaint().measureText(title.getText().toString()))+d(10);
+                boolean inline=offset+source.getMeasuredWidth()+d(8)<=title.getMeasuredWidth();
+                FrameLayout.LayoutParams lp=(FrameLayout.LayoutParams)source.getLayoutParams();
+                lp.leftMargin=inline?offset:0;
+                lp.topMargin=inline?Math.max(0,(top.getMeasuredHeight()-source.getMeasuredHeight())/2):top.getMeasuredHeight();
+                super.onMeasure(widthSpec,heightSpec);
+            }
+        };
+        header.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        header.addView(top,-1,-2);
+        header.addView(source,-2,-2);
+        overlay.addView(header,-1,-2);
+        gap(overlay,12);
+    }
+    void market(){
+        marketHeader();
+        LinearLayout departments=segmentGroup(overlay);
+        for(int i=0;i<4;i++){
+            final int dept=i;
+            Button button=action(departments,Main.DEPT[i],()->{marketDept=dept;tab(2);});
+            segment(button,i==marketDept);
+            button.setTextSize(13);
+        }
+        gap(overlay,10);
+        LinearLayout filter=row(overlay);
+        for(int i=1;i<=3;i++){
+            final int level=i;
+            Button b=compact(filter,"Lv."+i,()->{marketLevel=level;tab(2);});
+            b.setTextColor(i==marketLevel?onAccent:muted);
+            press(b,i==marketLevel?accent:Color.TRANSPARENT,16);
+        }
+        if(snapshot!=null){
+            TextView time=flex(filter,"更新于 "+stamp(fetched).substring(6),12,muted);
+            time.setGravity(Gravity.END);
+        }
+        gap(overlay,12);
+        if(snapshot!=null && !app.market.usable(app.market.peek()))label(overlay,"历史行情，仅供参考",13,warning);
+        if(cooldown!=null){
+            cooldownHint=label(overlay,"",14,warning);
+            cooldownHint.setPadding(0,0,0,d(10));
+            refreshCooldown();
+        }
+        if(!marketError.isEmpty()){
+            label(overlay,marketError,14,warning);
+            gap(overlay,10);
+        }
+        if(snapshot==null){
+            if(marketError.isEmpty()){
+                label(overlay,loading?"正在获取行情…":"暂无行情，请点击刷新行情",14,muted).setGravity(Gravity.CENTER);
+            }
+            return;
+        }
+        LinearLayout list=card(overlay);
+        LinearLayout header=row(list);
+        flex(header,"排名    制造物品",13,muted);
+        label(header,"预计净利 / 小时",13,muted);
+        gap(list,10);
+        int rank=0;
+        for(Map.Entry<String,Double> entry:snapshot.ranking(marketDept,marketLevel).entrySet()){
+            rank++;
+            divide(list,0);
+            LinearLayout item=row(list);
+            item.setMinimumHeight(d(53));
+            TextView number=strong(null,Integer.toString(rank),13,rank<=3?accent:muted);
+            number.setGravity(Gravity.CENTER);
+            if(rank<=3)number.setBackground(shape(tint,8));
+            item.addView(number,d(26),d(26));
+            ItemIcon thumbnail=new ItemIcon(this);
+            thumbnail.bind(marketDept,entry.getKey(),STATION_ICONS[marketDept]);
+            LinearLayout.LayoutParams iconSize=new LinearLayout.LayoutParams(d(36),d(36));
+            iconSize.leftMargin=d(8);
+            item.addView(thumbnail,iconSize);
+            TextView name=flex(item,entry.getKey(),14,ink);
+            name.setPadding(d(10),d(7),d(8),d(7));
+            TextView profit=strong(item,String.format(Locale.CHINA,"%,.0f",entry.getValue()),15,rank==1?good:ink);
+            profit.setFontFeatureSettings("tnum");
+        }
+        if(rank==0)label(list,"该等级暂无收益数据",14,muted);
+    }
+    private void stationHeader(LinearLayout card,int dept){
+        LinearLayout header=row(card);
+        TextView title=flex(header,Main.DEPT[dept],14,ink);
+        title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+        stationIcon(title,dept,true);
+        title.setCompoundDrawablePadding(d(4));
+        TextView pill=levels[dept]=label(null,"",11,accent);
+        pill.setSingleLine();
+        pill.setGravity(Gravity.CENTER);
+        pill.setPadding(d(7),0,d(4),0);
+        pill.setCompoundDrawables(null,null,icon("down",13,accent),null);
+        pill.setCompoundDrawablePadding(d(2));
+        press(pill,tint,14);
+        header.addView(pill,-2,d(26));
+        pill.setOnClickListener(v->chooseLevel(dept,pill));
+        gap(card,4);
+    }
+    private void chooseLevel(int dept,View anchor){
+        if(!strategy.canEdit())return;
+        LinearLayout list=column();
+        list.setBackground(shape(surface,14));
+        list.setPadding(d(5),d(5),d(5),d(5));
+        PopupWindow menu=new PopupWindow(list,d(132),-2,true);
+        menu.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        menu.setOutsideTouchable(true);
+        menu.setElevation(d(8));
+        for(int i=1;i<=3;i++){
+            final int choice=i;
+            boolean selected=stationLevel(dept)==i;
+            TextView option=label(null,(selected?"✓  ":"    ")+"Lv."+i,14,selected?accent:ink);
+            option.setGravity(Gravity.CENTER_VERTICAL);
+            option.setPadding(d(10),0,d(10),0);
+            press(option,selected?tint:surface,10);
+            list.addView(option,-1,d(42));
+            option.setOnClickListener(v->{
+                menu.dismiss();
+                if(!strategy.canEdit())return;
+                StationLevel.choose(prefs,configuredPackage(),dept,choice);
+                refreshStations();
+                refreshStrategy();
+            });
+        }
+        menu.showAsDropDown(anchor,0,d(4),Gravity.END);
+    }
+    void ensureStrategyPrices(){
+        requestMarket(MarketGate.Trigger.DEMAND);
+    }
+    boolean stationLocked(int dept){return "未解锁".equals(prefs.getString("state"+dept,""));}
+    int stationLevel(int dept){return StationLevel.current(prefs,dept);}
+    String actualRecipe(int dept){
+        return prefs.getLong("end"+dept,0)>System.currentTimeMillis()
+                ?prefs.getString(StationStatus.itemKey(configuredPackage(),dept),""):"";
+    }
+    String configuredPackage(){
+        int slash=app.entry.indexOf('/');
+        return slash>0?app.entry.substring(0,slash):prefs.getString("pkg","");
+    }
+    String bestRecipe(int dept){
+        int level=stationLevel(dept);
+        MarketGate.Snapshot<ProfitPlan> current=app.market.peek();
+        if(!app.market.usable(current) || snapshot!=current.value)return "";
+        List<String> choices=RecipeAccess.remaining(prefs,configuredPackage(),level,dept,snapshot.ranking(dept,level).keySet());
+        return choices.isEmpty()?"":choices.get(0);
+    }
+    void refreshStrategy(){if(active==1 && section==1 && !app.isDestroyed())strategy.show(strategyHost);}
+    private void refreshCooldown(){
+        if(cooldownHint==null || cooldown==null)return;
+        String hint=app.market.countdown(cooldown);
+        if(hint.isEmpty()){
+            cooldownHint.setVisibility(View.GONE);
+            cooldownHint=null;
+            cooldown=null;
+        }else update(cooldownHint,hint);
+    }
+    void loadMarket(){requestMarket(MarketGate.Trigger.MANUAL);}
+    private int marketRequest;
+    void requestMarket(MarketGate.Trigger trigger){
+        MarketGate.Snapshot<ProfitPlan> cached=app.market.peek();
+        if(trigger==MarketGate.Trigger.DEMAND && app.market.usable(cached) && snapshot==cached.value)return;
+        int request=++marketRequest;
+        loading=true;
+        if(trigger==MarketGate.Trigger.MANUAL && active==2)tab(2);
+        app.market.request(trigger).whenComplete((result,error)->timer.post(()->{
+            if(app.isDestroyed() || request!=marketRequest)return;
+            loading=false;
+            Throwable reason=error==null?null:error.getCause()==null?error:error.getCause();
+            cooldown=reason instanceof MarketGate.Cooldown?(MarketGate.Cooldown)reason:null;
+            marketError=reason==null || cooldown!=null?"":String.valueOf(reason.getMessage());
+            if(reason!=null && trigger==MarketGate.Trigger.MANUAL && (cooldown==null || active!=2))
+                Toast.makeText(app,reason.getMessage(),Toast.LENGTH_SHORT).show();
+            displayMarket();
+        }));
+    }
+    void displayMarket(){
+        if(app.isDestroyed())return;
+        MarketGate.Snapshot<ProfitPlan> current=app.market.peek();
+        if(current!=null && snapshot!=current.value){
+            snapshot=current.value;
+            fetched=current.fetched;
+            snapshot.cacheNames(prefs);
+        }
+        if(active==2)tab(2);else refreshStrategy();
+    }
+    static String stamp(long time){return new SimpleDateFormat("MM-dd HH:mm:ss",Locale.CHINA).format(new Date(time));}
+    void log(String s){
+        if(!app.taskActive())return;
+        appendLog(s);
+    }
+    void pushFailed(int generation){
+        if(generation!=runLog.generation() || app.isDestroyed())return;
+        appendLog("消息推送失败，请检查网络和 Webhook 设置");
+        runLog.save();
+    }
+    private void appendLog(String s){
+        runLog.add(stamp(System.currentTimeMillis()),s);
+        if(history!=null && section==2)renderHistory();
+    }
+    void update(TextView text,String value){if(!value.contentEquals(text.getText()))text.setText(value);}
+    int connectionColor;
+    void refreshRunControl(){
+        boolean activeTask=app.taskActive();
+        boolean inTaskTab=active==1;
+        footer.setVisibility(inTaskTab || activeTask?View.VISIBLE:View.GONE);
+        planRow.setVisibility(inTaskTab?View.VISIBLE:View.GONE);
+        int mode=TaskPlan.mode(prefs);
+        update(planMode,TaskPlan.MODES[mode]);
+        update(planHint,mode==TaskPlan.AUTO?"按最早完工时间上线":mode==TaskPlan.TIMER?(prefs.getBoolean("taskInterval",false)?"固定间隔":"固定时刻"):"");
+        quick.setVisibility(inTaskTab?View.VISIBLE:View.GONE);
+        if(run.getTag()==null || run.isSelected()!=activeTask){
+            run.setTag(true);
+            run.setSelected(activeTask);
+            press(run,activeTask?0xffd83e50:accent,14);
+            run.setTextColor(activeTask?Color.WHITE:onAccent);
+        }
+        update(run,activeTask?"停止任务":app.busy?"任务处理中":"开始任务");
+        run.setEnabled(activeTask || app.canStartTask());
+        planButton.setEnabled(app.canStartTask());
+        planButton.setAlpha(planButton.isEnabled()?1f:.55f);
+    }
+    void refresh(){
+        int color=app.nextPass>0?accent:app.live?good:app.busy?warning:muted;
+        if(color!=connectionColor){connectionColor=color;GradientDrawable dot=shape(color,5);dot.setBounds(0,0,d(7),d(7));session.setCompoundDrawables(dot,null,null,null);session.setCompoundDrawablePadding(d(6));}
+        update(session,app.repeat && app.nextPass>0?"下次上线时间   "+stamp(app.nextPass):app.taskActive() || app.busy?"任务处理中":app.live?"虚拟屏已连接":"虚拟屏未连接");
+        refreshRunControl();
+        if(active==0)home.refresh();
+        if(active==2)refreshCooldown();
+        int visibility=app.live?View.GONE:View.VISIBLE;
+        if(idle!=null && idle.getVisibility()!=visibility){
+            idle.setVisibility(visibility);
+            app.frame.invalidateOutline();
+        }
+        if(active==1 && section==0)refreshStations();
+    }
+    private void refreshStations(){
+        String pkg=configuredPackage();
+        long now=System.currentTimeMillis();
+        for(int i=0;i<4;i++){
+            StationStatus station=new StationStatus(prefs,pkg,i,now);
+            int level=stationLevel(i);
+            String caption="Lv."+level;
+            update(levels[i],caption);
+            levels[i].setContentDescription(Main.DEPT[i]+"等级，"+caption);
+            update(recipes[i],station.item);
+            clocks[i].setTextColor(station.warning?warning:station.running?accent:muted);
+            update(clocks[i],station.status);
+        }
+    }
+}

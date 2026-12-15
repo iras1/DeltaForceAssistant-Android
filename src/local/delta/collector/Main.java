@@ -1,0 +1,1258 @@
+package local.delta.collector;
+
+import android.app.*;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.*;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import rikka.shizuku.Shizuku;
+import com.topjohnwu.superuser.Shell;
+import com.topjohnwu.superuser.ipc.RootService;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+public class Main extends Activity implements TextureView.SurfaceTextureListener {
+    static final int W=1280, H=720;
+    final ExecutorService worker=Executors.newSingleThreadExecutor();
+    LinearLayout page; FrameLayout frame; TextureView preview;
+    TextView status; String entry; FeedbackPanel feedback;
+    volatile IScreen service;
+    boolean live, busy, bound; String activePackage="", activeEntry="";
+    final Handler timer=new Handler(Looper.getMainLooper());
+    boolean repeat;
+    private TaskRun task;
+    private final ThreadLocal<TaskRun> workerTask=new ThreadLocal<>();
+    private static final class TaskRun {
+        volatile boolean cancelled;
+        boolean flowTest, inspectOnly;
+        TaskPlan timerPlan;
+        long plannedStart;
+        private Thread thread;
+        synchronized void attach(){thread=Thread.currentThread();}
+        synchronized void detach(){thread=null;}
+        synchronized void cancel(){
+            cancelled=true;
+            if(thread!=null)thread.interrupt();
+        }
+    }
+    boolean taskActive(){return task!=null;}
+    private boolean lockingForTest,unlockInFlight;
+    boolean testWaiting(){return lockingForTest || (waitingPass!=null && waitingPass.test);}
+    private GuideDialog guideDialog;
+    final AppUpdates updates=new AppUpdates(this);
+    private boolean guideFinished;
+    boolean canStartTask(){return guideFinished && !testWaiting() && !taskActive() && !busy && !serviceTransitioning() && !choosingApp;}
+    private void executeTaskWork(TaskRun run,Runnable work){
+        worker.execute(()->{
+            if(run!=null){run.attach();workerTask.set(run);}
+            try{work.run();}
+            finally{
+                if(run!=null){run.detach();workerTask.remove();Thread.interrupted();}
+            }
+        });
+    }
+    void checkTaskCancellation() throws InterruptedException {
+        TaskRun run=workerTask.get();
+        if((run!=null && run.cancelled) || Thread.currentThread().isInterrupted())
+            throw new InterruptedException("任务已停止");
+    }
+    private static java.lang.ref.WeakReference<Main> patrolActivity=new java.lang.ref.WeakReference<>(null);
+    private volatile PatrolAlarmReceiver.Pass waitingPass;
+    private boolean resumed, checkingPatrolWake, waitingForUnlock, requestedTrustedDismissal, openedPatrolWindow;
+    private final BroadcastReceiver patrolUserPresent=new BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent intent){
+            if(waitingPass!=null && waitingPass.due())
+                handlePatrolAlarm(waitingPass);
+        }
+    };
+    private final Runnable scheduledPass=()->{
+        if(waitingPass!=null)handlePatrolAlarm(waitingPass);
+    };
+    static boolean deliverPatrolAlarm(PatrolAlarmReceiver.Pass pass){
+        Main activity=patrolActivity.get();
+        if(activity==null || activity.destroying || activity.waitingPass==null
+                || !activity.waitingPass.token.equals(pass.token))return false;
+        activity.handlePatrolAlarm(activity.waitingPass);
+        return true;
+    }
+    int downX,downY; long downTime;
+    View gestureOwner;
+    final Shizuku.UserServiceArgs args=new Shizuku.UserServiceArgs(new ComponentName("local.delta.collector","local.delta.collector.ScreenService"))
+            .daemon(false).processNameSuffix("screen").version(9);
+    private enum ServiceAction { AUTHORIZE, LOAD, OPEN, CLOSE_GAME, WAKE }
+    private ServiceAction permissionAction;
+    private int permissionRequest=20;
+    private ScreenConnection connection, binding;
+    private boolean rootSelected;
+    boolean rootVerified;
+    boolean usingRoot(){return rootSelected;}
+    boolean controlAvailable(){return rootSelected || shizukuGranted();}
+    private Runnable bindTimeout;
+    private Runnable pendingGameClose;
+    private String closeAfterBind;
+    private AlertDialog appChooser;
+    private boolean openAfterBind, choosingApp, closingService, closingGame, destroying;
+    final Shizuku.OnRequestPermissionResultListener permission=(code,result)->runOnUiThread(()->{
+        if(code!=permissionRequest || permissionAction==null || destroying)return;
+        ServiceAction action=permissionAction;
+        permissionAction=null;
+        if(result==PackageManager.PERMISSION_GRANTED) {
+            if(action==ServiceAction.AUTHORIZE)authorizeService();
+            else connectService(action);
+        } else {
+            closeAfterBind=null;
+            launchFailed("Shizuku 授权未获得。");
+        }
+    });
+    private static final MarketGate.Launch marketLaunch=new MarketGate.Launch();
+    private static MarketGate<ProfitPlan> sharedMarket;
+    MarketGate<ProfitPlan> market;
+    private boolean returning, patrolLaunch;
+    private static boolean launcher(Intent intent){
+        return intent!=null && Intent.ACTION_MAIN.equals(intent.getAction()) && intent.hasCategory(Intent.CATEGORY_LAUNCHER);
+    }
+    @Override public void onCreate(Bundle b){
+        super.onCreate(b);
+        guideFinished=getPreferences(0).getBoolean(GuidePolicy.COMPLETE,false);
+        getPreferences(0).edit().remove("taskScreenSaver").remove("keepAwake").apply();
+        WakeSecret.retireWakeSwitch(getPreferences(0));
+        rootSelected=getPreferences(0).getBoolean("useRoot",false);
+        updateKeepAwake();
+        if(sharedMarket==null){
+            MarketFiles<ProfitPlan> files=new MarketFiles<>(getNoBackupFilesDir().toPath(),plan->plan.payload,ProfitPlan::new);
+            sharedMarket=new MarketGate<>(files,System::currentTimeMillis,ProfitPlan::download,
+                    Executors.newSingleThreadExecutor(r->new Thread(r,"market")));
+        }
+        market=sharedMarket;
+        desk=new Console(this);page=desk.body;
+        entry=getPreferences(0).getString("entry","");
+
+        frame=new FrameLayout(this);page.addView(frame,-1,dp(196));
+        frame.addOnLayoutChangeListener((v,l,t,r,bot,ol,ot,or,ob)->{int h=(r-l)*H/W;if(h>0 && frame.getLayoutParams().height!=h){ViewGroup.LayoutParams lp=frame.getLayoutParams();lp.height=h;frame.setLayoutParams(lp);}});
+        preview=new TextureView(this);preview.setOpaque(true);frame.addView(preview,-1,-1);preview.setSurfaceTextureListener(this);
+        expanded=new ExpandedPreview(this);
+        preview.setContentDescription("放大虚拟屏");
+        preview.setOnClickListener(v->{if(live)expanded.show();});
+        desk.buildTaskPanels();
+        status=desk.label(page,"",13,desk.muted);
+        status.setPadding(dp(2),dp(5),dp(2),dp(5));
+        HomePermissions.retireSampleTree(this);
+        feedback=new FeedbackPanel(this,desk);
+        feedback.build();
+        desk.finish();
+        if(!guideFinished){
+            guideDialog=new GuideDialog(this,true,b);
+            guideDialog.show();
+        }
+        Shizuku.addRequestPermissionResultListener(permission);
+        patrolActivity=new java.lang.ref.WeakReference<>(this);
+        IntentFilter userPresent=new IntentFilter(Intent.ACTION_USER_PRESENT);
+        userPresent.addAction(Intent.ACTION_SCREEN_ON);
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(patrolUserPresent,userPresent,Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(patrolUserPresent,userPresent);
+        desk.requestMarket(marketLaunch.created(launcher(getIntent()),b!=null));
+        if(guideFinished)primePatrolUnlock(getIntent());
+    }
+    @Override protected void onSaveInstanceState(Bundle state){
+        if(guideDialog!=null && !guideFinished)guideDialog.save(state);
+        super.onSaveInstanceState(state);
+    }
+    void reviewGuide(){
+        if(!guideFinished || (guideDialog!=null && guideDialog.isShowing()))return;
+        GuideDialog review=new GuideDialog(this,false,null);
+        guideDialog=review;
+        review.setOnDismissListener(d->{if(guideDialog==review)guideDialog=null;});
+        review.show();
+    }
+    boolean completeGuide(){
+        if(!resumed || destroying || isFinishing())return false;
+        if(!getPreferences(0).edit().putBoolean(GuidePolicy.COMPLETE,true).remove("seenGuide").commit()){
+            Toast.makeText(this,"无法保存首次设置，请重试",Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        guideFinished=true;
+        guideDialog=null;
+        desk.refreshRunControl();
+        resumePatrol();
+        return true;
+    }
+    GameFrames gameFrames;
+    ReconnectPrompt reconnect;
+    ExpandedPreview expanded;
+    private SurfaceTexture previewTarget;
+    TextureView.SurfaceTextureListener previewListener(){return this;}
+    void updatePreviewTarget(){
+        TextureView view=expanded!=null && expanded.isShowing()?expanded.texture:preview;
+        SurfaceTexture target=live && visible && desk.active==1 && view!=null && view.isAvailable()?view.getSurfaceTexture():null;
+        if(gameFrames!=null && target!=previewTarget){gameFrames.setPreview(target);previewTarget=target;previewSampleStart=0;}
+    }
+    void confirmReconnect() throws Exception {
+        checkTaskCancellation();
+        android.net.ConnectivityManager network=getSystemService(android.net.ConnectivityManager.class);
+        if(network.getActiveNetwork()==null)return;
+        if(reconnect.reserveTap()){
+            taskTap(800,495);
+            android.util.Log.i("DeltaTask","检测到游戏网络断开，已点确认重连");
+            TaskRun run=workerTask.get();
+            runOnUiThread(()->{if(!destroying && task==run)desk.log("检测到游戏网络断开，已点确认重连");});
+        }
+    }
+    boolean visible;
+    final Runnable render=new Runnable(){public void run(){
+        if(gameFrames!=null && live && visible && preview.isAvailable() && desk.active==1){
+            if(!busy && !closingGame && pendingGameClose==null && (!taskActive() || nextPass>0)){
+                if(reconnect==null)reconnect=new ReconnectPrompt(Main.this);
+                if(reconnect.visible(gameFrames.current())){
+                    TaskRun run=task;
+                    busy=true;
+                    executeTaskWork(run,()->{
+                        try{
+                            Bitmap current=taskFrame();
+                            try{if(reconnect.visible(current))confirmReconnect();}
+                            finally{current.recycle();}
+                        }catch(InterruptedException ignored){}
+                        catch(Exception error){
+                            runOnUiThread(()->{
+                                if(!destroying && task==run)launchFailed("重连失败 · "+error.getMessage());
+                            });
+                        }finally{
+                            runOnUiThread(()->{busy=false;if(!destroying)desk.refreshRunControl();});
+                        }
+                    });
+                }
+            }
+        }
+        timer.postDelayed(this,2000);
+    }};
+    private void stopPatrol(){stopService(new Intent(this,PatrolService.class));}
+    private void armPatrol(){startForegroundService(new Intent(this,PatrolService.class));}
+    @Override protected void onStart(){super.onStart();visible=true;updatePreviewTarget();timer.removeCallbacks(render);timer.post(render);}
+    @Override protected void onStop(){returning=true;visible=false;updatePreviewTarget();timer.removeCallbacks(render);super.onStop();}
+    @Override public void onConfigurationChanged(android.content.res.Configuration config){
+        super.onConfigurationChanged(config);
+        if(desk!=null && desk.theme==0)desk.changeTheme();
+    }
+    @Override protected void onResume(){
+        super.onResume();
+        if(returning && !patrolLaunch)desk.requestMarket(marketLaunch.foreground(false));
+        returning=false;
+        if(guideFinished && !patrolLaunch)updates.check(false);
+        patrolLaunch=false;
+        resumed=true;
+        if(guideDialog!=null)guideDialog.foreground(true);
+        if(guideFinished)resumePatrol();
+    }
+    private void resumePatrol(){
+        restorePatrolWait();
+        if(waitingPass!=null && !waitingPass.due() && PatrolAlarmReceiver.exactAllowed(this))
+            PatrolAlarmReceiver.arm(this,waitingPass);
+        retryPatrolWait();
+        UnlockRecorder.resumed(this);
+    }
+    @Override protected void onPause(){
+        resumed=false;
+        if(guideDialog!=null)guideDialog.foreground(false);
+        super.onPause();
+    }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        patrolLaunch=PatrolWake.ACTION_OPEN_DUE.equals(intent.getAction());
+        if(launcher(intent)){
+            returning=false;
+            desk.requestMarket(marketLaunch.foreground(true));
+        }
+        if(!guideFinished)return;
+        if(resumed){restorePatrolWait();retryPatrolWait();}
+        else primePatrolUnlock(intent);
+    }
+    Console desk; boolean startOnLaunch, sleeping; volatile boolean waitForGame;
+    long nextPass;
+    private PowerManager.WakeLock roundLock;
+    private final RoundLockPolicy lockPolicy=new RoundLockPolicy();
+    @Override public void onUserInteraction(){
+        super.onUserInteraction();
+        if(roundLock!=null)lockPolicy.interacted();
+    }
+    private final Runnable renewScreenLock=new Runnable(){
+        public void run(){
+            if(roundLock==null)return;
+            roundLock.acquire(120_000);
+            timer.postDelayed(this,60_000);
+        }
+    };
+    void updateKeepAwake(){
+        boolean keep=roundLock!=null;
+        if(keep)getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    @SuppressWarnings("deprecation")
+    private void beginRound(){beginRound(false);}
+    @SuppressWarnings("deprecation")
+    private void beginRound(boolean alreadyInUse){
+        if(roundLock!=null)return;
+        lockPolicy.start(alreadyInUse);
+        roundLock=getSystemService(PowerManager.class).newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK,"delta:activeRound");
+        roundLock.setReferenceCounted(false);
+        renewScreenLock.run();
+        updateKeepAwake();
+        progress("开始执行本轮任务 · 保持设备唤醒");
+    }
+    private void endRound(){
+        timer.removeCallbacks(renewScreenLock);
+        if(roundLock!=null && roundLock.isHeld())roundLock.release();
+        if(roundLock!=null && !destroying)progress("本轮结束 · 已释放任务常亮锁");
+        roundLock=null;
+        updateKeepAwake();
+    }
+    void progress(String message){
+        TaskRun source=workerTask.get();
+        runOnUiThread(()->{
+            if(destroying || (source!=null && task!=source))return;
+            android.util.Log.i("DeltaTask",message);
+            desk.log(message);
+        });
+    }
+    private void schedulePatrolWait(long delay,boolean test){
+        cancelPatrolWait();
+        boolean fixed=!test && task!=null && task.timerPlan!=null && !task.timerPlan.interval;
+        waitingPass=PatrolAlarmReceiver.create(this,test?"":entry,delay,test,!test && task!=null && task.flowTest,fixed);
+        if(!test)nextPass=waitingPass.wall;
+        updateKeepAwake();
+        boolean exact=PatrolAlarmReceiver.arm(this,waitingPass);
+        if(!test)progress((exact?"精确闹钟":"普通闹钟")+"已安排 · 下次上线时间 "+Console.stamp(nextPass));
+        if(!exact && !patrolFallbackReported){
+            patrolFallbackReported=true;
+            desk.log("系统精确闹钟不可用 · 息屏待机时可能延迟");
+        }
+        retryPatrolWait();
+    }
+    private boolean patrolFallbackReported;
+    private void restorePatrolWait(){
+        if(!guideFinished || waitingPass!=null || taskActive())return;
+        PatrolAlarmReceiver.Pass pass=PatrolAlarmReceiver.pending(this);
+        if(pass==null)return;
+        if(!pass.test && (entry.isEmpty() || !entry.equals(pass.entry))){
+            PatrolAlarmReceiver.cancel(this);
+            return;
+        }
+        waitingPass=pass;
+        if(!pass.test){
+            task=new TaskRun();
+            task.flowTest=pass.flowTest;
+            if(!pass.flowTest && TaskPlan.mode(getPreferences(0))==TaskPlan.TIMER)
+                task.timerPlan=new TaskPlan(getPreferences(0));
+            repeat=true;sleeping=true;nextPass=pass.wall;
+            updateKeepAwake();
+            try{armPatrol();}
+            catch(RuntimeException error){launchFailed("无法恢复循环巡检 · "+error);return;}
+            desk.log("已恢复等待中的定时巡检");
+            desk.refreshRunControl();
+        }
+        if(!pass.due() && !PatrolAlarmReceiver.exactAllowed(this))PatrolAlarmReceiver.arm(this,pass);
+    }
+    private void retryPatrolWait(){
+        timer.removeCallbacks(scheduledPass);
+        waitingForUnlock=false;
+        if(waitingPass!=null)timer.postDelayed(scheduledPass,waitingPass.remaining());
+    }
+    private void handlePatrolAlarm(PatrolAlarmReceiver.Pass pass){
+        if(!guideFinished || destroying || waitingPass==null || !waitingPass.token.equals(pass.token))return;
+        if(unlockInFlight)return;
+        if(!pass.due()){retryPatrolWait();return;}
+        if(!pass.test && (!repeat || !taskActive())){cancelPatrolWait();return;}
+        boolean firstDelivery=PatrolAlarmReceiver.wakeOnce(this,pass);
+        if(firstDelivery && !pass.test){
+            progress((pass.flowTest?"流程测试":"定时任务")+"已到时 · 检查唤醒与解锁状态");
+        }
+        if(firstDelivery)android.util.Log.i("DeltaTask","定时触发 · 屏幕就绪="+PatrolWake.isReady(this));
+        if(PatrolWake.isReady(this)){
+            if(!pass.test && (pendingGameClose!=null || closingGame || busy || serviceTransitioning())){
+                timer.removeCallbacks(scheduledPass);
+                timer.postDelayed(scheduledPass,5000);
+                return;
+            }
+            if(!pass.test){
+                if(task.timerPlan!=null)task.plannedStart=pass.wall;
+                progress("屏幕已亮，系统已解锁");
+                beginRound(PatrolAlarmReceiver.alreadyInUse(this,pass));
+            }
+            cancelPatrolWait();
+            if(pass.test){
+                String result="唤醒测试完成 · 屏幕可用，系统已解锁";
+                reportWakeTest(result);
+                return;
+            }
+            if(sleeping){sleeping=false;startOnLaunch=true;open();}
+            else if(live)collect();
+            else launchFailed("虚拟屏已断开，巡检停止");
+            return;
+        }
+        if(checkingPatrolWake || waitingForUnlock)return;
+        if(WakeSecret.automatic(getPreferences(0))){
+            unlockScheduled(pass);
+            return;
+        }
+        waitingForUnlock=true;
+        IScreen remote=service;
+        if(!requestedTrustedDismissal && remote!=null){
+            requestedTrustedDismissal=true;
+            progress("正在检查系统锁屏状态");
+            worker.execute(()->{
+                PatrolAlarmReceiver.Pass current=waitingPass;
+                if(current!=null && current.token.equals(pass.token) && remote==service){
+                    try{remote.wakeForPatrol(getPreferences(0).getBoolean("patrolUnlock",false));}
+                    catch(Exception error){android.util.Log.d("DeltaTask","Trusted keyguard dismissal unavailable",error);}
+                }
+                timer.postDelayed(()->{
+                    if(destroying || waitingPass==null || !waitingPass.token.equals(pass.token))return;
+                    waitingForUnlock=false;
+                    handlePatrolAlarm(pass);
+                },400);
+            });
+            return;
+        }
+        if(!resumed){
+            PatrolWake.notifyDue(this,pass);
+            if(!openedPatrolWindow && (firstDelivery || requestedTrustedDismissal)){
+                openedPatrolWindow=true;
+                PatrolWake.openIfLocked(this,pass);
+            }
+            return;
+        }
+        requestPatrolUnlock(pass);
+    }
+    private void primePatrolUnlock(Intent intent){
+        if(WakeSecret.automatic(getPreferences(0)))return;
+        if(intent==null || !PatrolWake.ACTION_OPEN_DUE.equals(intent.getAction()) || checkingPatrolWake ||
+                PatrolWake.isReady(this))return;
+        PatrolAlarmReceiver.Pass pass=PatrolAlarmReceiver.pending(this);
+        if(pass!=null && pass.due() && pass.token.equals(intent.getStringExtra(PatrolWake.EXTRA_PASS)))
+            requestPatrolUnlock(pass);
+    }
+    private void requestPatrolUnlock(PatrolAlarmReceiver.Pass pass){
+        checkingPatrolWake=true;
+        PatrolWake.ensureReady(this,pass,()->{
+            checkingPatrolWake=false;waitingForUnlock=false;
+            if(waitingPass!=null && waitingPass.token.equals(pass.token))handlePatrolAlarm(waitingPass);
+        },()->{
+            checkingPatrolWake=false;
+            String message=pass.test?"唤醒测试已到时 · 请完成系统解锁":"巡检已到时 · 请完成系统解锁";
+            desk.log(message);msg(message);
+        });
+    }
+    private void reportWakeTest(String result){
+        getPreferences(0).edit().putString("wakeResult",result).apply();
+        android.util.Log.i("DeltaTask",result);
+        msg(result);
+        desk.home.refresh();
+    }
+    private void wakeFailure(String message){
+        boolean test=testWaiting();
+        lockingForTest=false;
+        if(test){
+            cancelPatrolWait();
+            stopPatrol();
+            reportWakeTest(message);
+        }else launchFailed(message);
+    }
+    private void unlockScheduled(PatrolAlarmReceiver.Pass pass){
+        if(service==null){
+            if(!controlAvailable()){wakeFailure("请先在首页授权 Shizuku 或 Root");return;}
+            if(!bound)connectService(ServiceAction.WAKE);
+            return;
+        }
+        if(!PatrolAlarmReceiver.reserveUnlock(this,pass)){
+            wakeFailure("本轮解锁已尝试，已取消重复输入");return;
+        }
+        IScreen remote=service;
+        SharedPreferences prefs=getPreferences(0);
+        int method=WakeSecret.mode(prefs);
+        unlockInFlight=true;
+        progress("正在唤醒并确认系统锁屏");
+        worker.execute(()->{
+            byte[] value=null;
+            String result="未确认解锁";
+            boolean submitted=false;
+            try{
+                remote.wakeForPatrol(false);
+                if(waitingPass!=pass || remote!=service)return;
+                if(!PatrolWake.isReady(this)){
+                    value=WakeSecret.read(prefs,method);
+                    if(waitingPass!=pass || remote!=service || !WakeSecret.automatic(prefs))return;
+                    submitted=true;
+                    result=remote.submitUnlock(method,value);
+                }
+            }catch(Exception | LinkageError ignored){result="解锁配置或服务不可用，请重新设置"; }
+            finally{
+                if(value!=null)Arrays.fill(value,(byte)0);
+                final String failure=result;
+                final boolean attempted=submitted;
+                runOnUiThread(()->{
+                    if(destroying || waitingPass!=pass)return;
+                    unlockInFlight=false;
+                    if(PatrolWake.isReady(this)){
+                        handlePatrolAlarm(pass);
+                    }else{
+                        if(attempted)prefs.edit().putBoolean("patrolUnlock",false).apply();
+                        wakeFailure(failure.isEmpty()?"手机仍锁定，请手动解锁":failure);
+                    }
+                });
+            }
+        });
+    }
+    private void cancelPatrolWait(){
+        if(unlockInFlight && service!=null){
+            try{service.cancelUnlock();}catch(Exception ignored){}
+        }
+        unlockInFlight=false;
+        if(waitingPass!=null && waitingPass.test)stopPatrol();
+        timer.removeCallbacks(scheduledPass);
+        PatrolWake.cancel(this);
+        PatrolAlarmReceiver.cancel(this);
+        waitingPass=null;nextPass=0;
+        checkingPatrolWake=false;waitingForUnlock=false;requestedTrustedDismissal=false;openedPatrolWindow=false;
+    }
+    void patrolWakeSettingsChanged(){
+        if(waitingPass==null)return;
+        PatrolWake.cancel(this);
+        checkingPatrolWake=false;
+        retryPatrolWait();
+    }
+    void scheduleFlowTest(int minutes){
+        if(!canStartTask() || waitingPass!=null){msg("请先结束当前任务或定时测试");return;}
+        if(entry.isEmpty()){msg("请先在首页选择游戏启动入口");return;}
+        desk.clearRunLog();
+        task=new TaskRun();
+        task.flowTest=true;
+        repeat=true;
+        sleeping=!live || !entry.equals(activeEntry);
+        try{
+            armPatrol();
+            schedulePatrolWait(minutes*60000L,false);
+        }catch(RuntimeException error){launchFailed("无法安排流程测试 · "+error);return;}
+        String message="流程测试已安排 · "+minutes+" 分钟后上线";
+        desk.tab(1);desk.refreshRunControl();desk.log(message);msg(message);
+    }
+    void testPatrolWake(){
+        if(!canStartTask() || waitingPass!=null){msg("请先停止任务并完成当前操作");return;}
+        if(!getPreferences(0).getBoolean("patrolUnlock",false)){msg("请先开启自动解锁");return;}
+        if(!WakeSecret.automatic(getPreferences(0)) && getSystemService(KeyguardManager.class).isDeviceSecure()){
+            msg("本机设有安全锁，请先配置解锁方式");return;
+        }
+        new AlertDialog.Builder(this).setTitle("测试唤醒解锁")
+                .setMessage("手机将锁屏，约 0.5 秒后唤醒。测试期间请勿操作手机。若未成功，请手动解锁。不会打开游戏。")
+                .setNegativeButton("取消",null).setPositiveButton("开始测试",(dialog,which)->{
+                    if(!canStartTask() || waitingPass!=null)return;
+                    if(!controlAvailable()){msg("请先在首页授权 Shizuku 或 Root");return;}
+                    lockingForTest=true;
+                    if(service==null)connectService(ServiceAction.WAKE);
+                    else lockAndTest();
+                }).show();
+    }
+    private void lockAndTest(){
+        IScreen remote=service;
+        try{startForegroundService(new Intent(this,PatrolService.class).setAction("test_wake"));}
+        catch(RuntimeException e){wakeFailure("无法启动唤醒测试服务");return;}
+        getPreferences(0).edit().putString("wakeResult","正在测试唤醒解锁…").apply();
+        boolean requested=PatrolAccessibility.lockScreen();
+        worker.execute(()->{
+            boolean off=false;
+            try{
+                if(!requested && !remote.sleepScreen())throw new IOException();
+                PowerManager pm=getSystemService(PowerManager.class);
+                KeyguardManager km=getSystemService(KeyguardManager.class);
+                for(int i=0;i<40;i++){
+                    if(!pm.isInteractive() && (!km.isDeviceSecure() || km.isDeviceLocked())){off=true;break;}
+                    Thread.sleep(75);
+                }
+            }catch(Exception ignored){}
+            boolean locked=off;
+            runOnUiThread(()->{
+                if(destroying || !lockingForTest)return;
+                if(!locked){
+                    PatrolWake.wake(this);
+                    wakeFailure("未确认锁屏，请检查系统锁屏延时");return;
+                }
+                schedulePatrolWait(500,true);
+                lockingForTest=false;
+            });
+        });
+    }
+    void syncStations(){
+        if(!canStartTask()){msg("请等待当前操作结束后同步");return;}
+        if(entry.isEmpty()){msg("请先在首页选择游戏");return;}
+        cancelPendingGameClose();
+        desk.clearRunLog();
+        task=new TaskRun();
+        task.inspectOnly=true;
+        repeat=false;
+        desk.refreshRunControl();
+        beginRound();
+        if(!live || !entry.equals(activeEntry)){startOnLaunch=true;open();}
+        else collect();
+    }
+    void startFromConsole(){
+        if(taskActive()){stopFromConsole();return;}
+        if(!canStartTask()){msg("请等待当前操作结束");return;}
+        cancelPatrolWait();
+        cancelPendingGameClose();
+        TaskPlan plan=new TaskPlan(getPreferences(0));
+        if(!plan.error().isEmpty()){msg(plan.error());return;}
+        if(plan.mode==TaskPlan.TIMER && entry.isEmpty()){msg("请先在首页选择游戏启动入口");return;}
+        desk.clearRunLog();
+        task=new TaskRun();repeat=plan.mode!=TaskPlan.ONCE;
+        desk.refreshRunControl();
+        try{
+            if(repeat)armPatrol();
+            if(plan.mode==TaskPlan.TIMER){
+                task.timerPlan=plan;
+                sleeping=!live || !entry.equals(activeEntry);
+                long now=System.currentTimeMillis();
+                long target=plan.next(now,0,java.time.ZoneId.systemDefault());
+                schedulePatrolWait(target-now,false);
+                updateKeepAwake();
+                desk.refresh();
+                msg("定时任务 · 下次上线时间 "+Console.stamp(nextPass));
+                return;
+            }
+        }catch(RuntimeException e){launchFailed("无法安排任务 · "+e);return;}
+        beginRound();
+        if(!live || !entry.equals(activeEntry)){startOnLaunch=true;open();}else collect();
+    }
+    // Only normal completion enters here. Stop, failure and activity teardown never lock.
+    private void completeRound(){
+        if(task==null || roundLock==null)return;
+        long remaining=repeat && waitingPass!=null?waitingPass.remaining():Long.MAX_VALUE;
+        boolean lock=lockPolicy.shouldLock(getPreferences(0).getBoolean(RoundLockPolicy.KEY,false),
+                task.inspectOnly,task.flowTest,remaining);
+        if(repeat){
+            endRound();
+            desk.runLog.save();
+            desk.refreshRunControl();
+        }else{
+            desk.log(task.inspectOnly?"四站状态已同步":task.flowTest?"流程测试已结束":"任务已完成");
+            finishTask();
+        }
+        if(!lock || destroying || !PatrolWake.isReady(this))return;
+        IScreen remote=service;
+        boolean requested=PatrolAccessibility.lockScreen();
+        worker.execute(()->{
+            boolean confirmed=false;
+            try{
+                if(!requested && (remote==null || remote!=service || !remote.sleepScreen()))throw new IOException();
+                PowerManager pm=getSystemService(PowerManager.class);
+                KeyguardManager km=getSystemService(KeyguardManager.class);
+                for(int i=0;i<40;i++){
+                    if(!pm.isInteractive() && (!km.isDeviceSecure() || km.isDeviceLocked())){
+                        confirmed=true;break;
+                    }
+                    Thread.sleep(75);
+                }
+            }catch(Exception ignored){}
+            if(!confirmed)runOnUiThread(()->{
+                if(!destroying && roundLock==null)msg("未确认自动锁屏，请检查系统锁屏延时或巡检无障碍权限");
+            });
+        });
+    }
+    private void stopFromConsole(){
+        desk.log("任务已停止");
+        finishTask();
+        msg("任务已停止");
+    }
+    private void finishTask(){finishTask(false);}
+    private void finishTask(boolean preservingWait){
+        cancelPendingGameClose();
+        if(task!=null){task.cancel();task=null;desk.runLog.save();}
+        if(startOnLaunch){
+            if(permissionAction==ServiceAction.OPEN)permissionAction=null;
+            if(openAfterBind && binding!=null)cancelBinding();
+            openAfterBind=false;
+            startOnLaunch=false;
+            if(appChooser!=null)appChooser.dismiss();
+        }
+        repeat=false;startOnLaunch=false;sleeping=false;waitForGame=false;nextPass=0;
+        if(preservingWait){
+            timer.removeCallbacks(scheduledPass);
+            PatrolWake.cancel(this);
+        }else cancelPatrolWait();
+        endRound();
+        stopPatrol();
+        if(!destroying)desk.refreshRunControl();
+    }
+    private boolean scheduleNext(LoginTiming timing){
+        long now=System.currentTimeMillis(),first=Long.MAX_VALUE;
+        SharedPreferences prefs=getPreferences(0);
+        if(task.timerPlan!=null){
+            long next=task.timerPlan.next(now,task.plannedStart,java.time.ZoneId.systemDefault());
+            schedulePatrolWait(next-now,false);
+            return true;
+        }
+        boolean online="联机最高时薪".equals(prefs.getString("manufacturingPreset",""));
+        boolean unknown=false;
+        for(int i=0;i<DEPT.length;i++){
+            long end=prefs.getLong("end"+i,0);
+            if(end>0){
+                first=Math.min(first,end);
+                continue;
+            }
+            String recipe=prefs.getString("recipe"+i,"");
+            String state=prefs.getString("state"+i,"");
+            if(LoginTiming.needsRecheck(online,recipe,state))unknown=true;
+        }
+        if(!unknown && first==Long.MAX_VALUE){
+            String message="四站均已空闲且不再制造，巡检已结束";
+            desk.log(message);msg(message);
+            return false;
+        }
+        long delay=first==Long.MAX_VALUE?300000L:LoginTiming.delay(first-now,timing.seconds,timing.late);
+        if(unknown)delay=Math.min(delay,300000L);
+        schedulePatrolWait(delay,false);
+        return true;
+    }
+    private void cancelPendingGameClose(){
+        if(pendingGameClose!=null){
+            timer.removeCallbacks(pendingGameClose);
+            pendingGameClose=null;
+        }
+    }
+    private void closeGameAfterRound(int seconds){
+        IScreen remote=service;
+        GameFrames frames=gameFrames;
+        String component=activeEntry;
+        if(remote==null || component.isEmpty()){launchFailed("虚拟屏已断开，无法关闭游戏。");return;}
+        pendingGameClose=()->{
+            pendingGameClose=null;
+            if(!destroying && remote==service && frames==gameFrames && component.equals(activeEntry)){
+                closeGame(remote,component);
+            }
+        };
+        timer.postDelayed(pendingGameClose,seconds*1000L);
+        String message=seconds==0?"本轮已完成，正在关闭游戏":"本轮已完成，"+seconds+" 秒后关闭游戏";
+        desk.log(message);msg(message);
+        desk.refreshRunControl();
+    }
+    void closeGameNow(){
+        if(binding!=null && connection!=null)return;
+        if(destroying || closingService || closingGame || closeAfterBind!=null)return;
+        String component=live?activeEntry:entry;
+        if(component.isEmpty()){msg("请先选择要关闭的游戏。");return;}
+        finishTask();
+        if(service!=null){
+            closeGame(service,component);
+            return;
+        }
+        closeAfterBind=component;
+        if(permissionAction!=null)permissionAction=ServiceAction.CLOSE_GAME;
+        else connectService(ServiceAction.CLOSE_GAME);
+    }
+    private void closeGame(IScreen remote,String component){
+        closingGame=true;
+        msg("正在关闭游戏…");
+        desk.refreshRunControl();
+        worker.execute(()->{
+            String error;
+            boolean screenClosed;
+            try{
+                error=remote.closeScreenAndStopGame(component);
+                screenClosed=!error.startsWith("关闭虚拟屏失败") && !error.startsWith("无效启动入口");
+            }catch(Exception e){
+                error=e.toString();
+                screenClosed=false;
+            }
+            String failure=error;
+            boolean clearPreview=screenClosed;
+            runOnUiThread(()->{
+                closingGame=false;
+                if(destroying || remote!=service)return;
+                if(clearPreview)clearScreen();
+                if(failure.isEmpty()){
+                    desk.log("游戏已关闭");
+                    msg("游戏已关闭");
+                    if(taskActive()){
+                        sleeping=repeat;
+                        completeRound();
+                        if(repeat)retryPatrolWait();
+                    }
+                }else{
+                    String report="关闭游戏失败 · "+failure;
+                    if(!taskActive())desk.log(report);
+                    launchFailed(report);
+                }
+                desk.refreshRunControl();
+            });
+        });
+    }
+    int dp(float x){return Math.round(getResources().getDisplayMetrics().density*x);}
+    void msg(String s){if(destroying)return;status.setText(s);if(desk!=null && desk.active!=1)Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
+    void chooseApp(){chooseApp(false);}
+    private void chooseApp(boolean openOnSelect){
+        if(choosingApp)return;
+        if(busy || serviceTransitioning() || (taskActive() && !openOnSelect)){
+            msg("请先停止巡检并完成当前操作。");return;
+        }
+        Intent query=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        PackageManager pm=getPackageManager();
+        java.util.List<android.content.pm.ResolveInfo> apps=pm.queryIntentActivities(query,0);
+        apps.removeIf(app->getPackageName().equals(app.activityInfo.packageName));
+        apps.sort(new android.content.pm.ResolveInfo.DisplayNameComparator(pm));
+        String[] names=new String[apps.size()];
+        for(int i=0;i<names.length;i++){
+            android.content.pm.ResolveInfo app=apps.get(i);
+            names[i]=app.loadLabel(pm)+"\n"+app.activityInfo.packageName;
+        }
+        if(names.length==0){launchFailed("当前用户下没有可见的桌面应用入口。");return;}
+        choosingApp=true;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("选择本机应用").setItems(names,(ignored,i)->{
+            choosingApp=false;
+            cancelPendingGameClose();
+            android.content.pm.ActivityInfo info=apps.get(i).activityInfo;
+            entry=new ComponentName(info.packageName,info.name).flattenToString();
+            String label=apps.get(i).loadLabel(pm).toString();
+            getPreferences(0).edit().putString("entry",entry).putString("entryLabel",label).apply();
+            if(openOnSelect)open();
+            else msg("已选择 "+label+"。");
+        }).setNegativeButton(openOnSelect && taskActive()?"停止任务":"取消",null).create();
+        dialog.setOnDismissListener(ignored->{
+            appChooser=null;
+            boolean canceled=choosingApp;
+            choosingApp=false;
+            if(canceled && openOnSelect && startOnLaunch && taskActive())stopFromConsole();
+        });
+        appChooser=dialog;
+        dialog.show();
+    }
+    private static final long FRAME_WAIT_MS=15_000;
+    private static final int FRAME_RETRIES=3;
+    Bitmap taskFrame() throws Exception {
+        long started=SystemClock.elapsedRealtime();
+        for(int retry=0;retry<=FRAME_RETRIES;retry++){
+            checkTaskCancellation();
+            if(retry>0)progress("等待游戏画面超时 · 正在重新检测画面（"+retry+"/"+FRAME_RETRIES+"）");
+            Bitmap frame=waitForFrame();
+            if(frame!=null){
+                if(SystemClock.elapsedRealtime()-started>=2000)progress("已获取游戏画面 · 继续识别");
+                return frame;
+            }
+        }
+        throw new IOException("等待游戏画面超时，已重试 3 次");
+    }
+    private Bitmap waitForFrame() throws Exception {
+        long deadline=SystemClock.elapsedRealtime()+FRAME_WAIT_MS;
+        while(SystemClock.elapsedRealtime()<deadline){
+            checkTaskCancellation();
+            CompletableFuture<Bitmap> grab=new CompletableFuture<>();
+            runOnUiThread(()->{
+                if(grab.isDone())return;
+                try{
+                    if(!live || isDestroyed() || gameFrames==null)throw new IllegalStateException("虚拟屏已关闭");
+                    Bitmap frame=gameFrames.snapshot();
+                    if(!grab.complete(frame) && frame!=null)frame.recycle();
+                }catch(RuntimeException e){grab.completeExceptionally(e);}
+            });
+            Bitmap result;
+            try{result=grab.get(Math.max(1,deadline-SystemClock.elapsedRealtime()),TimeUnit.MILLISECONDS);}
+            catch(InterruptedException | TimeoutException e){
+                if(!grab.cancel(false) && !grab.isCompletedExceptionally()){
+                    Bitmap unused=grab.getNow(null);
+                    if(unused!=null)unused.recycle();
+                }
+                if(e instanceof TimeoutException)return null;
+                throw e;
+            }
+            if(result!=null)return result;
+            Thread.sleep(200);
+        }
+        return null;
+    }
+    void taskTap(int x,int y) throws Exception {
+        taskGesture(x,y,x,y,0);
+    }
+    void taskGesture(int x,int y,int endX,int endY,int duration) throws Exception {
+        IScreen remote=service;
+        checkTaskCancellation();
+        if(remote==null)throw new IOException("虚拟屏服务已断开");
+        String error=remote.gesture(x,y,endX,endY,duration);
+        checkTaskCancellation();
+        if(!error.isEmpty())throw new IOException(error);
+    }
+    void collect(){
+        if(!guideFinished)return;
+        if(reconnect==null)reconnect=new ReconnectPrompt(this);
+        boolean inspectOnly=task!=null && task.inspectOnly;
+        if(!live || busy){launchFailed("请打开游戏并回到实时预览。");return;}
+        if(!entry.equals(activeEntry)){launchFailed("请先打开当前选定的应用。");return;}
+        cancelPendingGameClose();
+        if(task==null){desk.clearRunLog();task=new TaskRun();}
+        beginRound();
+        TaskRun run=task;
+        timer.removeCallbacks(scheduledPass);busy=true;msg("正在读取游戏画面…");desk.refreshRunControl();
+        executeTaskWork(run,()->{
+            String result="";
+            boolean failed=false;
+            Bitmap stopped=null;
+            try{
+                checkTaskCancellation();
+                try(LineReader reader=new LineReader(this)){
+                    checkTaskCancellation();
+                    progress("文字识别引擎已就绪");
+                    CollectTask collector=new CollectTask(this,reader);
+                    result=collector.run(inspectOnly,run.flowTest);
+                    stopped=collector.failureFrame;
+                    failed=result.startsWith("已暂停");
+                }
+            }catch(LinkageError e){
+                android.util.Log.e("DeltaTask","任务运行库加载失败",e);
+                failed=true;
+                result="文字识别运行库加载失败，请检查安装包是否完整并与手机架构兼容";
+            }catch(Exception e){
+                if(!run.cancelled){
+                    result=e.getMessage()==null?e.toString():e.getMessage();
+                    failed=true;
+                }
+            }
+            final String report=result;
+            final boolean error=failed;
+            final Bitmap stoppedFrame=stopped;
+            runOnUiThread(()->{
+                busy=false;
+                if(destroying)return;
+                if(task!=run){desk.refreshRunControl();return;}
+                if(error){feedback.failure(report,desk.runLog.text(),stoppedFrame);launchFailed(report);return;}
+                android.util.Log.i("DeltaTask",report);
+                desk.log(report);msg(report);
+                LoginTiming timing=new LoginTiming(getPreferences(0));
+                boolean continuePatrol;
+                try{continuePatrol=!inspectOnly && !run.flowTest && repeat && scheduleNext(timing);}
+                catch(RuntimeException e){launchFailed("无法安排下一轮 · "+e.getMessage());return;}
+                repeat=continuePatrol;
+                if(!inspectOnly && !run.flowTest)PatrolService.roundCompleted(this);
+                if(inspectOnly)msg("四站状态已同步");
+                if(!inspectOnly && timing.autoClose && LoginTiming.canClose(timing.closeSeconds,
+                        continuePatrol?nextPass-System.currentTimeMillis():Long.MAX_VALUE)){
+                    closeGameAfterRound(timing.closeSeconds);
+                }else{
+                    if(continuePatrol && timing.autoClose)progress("下一轮即将开始，保留游戏和虚拟屏");
+                    completeRound();
+                }
+            });
+        });
+    }
+    static final String[] DEPT={"技术中心","工作台","制药台","防具台"};
+    void launchFailed(String text){
+        if(testWaiting()){wakeFailure(text);return;}
+        if(taskActive()){
+            String report=text.startsWith("已暂停")?text:"已暂停："+text;
+            desk.log(report);
+            finishTask();
+            android.util.Log.w("DeltaTask",report);
+            msg(report);PatrolService.problem(this,report);
+        }else msg(text);
+    }
+    boolean serviceTransitioning(){return permissionAction!=null || binding!=null || closingService || closingGame;}
+    boolean shizukuRunning(){
+        try{return Shizuku.pingBinder();}catch(RuntimeException e){return false;}
+    }
+    boolean shizukuGranted(){
+        try{return shizukuRunning() && Shizuku.checkSelfPermission()==PackageManager.PERMISSION_GRANTED;}
+        catch(RuntimeException e){return false;}
+    }
+    void authorizeService(){selectControl(false);}
+    void authorizeRoot(){selectControl(true);}
+    private void selectControl(boolean root){
+        if(!canStartTask() || UnlockRecorder.recording() || pendingGameClose!=null){
+            msg("请先完成当前任务或录制。");return;
+        }
+        if(live){msg("切换授权方式前，请先关闭虚拟屏服务。");return;}
+        connectService(ServiceAction.AUTHORIZE,root);
+    }
+    void loadScreenService(){connectService(ServiceAction.LOAD);}
+    void bindWakeService(){connectService(ServiceAction.WAKE);}
+    void open(){
+        if(!guideFinished)return;
+        if(taskActive() && !startOnLaunch){msg("请先停止任务。");return;}
+        if(busy || closingGame){msg("请等待当前操作完成。");return;}
+        cancelPendingGameClose();
+        if(entry.isEmpty()){chooseApp(true);return;}
+        connectService(ServiceAction.OPEN);
+    }
+    private void connectService(ServiceAction action){connectService(action,rootSelected);}
+    private void connectService(ServiceAction action,boolean root){
+        if(destroying || closingService || closingGame || (binding!=null && connection!=null)
+                || (action!=ServiceAction.CLOSE_GAME && (busy || choosingApp)) || permissionAction!=null)return;
+        if(action!=ServiceAction.WAKE && taskActive() && (action!=ServiceAction.OPEN || !startOnLaunch)){
+            msg("请先停止任务。");return;
+        }
+        try{
+            if(!root && !shizukuRunning()){closeAfterBind=null;launchFailed("请启动 Shizuku 13，或在首页选择 Root。");return;}
+            if(!root && !shizukuGranted()){
+                if(Shizuku.shouldShowRequestPermissionRationale()){
+                    closeAfterBind=null;
+                    launchFailed("请在 Shizuku 的应用管理中允许特勤处助手。");return;
+                }
+                permissionAction=action;Shizuku.requestPermission(++permissionRequest);return;
+            }
+            if(action==ServiceAction.AUTHORIZE && !root && connection==null){
+                saveControl(false);msg("已获得 Shizuku 授权。");return;
+            }
+            if(service!=null && action!=ServiceAction.AUTHORIZE){
+                if(action==ServiceAction.CLOSE_GAME)closeBoundGame();
+                else if(action==ServiceAction.OPEN)launch();
+                return;
+            }
+            if(action==ServiceAction.CLOSE_GAME)openAfterBind=false;
+            openAfterBind|=action==ServiceAction.OPEN;
+            if(binding!=null)return;
+            ScreenConnection pending=new ScreenConnection(root);
+            binding=pending;
+            bound=true;
+            bindTimeout=()->bindingFailed(pending,root?"Root 服务连接超时，请检查授权后重试。":"虚拟屏服务连接超时，请重新加载。");
+            timer.postDelayed(bindTimeout,root?32000:15000);
+            msg(root?"正在请求 Root 并连接服务…":"正在连接虚拟屏服务…");
+            if(root)pending.requestRoot();
+            else Shizuku.bindUserService(args,pending);
+        }catch(Exception e){
+            permissionAction=null;
+            closeAfterBind=null;
+            if(binding!=null)bindingFailed(binding,"服务连接失败 · "+e);
+            else launchFailed("服务启动失败 · "+e);
+        }
+    }
+    private void saveControl(boolean root){
+        rootSelected=root;
+        rootVerified=root;
+        getPreferences(0).edit().putBoolean("useRoot",root).apply();
+    }
+    // Keep the idle service available until the replacement binder is ready.
+    private final class ScreenConnection implements ServiceConnection {
+        final boolean root;
+        boolean released;
+        ScreenConnection(boolean root){this.root=root;}
+        void requestRoot(){
+            Shell.EXECUTOR.execute(()->{
+                try{
+                    Shell shell=Shell.Builder.create().setContext(getApplicationContext()).setTimeout(24).build("su");
+                    if(!shell.isRoot()){shell.close();throw new IOException();}
+                    runOnUiThread(()->bindRoot(shell));
+                }catch(Exception | LinkageError e){
+                    android.util.Log.w("DeltaControl","Root permission: "+e.getClass().getSimpleName());
+                    runOnUiThread(()->bindingFailed(this,"未获得 Root，请在超级用户管理器中允许特勤处助手。"));
+                }
+            });
+        }
+        void bindRoot(Shell shell){
+            Shell.Task start=null;
+            try{
+                if(binding==this && !destroying)
+                    start=RootService.bindOrTask(new Intent(Main.this,RootScreenService.class),getMainExecutor(),this);
+            }catch(RuntimeException | LinkageError e){bindingFailed(this,"Root 服务初始化失败。");}
+            Shell.Task task=start;
+            Shell.EXECUTOR.execute(()->{
+                try(Shell session=shell){
+                    if(task!=null){
+                        session.execTask(task);
+                        // Wait for the shell to consume the bootstrap before closing it.
+                        session.newJob().add("true").exec();
+                    }
+                }
+                catch(Exception | LinkageError e){
+                    runOnUiThread(()->{if(binding==this)bindingFailed(this,"Root 服务启动失败。");});
+                }
+            });
+        }
+        void release(){
+            if(released)return;
+            released=true;
+            try{
+                if(root)RootService.unbind(this);
+                else Shizuku.unbindUserService(args,this,true);
+            }catch(RuntimeException ignored){}
+        }
+        @Override public void onServiceConnected(ComponentName name,IBinder binder){
+            runOnUiThread(()->{
+                if(binding!=this || destroying){
+                    if(connection!=this && root){try{RootService.unbind(this);}catch(RuntimeException ignored){}}
+                    return;
+                }
+                IScreen next=IScreen.Stub.asInterface(binder);
+                if(next==null || !binder.isBinderAlive()){bindingFailed(this,"虚拟屏服务未返回连接。");return;}
+                cancelBindTimeout();
+                ScreenConnection previous=connection;
+                binding=null;connection=this;service=next;
+                saveControl(root);
+                if(previous!=null)previous.release();
+                boolean shouldOpen=openAfterBind;
+                openAfterBind=false;
+                if(lockingForTest)lockAndTest();
+                else if(waitingPass!=null && waitingPass.due())handlePatrolAlarm(waitingPass);
+                else if(closeAfterBind!=null)closeBoundGame();
+                else if(shouldOpen)launch();
+                else msg((root?"Root":"Shizuku")+" 已授权，虚拟屏服务已加载。");
+            });
+        }
+        @Override public void onServiceDisconnected(ComponentName name){
+            runOnUiThread(()->bindingFailed(this,"虚拟屏服务已断开，可重新加载。"));
+        }
+    }
+    private void cancelBinding(){
+        cancelBindTimeout();
+        ScreenConnection pending=binding;
+        binding=null;bound=connection!=null;openAfterBind=false;
+        if(pending!=null)pending.release();
+    }
+    private void closeBoundGame(){
+        String component=closeAfterBind;
+        closeAfterBind=null;
+        if(component!=null)closeGame(service,component);
+    }
+    private void cancelBindTimeout(){
+        if(bindTimeout!=null){timer.removeCallbacks(bindTimeout);bindTimeout=null;}
+    }
+    private ScreenConnection detachScreenService(){
+        cancelPendingGameClose();
+        cancelBinding();
+        ScreenConnection previous=connection;
+        connection=null;service=null;bound=false;openAfterBind=false;closeAfterBind=null;
+        clearScreen();
+        return previous;
+    }
+    private void clearScreen(){
+        live=false;activePackage="";activeEntry="";
+        if(expanded!=null)expanded.dismiss();
+        if(gameFrames!=null){gameFrames.close();gameFrames=null;}previewTarget=null;
+    }
+    private void bindingFailed(ScreenConnection failed,String message){
+        if(destroying || (failed!=binding && failed!=connection))return;
+        if(failed.root)rootVerified=false;
+        if(failed==binding){cancelBinding();closeAfterBind=null;}
+        else {detachScreenService();failed.release();}
+        launchFailed(message);
+    }
+    void closeScreenService(){
+        if(destroying || closingService || closingGame)return;
+        if(taskActive()){msg("请先停止任务。");return;}
+        if(busy){msg("请先完成当前操作。");return;}
+        if(connection==null)return;
+        startOnLaunch=false;repeat=false;sleeping=false;waitForGame=false;nextPass=0;
+        cancelPatrolWait();stopPatrol();
+        IScreen remote=service;
+        ScreenConnection previous=detachScreenService();
+        closingService=true;
+        msg("正在关闭虚拟屏服务…");
+        worker.execute(()->{
+            Exception closeError=null;
+            try{if(remote!=null)remote.closeScreen();}catch(Exception e){closeError=e;}
+            if(!previous.root)previous.release();
+            String result=closeError==null?"虚拟屏服务已关闭。":"关闭服务失败 · "+closeError;
+            runOnUiThread(()->{if(previous.root)previous.release();closingService=false;msg(result);});
+        });
+    }
+    void launch(){
+        if(!guideFinished)return;
+        if(busy || service==null)return;
+        String component=entry;
+        ComponentName targetApp=ComponentName.unflattenFromString(component);
+        Intent launcher=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(targetApp);
+        if(targetApp==null || launcher.resolveActivity(getPackageManager())==null){
+            chooseApp(true);return;
+        }
+        String name=targetApp.getPackageName();
+        GameFrames incoming;
+        try{incoming=new GameFrames();}
+        catch(RuntimeException e){launchFailed("无法初始化游戏画面 · "+e);return;}
+        boolean wasLive=live;
+        live=false;busy=true;
+        TaskRun run=task;
+        GameFrames previous=gameFrames;
+        if(previous!=null)previous.setPreview(null);
+        previewTarget=null;gameFrames=incoming;
+        Surface target=incoming.surface();IScreen remote=service;
+        msg("正在启动 1280×720 虚拟屏…");
+        if(startOnLaunch)progress("正在创建虚拟屏并启动游戏");
+        executeTaskWork(run,()->{
+            String result=null;
+            try{checkTaskCancellation();result=remote.launch(target,component);}
+            catch(InterruptedException ignored){}
+            catch(Exception e){result=e.toString();}
+            final String err=result;
+            runOnUiThread(()->{
+                busy=false;
+                if(destroying || remote!=service){if(previous!=null)previous.close();return;}
+                desk.refreshRunControl();
+                if(err==null){
+                    incoming.close();gameFrames=previous;live=wasLive;
+                    updatePreviewTarget();
+                    return;
+                }
+                if(previous!=null)previous.close();
+                if(!err.isEmpty()){
+                    incoming.close();gameFrames=null;activePackage="";activeEntry="";
+                    if(task==run)launchFailed(err);
+                    return;
+                }
+                live=true;activePackage=name;activeEntry=component;getPreferences(0).edit().putString("pkg",name).apply();
+                updatePreviewTarget();
+                if(task!=run)return;
+                msg("轻点预览放大后操作游戏。");
+                if(startOnLaunch){
+                    progress("虚拟屏已连接 · 等待游戏画面");
+                    startOnLaunch=false;waitForGame=true;collect();
+                }
+            });});
+    }
+    boolean touch(View view,MotionEvent e){
+        if(busy || !live || closingGame){
+            gestureOwner=null;
+            view.getParent().requestDisallowInterceptTouchEvent(false);
+            return true;
+        }
+        if(e.getActionMasked()!=MotionEvent.ACTION_DOWN && gestureOwner!=view)return true;
+        int x=Math.max(0,Math.min(W-1,(int)(e.getX()*W/view.getWidth()))),y=Math.max(0,Math.min(H-1,(int)(e.getY()*H/view.getHeight())));
+        switch(e.getActionMasked()){
+        case MotionEvent.ACTION_DOWN: gestureOwner=view;downX=x;downY=y;downTime=e.getEventTime();view.getParent().requestDisallowInterceptTouchEvent(true);return true;
+        case MotionEvent.ACTION_CANCEL: gestureOwner=null;view.getParent().requestDisallowInterceptTouchEvent(false);return true;
+        case MotionEvent.ACTION_UP:
+            gestureOwner=null;
+            view.getParent().requestDisallowInterceptTouchEvent(false);
+            {
+                int sx=downX,sy=downY;int ms=(int)Math.min(2000,e.getEventTime()-downTime);
+                int duration=Math.abs(x-sx)+Math.abs(y-sy)<8 && ms<400?0:Math.max(80,ms);IScreen remote=service;
+                if(remote!=null){busy=true;worker.execute(()->{String err;try{err=remote.gesture(sx,sy,x,y,duration);}catch(Exception ex){err=ex.toString();}final String result=err;runOnUiThread(()->{busy=false;if(!result.isEmpty())msg(result);});});}
+            }return true;
+        default:return true;}
+    }
+    @Override protected void onActivityResult(int code,int res,Intent intent){
+        super.onActivityResult(code,res,intent);
+        if(feedback!=null)feedback.onResult(code,res,intent);
+    }
+    public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){t.setDefaultBufferSize(W,H);updatePreviewTarget();}
+    public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){t.setDefaultBufferSize(W,H);updatePreviewTarget();}
+    public boolean onSurfaceTextureDestroyed(SurfaceTexture t){if(t==previewTarget){if(gameFrames!=null)gameFrames.setPreview(null);previewTarget=null;}return true;}
+    private long previewSampleStart;
+    private int previewUpdates;
+    public void onSurfaceTextureUpdated(SurfaceTexture t){
+        if(t!=previewTarget || !android.util.Log.isLoggable("DeltaPreview",android.util.Log.DEBUG))return;
+        long now=SystemClock.elapsedRealtime();
+        if(previewSampleStart==0){previewSampleStart=now;previewUpdates=0;return;}
+        previewUpdates++;
+        if(now-previewSampleStart>=5000){
+            android.util.Log.d("DeltaPreview",(expanded.isShowing()?"fullscreen ":"inline ")
+                    +Math.round(previewUpdates*1000f/(now-previewSampleStart))+" fps");
+            previewSampleStart=now;previewUpdates=0;
+        }
+    }
+    @Override protected void onDestroy(){
+        destroying=true;
+        if(guideDialog!=null)guideDialog.dismiss();
+        unregisterReceiver(patrolUserPresent);
+        if(patrolActivity.get()==this)patrolActivity.clear();
+        finishTask(isChangingConfigurations() && waitingPass!=null);timer.removeCallbacks(render);
+        desk.timer.removeCallbacks(desk.tick);
+        Shizuku.removeRequestPermissionResultListener(permission);
+        ScreenConnection previous=detachScreenService();
+        if(previous!=null)previous.release();
+        worker.shutdown();super.onDestroy();
+    }
+}

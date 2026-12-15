@@ -1,0 +1,7 @@
+# Build inputs must survive a Windows checkout without conversion.
+* -text
+*.md text eol=lf
+*.yml text eol=lf
+assets/** -text
+*.onnx binary
+*.png binary

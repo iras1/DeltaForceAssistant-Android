@@ -1,0 +1,4 @@
+<resources>
+    <string name="access_name">特勤处助手 · 巡检锁屏</string>
+    <string name="access_description">用于测试唤醒及你开启的任务结束后自动锁屏。此服务不读取屏幕内容。</string>
+</resources>

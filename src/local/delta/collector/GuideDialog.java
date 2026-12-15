@@ -1,0 +1,255 @@
+package local.delta.collector;
+
+import android.app.Dialog;
+import android.content.*;
+import android.content.pm.*;
+import android.graphics.*;
+import android.graphics.drawable.ColorDrawable;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+import java.util.*;
+
+final class GuideDialog extends Dialog {
+    private final Main app;
+    private final Console ui;
+    private final GuidePolicy clock;
+    private final boolean first;
+    private boolean reading,agreed,foreground,focused;
+    private String selection;
+    private CheckBox consent;
+    private Button next;
+    private TextView countdown;
+    private LinearLayout body;
+    private Bitmap picture;
+    private Dialog viewer;
+    private final Runnable tick=this::updateClock;
+
+    GuideDialog(Main app,boolean first,Bundle saved){
+        super(app);
+        this.app=app;
+        this.ui=app.desk;
+        this.first=first;
+        clock=new GuidePolicy(saved==null?0:saved.getLong("guideVisible"));
+        agreed=!first || (saved!=null && saved.getBoolean("guideNext"));
+        reading=!agreed;
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        setCancelable(!first);
+        setCanceledOnTouchOutside(!first);
+        getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        getWindow().setGravity(Gravity.CENTER);
+        if(first && agreed)selection=selectGame();
+        render();
+    }
+    private int dp(int value){return ui.d(value);}
+    void save(Bundle state){
+        if(!first)return;
+        state.putLong("guideVisible",clock.elapsed(SystemClock.elapsedRealtime()));
+        state.putBoolean("guideNext",agreed);
+    }
+    @Override public void show(){
+        super.show();
+        int width=app.getWindowManager().getCurrentWindowMetrics().getBounds().width();
+        getWindow().setLayout(Math.min(dp(460),width-dp(24)),ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+    @Override public void onWindowFocusChanged(boolean hasFocus){
+        super.onWindowFocusChanged(hasFocus);
+        focused=hasFocus;
+        visibility();
+    }
+    void foreground(boolean value){foreground=value;visibility();}
+    private void visibility(){
+        clock.visible(SystemClock.elapsedRealtime(),first && !agreed && foreground && focused && isShowing());
+        updateClock();
+    }
+    private void updateClock(){
+        ui.timer.removeCallbacks(tick);
+        if(!first || agreed || !foreground || !focused || !isShowing())return;
+        long now=SystemClock.elapsedRealtime();
+        int left=clock.seconds(now);
+        consent.setEnabled(left==0);
+        next.setEnabled(clock.allow(now,consent.isChecked()));
+        next.setAlpha(next.isEnabled()?1f:.45f);
+        countdown.setVisibility(left==0?View.GONE:View.VISIBLE);
+        if(left>0){
+            countdown.setText("请阅读风险提示，"+left+" 秒后可勾选");
+            ui.timer.postDelayed(tick,1000-clock.elapsed(now)%1000);
+        }
+    }
+    @Override public void dismiss(){
+        ui.timer.removeCallbacks(tick);
+        if(viewer!=null)viewer.dismiss();
+        super.dismiss();
+    }
+    private Button action(LinearLayout row,String label,boolean primary,Runnable click){
+        Button button=ui.action(row,label,click);
+        button.setSingleLine(false);
+        button.setEllipsize(null);
+        button.setPadding(dp(6),dp(10),dp(6),dp(10));
+        button.setMinimumHeight(dp(46));
+        button.getLayoutParams().height=ViewGroup.LayoutParams.WRAP_CONTENT;
+        if(primary){
+            ui.press(button,ui.accent,12);
+            button.setTextColor(ui.onAccent);
+        }
+        return button;
+    }
+    private void render(){
+        LinearLayout panel=ui.column();
+        panel.setBackground(ui.shape(ui.surface,22));
+        panel.setPadding(dp(16),dp(16),dp(16),dp(12));
+        ScrollView scroll=new ScrollView(app);
+        body=ui.column();
+        body.setPadding(dp(3),0,dp(3),dp(10));
+        scroll.addView(body,-1,-2);
+        panel.addView(scroll,new LinearLayout.LayoutParams(-1,-2,1));
+        LinearLayout head=ui.row(body);
+        ImageView badge=new ImageView(app);
+        badge.setImageDrawable(app.getApplicationInfo().loadIcon(app.getPackageManager()));
+        head.addView(badge,dp(44),dp(44));
+        LinearLayout titles=ui.column();
+        titles.setPadding(dp(12),0,0,0);
+        head.addView(titles,new LinearLayout.LayoutParams(0,-2,1));
+        ui.strong(titles,reading?"使用前请阅读":"快速使用指南",21,ui.ink);
+        ui.gap(titles,3);
+        ui.label(titles,first && !agreed?"特勤处助手  ·  1 / 2":first && !reading?"特勤处助手  ·  2 / 2":"特勤处助手",12,ui.muted);
+        ui.gap(body,16);
+        if(reading)risks();else instructions();
+        ui.gap(panel,6);
+        LinearLayout footer=ui.row(panel);
+        if(!agreed){
+            action(footer,"拒绝并退出",false,()->{dismiss();app.finishAndRemoveTask();});
+            next=action(footer,"下一步",true,()->{
+                if(!clock.allow(SystemClock.elapsedRealtime(),consent.isChecked()))return;
+                agreed=true;
+                selection=selectGame();
+                reading=false;
+                render();
+                visibility();
+            });
+            next.setEnabled(false);
+            next.setAlpha(.45f);
+            consent.setOnCheckedChangeListener((box,checked)->updateClock());
+        }else if(reading){
+            action(footer,"返回指南",true,()->{reading=false;render();});
+        }else{
+            action(footer,"安全说明",false,()->{reading=true;render();});
+            action(footer,"完成",true,()->{
+                if(first && !app.completeGuide())return;
+                dismiss();
+            });
+        }
+        setContentView(panel);
+    }
+    private void paragraph(LinearLayout parent,String text,int color){
+        TextView line=ui.label(parent,text,14,color);
+        line.setLineSpacing(dp(3),1);
+    }
+    private void risks(){
+        LinearLayout box=ui.column();
+        box.setBackground(ui.shape(ui.dark?0xff372d20:0xfffff4dd,15));
+        box.setPadding(dp(14),dp(14),dp(14),dp(14));
+        body.addView(box,-1,-2);
+        int color=ui.dark?0xffffdfa0:0xff774906;
+        ui.leading(ui.strong(box,"账号与授权风险",16,color),"shield",18,color);
+        ui.gap(box,9);
+        paragraph(box,"特勤处助手是第三方非官方工具。它在本机虚拟屏中运行游戏，识别画面并模拟点击和滑动。",color);
+        ui.gap(box,10);
+        paragraph(box,"自动化操作可能违反游戏规则。账号可能进入观察期、受到限制，甚至被封禁。具体处理以游戏方为准。",color);
+        ui.gap(box,10);
+        paragraph(box,"误识别或自动补料可能消耗材料和哈夫币。请先核对配方，并为每个制造站设置预算。",color);
+        ui.gap(box,10);
+        paragraph(box,"Shizuku 和 Root 都涉及敏感系统权限，请只授权可信版本。自动解锁可能让旁人看到隐私或操作手机，建议保持关闭。",color);
+        if(agreed)return;
+        ui.gap(body,12);
+        consent=new CheckBox(app);
+        consent.setEnabled(false);
+        consent.setChecked(false);
+        consent.setSaveEnabled(false);
+        consent.setSingleLine(false);
+        consent.setTextSize(14);
+        consent.setTextColor(ui.ink);
+        consent.setText("我已仔细阅读并理解以上风险，自愿使用并承担相应后果。");
+        consent.setPadding(dp(6),dp(10),dp(10),dp(10));
+        consent.setBackground(ui.shape(ui.soft,12));
+        body.addView(consent,-1,-2);
+        ui.gap(body,6);
+        countdown=ui.label(body,"请阅读风险提示，5 秒后可勾选",13,ui.muted);
+    }
+    private void step(String title,String detail){
+        ui.strong(body,title,16,ui.accent);
+        ui.gap(body,5);
+        paragraph(body,detail,ui.ink);
+        ui.gap(body,15);
+    }
+    private void instructions(){
+        String status=selection==null?"请在首页核对游戏，必要时点「选择本机应用」切换。":selection;
+        step("01   确认游戏与登录",status+" 首次使用请自行完成登录和验证。托管前，请确认游戏能自动登录。\n\n请确保从启动游戏到进入特勤处的过程中，没有回归奖励、回归任务等特殊弹窗。助手暂不支持处理这类弹窗。");
+        step("02   加载服务并打开游戏","在首页选择 Shizuku 或 Root，完成授权并点「加载所有服务」。从助手打开游戏，进入任务台。");
+        step("03   手动进入特勤处并同步四站","首次运行时，建议点击下图上方红框中的任务台预览区进入全屏，手动完整操作一遍从游戏启动到进入特勤处的流程，再用手机的返回操作退出全屏。\n\n随后点击下方红框中的「同步四站状态」，对照游戏核对各站的等级、产物和剩余时间。");
+        image();
+        step("04   设置预算，试跑一次","在「制造策略」选择配方，为各站设置补料预算。预算设为 0 可禁止该站自动购买材料。建议先选「仅执行一次」，在旁观察整轮操作，再启用托管。");
+    }
+    private void image(){
+        if(picture==null){
+            try(InputStream in=app.getAssets().open("guide_task.jpg")){
+                picture=BitmapFactory.decodeStream(in);
+            }catch(IOException ignored){}
+        }
+        if(picture==null){ui.label(body,"示意图加载失败，请查看任务台上方预览区和下方同步按钮。",14,ui.warning);return;}
+        ImageView preview=new ImageView(app);
+        preview.setImageBitmap(picture);
+        preview.setAdjustViewBounds(true);
+        preview.setMaxHeight(dp(340));
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview.setContentDescription("任务台全屏预览区与同步四站状态，点击放大");
+        preview.setOnClickListener(v->zoom());
+        body.addView(preview,-1,-2);
+        ui.label(body,"点击图片放大",12,ui.accent).setGravity(Gravity.CENTER);
+        ui.gap(body,16);
+    }
+    private void zoom(){
+        viewer=new Dialog(app,android.R.style.Theme_Material_NoActionBar_Fullscreen);
+        ImageView large=new ImageView(app);
+        large.setImageBitmap(picture);
+        large.setAdjustViewBounds(true);
+        large.setContentDescription("任务台示意图，点击关闭");
+        large.setOnClickListener(v->viewer.dismiss());
+        ScrollView scroll=new ScrollView(app);
+        scroll.addView(large,-1,-2);
+        viewer.setContentView(scroll);
+        viewer.setOnDismissListener(d->viewer=null);
+        viewer.show();
+    }
+    private String selectGame(){
+        PackageManager pm=app.getPackageManager();
+        try{
+            Intent query=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            ComponentName saved=ComponentName.unflattenFromString(app.entry);
+            GuidePolicy.Candidates games=new GuidePolicy.Candidates();
+            for(ResolveInfo result:pm.queryIntentActivities(query,0)){
+                ActivityInfo a=result.activityInfo;
+                if(a==null || !a.exported || !a.enabled || !a.applicationInfo.enabled)continue;
+                ComponentName component=new ComponentName(a.packageName,a.name);
+                if(component.equals(saved))return "已保留之前选择的应用，请在首页核对。";
+                games.add(a.packageName,component.flattenToString(),result.loadLabel(pm).toString());
+            }
+            String match=games.unique();
+            if(match!=null){
+                app.entry=match;
+                ui.prefs.edit().putString("entry",match).putString("entryLabel","三角洲行动").apply();
+                ui.home.refresh();
+                return "已自动选择《三角洲行动》。";
+            }
+            if(!app.entry.isEmpty()){
+                app.entry="";
+                ui.prefs.edit().remove("entry").remove("entryLabel").apply();
+                ui.home.refresh();
+            }
+            return (games.matches.size()>1?"发现多个游戏入口。":"未找到可确认的游戏入口。")+"请在首页点「选择本机应用」手动选择《三角洲行动》。";
+        }catch(RuntimeException unavailable){
+            return "无法确认游戏入口，请在首页点「选择本机应用」手动核对。";
+        }
+    }
+}

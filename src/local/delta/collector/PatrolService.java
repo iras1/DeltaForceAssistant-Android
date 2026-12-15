@@ -1,0 +1,61 @@
+package local.delta.collector;
+
+import android.app.*;
+import android.content.*;
+import android.os.*;
+
+public class PatrolService extends Service {
+    private PowerManager.WakeLock wake;
+    static Notification.Builder notification(Context context,String channel,String name){
+        NotificationManager manager=context.getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel(channel,name,channel.equals("patrol")?NotificationManager.IMPORTANCE_LOW:NotificationManager.IMPORTANCE_DEFAULT));
+        PendingIntent home=PendingIntent.getActivity(context,0,new Intent(context,Main.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(context,channel).setSmallIcon(android.R.drawable.ic_popup_sync).setContentIntent(home);
+    }
+    public void onCreate(){
+        super.onCreate();
+        wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"delta:patrol");wake.acquire();
+    }
+    public int onStartCommand(Intent intent,int flags,int id){
+        String message=intent!=null && "test_wake".equals(intent.getAction())?"正在测试定时唤醒":"循环巡检中，点此返回任务台";
+        startForeground(31,notification(this,"patrol","循环巡检").setContentTitle("特勤处助手").setContentText(message).setOngoing(true).build());
+        if(intent!=null && "test_wake".equals(intent.getAction()))
+            new Handler(Looper.getMainLooper()).postDelayed(()->stopSelf(id),180000);
+        return START_NOT_STICKY;
+    }
+    public android.os.IBinder onBind(Intent i){return null;}
+    public void onDestroy(){if(wake!=null && wake.isHeld())wake.release();super.onDestroy();}
+    static void problem(Main app,String report){
+        push(app,Webhook.failureMessage(report));
+        boolean warehouse=report.contains("仓库空间不足");
+        NotificationManager manager=app.getSystemService(NotificationManager.class);
+        Notification alert=notification(app,warehouse?"storage":"task_errors",warehouse?"仓库提醒":"任务异常")
+                .setContentTitle(warehouse?"任务已停止 · 仓库空间不足":"任务异常，已停止")
+                .setContentText(report).setStyle(new Notification.BigTextStyle().bigText(report))
+                .setAutoCancel(true).build();
+        if(manager.areNotificationsEnabled())manager.notify(32,alert);
+    }
+    static void roundCompleted(Main app){
+        SharedPreferences prefs=app.getPreferences(0);
+        boolean skipped=StationStatus.hasLevelSkip(prefs,Main.DEPT.length);
+        if(!skipped && prefs.getString("hook","").isEmpty())return;
+        String report=StationStatus.summary(prefs,app.activePackage,Main.DEPT,System.currentTimeMillis());
+        push(app,report);
+        if(skipped){
+            NotificationManager manager=app.getSystemService(NotificationManager.class);
+            if(manager.areNotificationsEnabled())manager.notify(33,notification(app,"task_errors","任务异常")
+                    .setContentTitle("本轮收菜完成 · 已跳过等级不足的制造站")
+                    .setContentText("请核对制造总览中的等级")
+                    .setStyle(new Notification.BigTextStyle().bigText(report)).setAutoCancel(true).build());
+        }
+    }
+    private static void push(Main app,String summary){
+        String endpoint=app.getPreferences(0).getString("hook","");
+        if(endpoint.isEmpty())return;
+        int generation=app.desk.runLog.generation();
+        new Thread(()->{
+            if(!Webhook.send(endpoint,summary))
+                app.runOnUiThread(()->app.desk.pushFailed(generation));
+        },"task-webhook").start();
+    }
+}

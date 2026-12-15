@@ -1,0 +1,26 @@
+package local.delta.collector;
+import java.net.URL;
+public final class UpdateChecks {
+    static int n;
+    static void test(boolean ok){if(!ok)throw new AssertionError(n);n++;}
+    public static void main(String[] args)throws Exception{
+        String tag="v0.19.15",name="TeqinchuAssistant-0.19.15-56-arm64-v8a.apk";
+        test(UpdatePolicy.code(name,tag)==56);
+        test(UpdatePolicy.code(name,"v0.19.14")==0);
+        for(String bad:new String[]{"0","056","2147483648","-1","99999999999","56x"})
+            test(UpdatePolicy.code(name.replace("56",bad),tag)==0);
+        test(UpdatePolicy.code(name+".zip",tag)==0);
+        test(UpdatePolicy.code("../"+name,tag)==0);
+        test(UpdatePolicy.allowed(new URL("https://release-assets.githubusercontent.com/a")));
+        for(String bad:new String[]{"http://objects.githubusercontent.com/a","https://objects.githubusercontent.com.evil.invalid/","https://evil.invalid@objects.githubusercontent.com/","https://objects.githubusercontent.com:8080/"})
+            test(!UpdatePolicy.allowed(new URL(bad)));
+        test(UpdatePolicy.due(1,0));
+        test(UpdatePolicy.due(86400001L,1));
+        test(!UpdatePolicy.due(86400000L,1));
+        test(UpdatePolicy.due(1,2));
+        test(UpdatePolicy.failure(404).contains("未公开"));
+        test(UpdatePolicy.failure(403).equals(UpdatePolicy.failure(429)));
+        test(!UpdatePolicy.failure(500).contains("已是"));
+        System.out.println(n+" update checks passed");
+    }
+}

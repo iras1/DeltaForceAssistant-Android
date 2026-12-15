@@ -1,0 +1,141 @@
+package local.delta.collector;
+
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.SystemClock;
+import android.provider.Settings;
+
+/** The system alarm and the in-process timer both deliver the same pending pass. */
+public final class PatrolAlarmReceiver extends BroadcastReceiver {
+    private static final String ACTION = "local.delta.collector.PATROL_DUE";
+    private static final String RECORD = "patrol_alarm";
+    private static final String TOKEN = "token";
+
+    static final class Pass {
+        final String token, entry;
+        final long elapsed, wall;
+        final boolean test, flowTest, wallTimer;
+
+        Pass(String token, String entry, long elapsed, long wall, boolean test, boolean flowTest, boolean wallTimer) {
+            this.token = token;
+            this.entry = entry;
+            this.elapsed = elapsed;
+            this.wall = wall;
+            this.test = test;
+            this.flowTest = flowTest;
+            this.wallTimer = wallTimer;
+        }
+
+        boolean due() { return remaining() == 0; }
+        long remaining() { return Math.max(0, wallTimer ? wall - System.currentTimeMillis() : elapsed - SystemClock.elapsedRealtime()); }
+    }
+
+    static Pass create(Context context, String entry, long delay, boolean test, boolean flowTest, boolean wallTimer) {
+        Pass pass = new Pass(java.util.UUID.randomUUID().toString(), entry,
+                SystemClock.elapsedRealtime() + delay, System.currentTimeMillis() + delay, test, flowTest, wallTimer);
+        context.getSharedPreferences(RECORD, Context.MODE_PRIVATE).edit()
+                .putString(TOKEN, pass.token).putString("entry", pass.entry)
+                .putLong("elapsed", pass.elapsed).putLong("wall", pass.wall)
+                .putBoolean("unlockTried",false).putBoolean("wallTimer",wallTimer).putBoolean("flowTest", flowTest).putBoolean("test", pass.test).putBoolean("wakeDispatched", false)
+                .putInt("boot", bootCount(context)).apply();
+        return pass;
+    }
+
+    static Pass pending(Context context) {
+        SharedPreferences record = context.getSharedPreferences(RECORD, Context.MODE_PRIVATE);
+        String token = record.getString(TOKEN, "");
+        if (token.isEmpty()) return null;
+        if (record.getInt("boot", -1) != bootCount(context)) {
+            cancel(context);
+            return null;
+        }
+        return new Pass(token, record.getString("entry", ""),
+                record.getLong("elapsed", 0), record.getLong("wall", 0),
+                record.getBoolean("test", false), record.getBoolean("flowTest", false),record.getBoolean("wallTimer",false));
+    }
+
+    static boolean exactAllowed(Context context) {
+        AlarmManager alarms = context.getSystemService(AlarmManager.class);
+        return Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms();
+    }
+
+    static boolean arm(Context context, Pass pass) {
+        AlarmManager alarms = context.getSystemService(AlarmManager.class);
+        PendingIntent trigger = trigger(context, pass.token, PendingIntent.FLAG_UPDATE_CURRENT);
+        int type=pass.wallTimer ? AlarmManager.RTC_WAKEUP : AlarmManager.ELAPSED_REALTIME_WAKEUP;
+        long when=pass.wallTimer ? pass.wall : pass.elapsed;
+        if (exactAllowed(context)) {
+            try {
+                alarms.setExactAndAllowWhileIdle(type, when, trigger);
+                return true;
+            } catch (SecurityException ignored) {
+                // Access can be revoked between checking and scheduling.
+            }
+        }
+        try {
+            alarms.setAndAllowWhileIdle(type, when, trigger);
+        } catch (RuntimeException error) {
+            android.util.Log.w("DeltaTask", "Unable to schedule patrol alarm; retaining the app timer", error);
+        }
+        return false;
+    }
+
+    static void cancel(Context context) {
+        context.getSharedPreferences(RECORD, Context.MODE_PRIVATE).edit().clear().apply();
+        PendingIntent trigger = trigger(context, "", PendingIntent.FLAG_NO_CREATE);
+        if (trigger != null) {
+            context.getSystemService(AlarmManager.class).cancel(trigger);
+            trigger.cancel();
+        }
+        PatrolWake.clearNotice(context);
+    }
+
+    static boolean reserveUnlock(Context context, Pass pass) {
+        SharedPreferences record=context.getSharedPreferences(RECORD,Context.MODE_PRIVATE);
+        return WakeSecret.reserveAttempt(record,pass.token);
+    }
+
+    static boolean alreadyInUse(Context context,Pass pass){
+        SharedPreferences p=context.getSharedPreferences(RECORD,Context.MODE_PRIVATE);
+        return !pass.token.equals(p.getString(TOKEN,"")) || p.getBoolean("alreadyInUse",true);
+    }
+
+    static boolean wakeOnce(Context context, Pass pass) {
+        SharedPreferences record = context.getSharedPreferences(RECORD, Context.MODE_PRIVATE);
+        if (!pass.token.equals(record.getString(TOKEN, "")) || record.getBoolean("wakeDispatched", false)) return false;
+        record.edit().putBoolean("wakeDispatched", true).putBoolean("alreadyInUse",PatrolWake.isReady(context)).apply();
+        PatrolWake.wake(context);
+        return true;
+    }
+
+    @Override public void onReceive(Context context, Intent intent) {
+        if (!ACTION.equals(intent.getAction())) return;
+        if(!context.getSharedPreferences(Main.class.getSimpleName(),Context.MODE_PRIVATE)
+                .getBoolean(GuidePolicy.COMPLETE,false))return;
+        Pass pass = pending(context);
+        if (pass == null || !pass.token.equals(intent.getStringExtra(TOKEN))) return;
+        if(!pass.due()){arm(context,pass);return;}
+        android.util.Log.i("DeltaTask","系统已投递巡检闹钟");
+        if (!Main.deliverPatrolAlarm(pass)) {
+            boolean firstDelivery = wakeOnce(context, pass);
+            PatrolWake.notifyDue(context, pass);
+            if (firstDelivery) PatrolWake.openIfLocked(context, pass);
+        }
+    }
+
+    private static PendingIntent trigger(Context context, String token, int flags) {
+        return PendingIntent.getBroadcast(context, 0,
+                new Intent(context, PatrolAlarmReceiver.class).setAction(ACTION)
+                        .addFlags(Intent.FLAG_RECEIVER_FOREGROUND).putExtra(TOKEN, token),
+                flags | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private static int bootCount(Context context) {
+        return Settings.Global.getInt(context.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+    }
+}

@@ -1,0 +1,20 @@
+name: 使用建议
+description: 描述使用场景和期望的改进
+title: "[建议] "
+body:
+  - type: markdown
+    attributes:
+      value: 请勿提供真实账号、截图原件、日志、锁屏信息或推送凭据。
+  - type: textarea
+    id: context
+    attributes:
+      label: 在什么场景下遇到了困难
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 希望如何改进
+      description: 说明理想结果和目前的临时处理方法。
+    validations:
+      required: true

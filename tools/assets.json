@@ -1,0 +1,66 @@
+[
+  {
+    "name": "disconnect_prompt.png",
+    "sha256": "6a016c2d39411f961c2767717ae6d3ee4c99bb204f159538293d2b222c53aef2"
+  },
+  {
+    "name": "event_close.png",
+    "sha256": "f94cd7017fdc72d9df67a9241a25f19bc35bfe6cadd12a3c593356c5256c2a9e"
+  },
+  {
+    "name": "event_left.png",
+    "sha256": "f97fb57bc4e31fa3dbb14783c5477bd66293cff3f822758bdfea5381e11f3f51"
+  },
+  {
+    "name": "event_right.png",
+    "sha256": "0a910520aad4a358863c36fd4065eddb1552a863b7fd124c38e5519f05e61cc3"
+  },
+  {
+    "name": "keys.txt",
+    "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d"
+  },
+  {
+    "name": "MaaDeltaForce-LICENSE.txt",
+    "sha256": "3ffcf78671e6abe60eaa66ae541dd2cca4386d4f158435f0e158e9d77687b2ef"
+  },
+  {
+    "name": "ONNXRuntime-LICENSE.txt",
+    "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+  },
+  {
+    "name": "ONNXRuntime-ThirdPartyNotices.txt",
+    "sha256": "cf7342f7ba482ef715ae58f5f497a8d3564fa255164175aea324cd293c5701a0"
+  },
+  {
+    "name": "README.md",
+    "sha256": "b4c28590fb7cd3695c9dab36b1375133689537d8f0fc5e38822cd0c12102b738"
+  },
+  {
+    "name": "rec.onnx",
+    "sha256": "7dcf6298d77d2a6eb44c1ebeed990826ca895a9c68d955a3eace00763d052949"
+  },
+  {
+    "name": "recipe_icons.json",
+    "sha256": "d155a28ca2c75c04c58381c7642d000af40d5ba8c2059cfdc735b98d27f95dd6"
+  },
+  {
+    "name": "recipes.json",
+    "sha256": "fa5510eeea6cedb6eb2703f8ecd24bb53aa92db5dcb38994c475564882d22548"
+  },
+  {
+    "name": "reconnect_button.png",
+    "sha256": "9c6966095e82bd9ffb915b8ddebb3b28ee684f6c951d7a5d2ce6a3e58997d9f3"
+  },
+  {
+    "name": "THIRD-PARTY.md",
+    "sha256": "52672df40c4ec19abb961fa60ff6056e1fa0a6806e0b3612ef3efd7b715f9325"
+  },
+  {
+    "name": "MaaCommonAssets-LICENSE.txt",
+    "sha256": "2f8ab70ffd1bd53863a27835be02757a657de693e2a2aef9111dbbfa2c5737f0"
+  },
+  {
+    "name": "guide_task.jpg",
+    "sha256": "49f680e5324c6ec9a15c5ae574fc6a660dd600fb2f97eab22931df37ae50b9fa"
+  }
+]

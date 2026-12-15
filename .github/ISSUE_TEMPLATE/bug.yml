@@ -1,0 +1,53 @@
+name: 故障反馈
+description: 安装、识别、任务、行情或定时异常
+title: "[故障] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issue 将公开可见。请勿上传反馈 ZIP、完整日志、账号信息、锁屏画面、PIN、手势或 Webhook。安全问题请查看 SECURITY.md。
+  - type: input
+    id: version
+    attributes:
+      label: 助手版本和来源
+      placeholder: 版本号、发布包或自行构建、首次安装或升级
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Android 版本、系统版本与机型
+      description: 请勿提供设备序列号或其他唯一标识。
+    validations:
+      required: true
+  - type: dropdown
+    id: control
+    attributes:
+      label: 控制方式
+      options:
+        - Shizuku
+        - Root
+        - 尚未授权或不适用
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 问题发生前做了什么
+      description: 写明起始页面、任务模式、发生频率和最少复现步骤。
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期和实际结果
+      description: 如有提示，只摘录脱敏后的必要文字。
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 公开前检查
+      options:
+        - label: 我已删除所有个人信息、凭据和未脱敏附件。
+          required: true

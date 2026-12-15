@@ -1,0 +1,16 @@
+<resources>
+    <style name="StationLight" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#285AD9</item>
+        <item name="android:windowBackground">#F3F5FA</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <style name="StationDark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#92B3FF</item>
+        <item name="android:windowBackground">#10131B</item>
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+    <style name="StationDelta" parent="StationDark">
+        <item name="android:colorAccent">#49EDAC</item>
+        <item name="android:windowBackground">#0C1314</item>
+    </style>
+</resources>
