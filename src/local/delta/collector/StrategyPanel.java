@@ -116,7 +116,7 @@ final class StrategyPanel {
 
         LinearLayout extras = new LinearLayout(app);
         parent.addView(extras);
-        String budget = prefs.getBoolean("budgetLimited", true) ? "补料预算" : "补料预算不限";
+        String budget = StationBudget.isLimited(prefs) ? "补料预算" : "补料预算不限";
         desk.action(extras, budget, () -> {
             if (canEdit()) new BudgetPanel(desk).open(() -> show(parent));
         });

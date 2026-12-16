@@ -210,6 +210,9 @@ public final class PlanChecks {
         check(StationLevel.current(prefs,3)==1);
         fields.clear();map.clear();
         checkTaskMessages(prefs);
+        StationBudget defaults=new StationBudget(prefs);
+        check(!defaults.limited && defaults.reserve(0,1));
+        prefs.edit().putBoolean("budgetLimited",true).apply();
         check(!new StationBudget(prefs).reserve(0,1));
         prefs.edit().putLong("budget",11).apply();
         StationBudget caps=new StationBudget(prefs);
