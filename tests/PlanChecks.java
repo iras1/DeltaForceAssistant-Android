@@ -58,6 +58,12 @@ public final class PlanChecks {
         for(String key:p.getAll().keySet())p.edit().remove(key).apply();
     }
     public static void main(String[] args)throws Exception{
+        check(ControlAccess.managerAction(false,true,false)==ControlAccess.ManagerAction.INSTALL);
+        check(ControlAccess.managerAction(false,false,false)==ControlAccess.ManagerAction.INSTALL);
+        check(ControlAccess.managerAction(false,true,true)==ControlAccess.ManagerAction.AUTHORIZE);
+        check(ControlAccess.managerAction(true,false,false)==ControlAccess.ManagerAction.OPEN);
+        check(ControlAccess.managerAction(true,true,false)==ControlAccess.ManagerAction.AUTHORIZE);
+        check(ControlAccess.managerAction(true,true,true)==ControlAccess.ManagerAction.AUTHORIZE);
         check(ControlAccess.resolve(false,false,false,false)==ControlAccess.OFFLINE);
         check(ControlAccess.resolve(false,false,true,false)==ControlAccess.NONE);
         ControlAccess shizuku=ControlAccess.resolve(false,false,true,true);

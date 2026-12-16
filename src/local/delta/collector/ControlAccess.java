@@ -18,6 +18,14 @@ enum ControlAccess {
         rootAction=request;
     }
 
+    enum ManagerAction { INSTALL, OPEN, AUTHORIZE }
+
+    // A live binder may outlast the manager APK. Preserve already granted access.
+    static ManagerAction managerAction(boolean installed,boolean running,boolean granted){
+        if(!installed && !(running && granted))return ManagerAction.INSTALL;
+        return running?ManagerAction.AUTHORIZE:ManagerAction.OPEN;
+    }
+
     static ControlAccess resolve(boolean root,boolean verified,boolean running,boolean granted){
         if(root && verified)return ROOT;
         if(root)return granted?VERIFY_ROOT:running?VERIFY_ONLY:VERIFY_OFFLINE;

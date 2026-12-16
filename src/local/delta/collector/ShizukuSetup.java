@@ -20,9 +20,15 @@ final class ShizukuSetup {
         catch(SecurityException denied){return true;}
     }
 
+    private static ControlAccess.ManagerAction action(Main app){
+        boolean running=app.shizukuRunning();
+        return ControlAccess.managerAction(installed(app),running,running && app.shizukuGranted());
+    }
+
     static void select(Main app){
-        if(app.shizukuRunning()){app.authorizeService();return;}
-        if(installed(app)){
+        ControlAccess.ManagerAction next=action(app);
+        if(next==ControlAccess.ManagerAction.AUTHORIZE){app.authorizeService();return;}
+        if(next==ControlAccess.ManagerAction.OPEN){
             Intent open=app.getPackageManager().getLaunchIntentForPackage(PACKAGE);
             try{
                 if(open==null){app.msg("请在系统设置中启用 Shizuku。");return;}
@@ -37,7 +43,7 @@ final class ShizukuSetup {
     }
 
     private static void prepare(Main app){
-        if(app.shizukuRunning() || installed(app)){app.msg("Shizuku 已可用，请返回首页查看状态。");return;}
+        if(action(app)!=ControlAccess.ManagerAction.INSTALL){app.msg("Shizuku 已可用，请返回首页查看状态。");return;}
         if(!app.getPackageManager().canRequestPackageInstalls()){
             new AlertDialog.Builder(app).setTitle("需要安装应用权限")
                 .setMessage("请允许特勤处助手安装应用，然后返回首页再点「安装」。取消不会影响 Root 模式。")
@@ -56,7 +62,7 @@ final class ShizukuSetup {
                 }
                 app.runOnUiThread(()->{
                     if(app.isFinishing() || app.isDestroyed() || !app.canShowInstaller())return;
-                    if(app.shizukuRunning() || installed(app))return;
+                    if(action(app)!=ControlAccess.ManagerAction.INSTALL)return;
                     try{
                         app.startActivity(new Intent(Intent.ACTION_VIEW)
                             .setDataAndType(UpdateProvider.MANAGER,UpdateProvider.TYPE)

@@ -155,11 +155,13 @@ final class HomePanel {
             String last=p.getString("wakeResult","");
             desk.update(wakeHint,hint+(last.isEmpty()?"":"\n"+last));
         }
-        boolean running=!app.rootVerified && app.shizukuRunning();
-        ControlAccess choice=ControlAccess.resolve(app.usingRoot(),app.rootVerified,running,running && app.shizukuGranted());
+        boolean running=app.shizukuRunning();
+        boolean granted=running && app.shizukuGranted();
+        ControlAccess choice=ControlAccess.resolve(app.usingRoot(),app.rootVerified,running,granted);
         boolean selectable=canChange && !app.testWaiting() && !UnlockRecorder.recording();
-        if(!running && !app.rootVerified){
-            boolean present=ShizukuSetup.installed(app);
+        ControlAccess.ManagerAction action=ControlAccess.managerAction(ShizukuSetup.installed(app),running,granted);
+        if(action!=ControlAccess.ManagerAction.AUTHORIZE){
+            boolean present=action==ControlAccess.ManagerAction.OPEN;
             showChoice(permissionState,authorize,present?"未运行":"未安装",present?"打开":"安装",selectable);
         }else showChoice(permissionState,authorize,choice.shizukuState,choice.shizukuAction,selectable);
         showChoice(rootState,rootAuthorize,choice.rootState,choice.rootAction,selectable);
