@@ -235,6 +235,10 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         super.onConfigurationChanged(config);
         if(desk!=null && desk.theme==0)desk.changeTheme();
     }
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(focus && resumed && guideFinished)updates.onFocus();
+    }
     @Override protected void onResume(){
         super.onResume();
         if(returning && !patrolLaunch)desk.requestMarket(marketLaunch.foreground(false));

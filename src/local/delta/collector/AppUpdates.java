@@ -21,12 +21,19 @@ final class AppUpdates {
     private static final java.util.concurrent.atomic.AtomicBoolean fetching=new java.util.concurrent.atomic.AtomicBoolean();
     private long last;
     private Result cached;
-    private boolean requested;
+    private boolean requested, pending;
+    void onFocus(){
+        if(pending && visible()){
+            pending=false;
+            if(android.os.SystemClock.elapsedRealtime()-last<86400000L)show(cached,requested);
+        }
+    }
 
     AppUpdates(Main app){this.app=app;}
     static final class Result {
         String message, name, tag, digest;
         int code;
+        boolean retry;
         Result(String text){message=text;}
     }
 
@@ -42,20 +49,22 @@ final class AppUpdates {
         }
         SharedPreferences prefs=app.getPreferences(0);
         long now=System.currentTimeMillis();
-        if(!manual && !UpdatePolicy.due(now,prefs.getLong("updateTime",0)))return;
+        if(!manual && !UpdatePolicy.due(now,prefs.getLong("updateTime",0),prefs.getBoolean("updateRetry",false)))return;
         if(manual && cached!=null && android.os.SystemClock.elapsedRealtime()-last<60000){
             show(cached,true);
             return;
         }
+        pending=false;
         checking=true;
         requested=manual;
         if(manual)toast("正在检查更新…");
-        prefs.edit().putLong("updateTime",now).apply();
+        prefs.edit().putLong("updateTime",now).putBoolean("updateRetry",true).apply();
         new Thread(()->{
             Result result=query();
             app.runOnUiThread(()->{
                 checking=false;
                 cached=result;
+                prefs.edit().putBoolean("updateRetry",result.retry).apply();
                 last=android.os.SystemClock.elapsedRealtime();
                 show(result,requested);
             });
@@ -77,7 +86,11 @@ final class AppUpdates {
             HttpsURLConnection c=connect(API);
             try{
                 int status=c.getResponseCode();
-                if(status!=200)return new Result(UpdatePolicy.failure(status));
+                if(status!=200){
+                    Result failure=new Result(UpdatePolicy.failure(status));
+                    failure.retry=status>=500 || status==408;
+                    return failure;
+                }
                 try(InputStream in=c.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
                     byte[] buf=new byte[8192];
                     for(int n;(n=in.read(buf))!=-1;){
@@ -88,7 +101,9 @@ final class AppUpdates {
                     return parse(new JSONObject(data.toString("UTF-8")),installed);
                 }
             }finally{c.disconnect();}
-        }catch(Exception e){return new Result("暂时无法获取版本信息，请检查网络或稍后重试。");}
+        }catch(Exception e){Result failure=new Result("暂时无法获取版本信息，请检查网络或稍后重试。");
+            failure.retry=true;
+            return failure;}
     }
 
     static Result parse(JSONObject json,long installed)throws JSONException{
@@ -128,7 +143,8 @@ final class AppUpdates {
         toast("已复制发布页链接");
     }
     private void show(Result r,boolean manual){
-        if(!visible())return;
+        pending=!visible() && (manual || r.code>0);
+        if(pending || (!manual && r.code==0))return;
         SharedPreferences prefs=app.getPreferences(0);
         if(!manual && (r.code==0 || r.code==prefs.getInt("ignoredRelease",0)))return;
         String link=r.code==0?PAGE:PAGE+"/tag/"+r.tag;

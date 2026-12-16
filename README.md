@@ -72,7 +72,6 @@ AEC0E10785A494076B2DFCB2A20D9EEB5135E784D166E74BDCD151A6088FE954
 ## 升级和反馈
 
 - **更新**　在首页点「检查更新」，也可以查看 [Releases](https://github.com/iras1/DeltaForceAssistant-Android/releases)。正式签名版下载后会核对 SHA-256、包名、版本号和签名，再由你确认安装。覆盖安装需要包名和签名兼容，版本号满足系统要求。若提示签名冲突，请保留原应用。卸载会清除本地配置，反馈 ZIP 不能恢复配置。
-- **旧预算迁移**　旧共用预算平均分给四站，余数按站点顺序分配。例如 11 会分成 3、3、3、2。单站上限为 9,999,999 哈夫币。升级后请先确认金额和开关。
 - **普通问题**　在本仓库 **Issues → New issue** 选择[故障模板](.github/ISSUE_TEMPLATE/bug.yml)或[功能建议模板](.github/ISSUE_TEMPLATE/feature.yml)。请注明应用版本、手机系统、授权方式和复现步骤。
 - **隐私与安全**　不要公开原始反馈包、完整日志、账号、解锁信息、Webhook 或密钥。安全问题请按[私密报告说明](SECURITY.md)处理。
 

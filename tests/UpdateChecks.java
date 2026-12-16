@@ -15,6 +15,9 @@ public final class UpdateChecks {
         for(String bad:new String[]{"http://objects.githubusercontent.com/a","https://objects.githubusercontent.com.evil.invalid/","https://evil.invalid@objects.githubusercontent.com/","https://objects.githubusercontent.com:8080/"})
             test(!UpdatePolicy.allowed(new URL(bad)));
         test(UpdatePolicy.due(1,0));
+        test(UpdatePolicy.due(3600001,1,true));
+        test(!UpdatePolicy.due(3600000,1,true));
+        test(!UpdatePolicy.due(3600001,1,false));
         test(UpdatePolicy.due(86400001L,1));
         test(!UpdatePolicy.due(86400000L,1));
         test(UpdatePolicy.due(1,2));
