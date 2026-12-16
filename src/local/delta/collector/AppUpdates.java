@@ -33,6 +33,7 @@ final class AppUpdates {
     static final class Result {
         String message, name, tag, digest;
         int code;
+        long size;
         boolean retry;
         Result(String text){message=text;}
     }
@@ -120,6 +121,7 @@ final class AppUpdates {
             if(r.code!=0 || !"uploaded".equals(asset.optString("state")))return invalid;
             r.code=code;
             r.name=name;
+            r.size=asset.optLong("size",0);
             r.tag=tag;
             r.digest=asset.optString("digest","");
         }
@@ -134,13 +136,14 @@ final class AppUpdates {
         return !app.isDestroyed() && !app.isFinishing() && app.hasWindowFocus() && app.canStartTask();
     }
     private void toast(String s){Toast.makeText(app,s,Toast.LENGTH_SHORT).show();}
+    void project(){browse("https://github.com/"+REPO);}
     private void browse(String link){
         try{app.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(link)));}
         catch(Exception e){copy(link);}
     }
     private void copy(String link){
         app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("GitHub",link));
-        toast("已复制发布页链接");
+        toast("已复制链接");
     }
     private void show(Result r,boolean manual){
         pending=!visible() && (manual || r.code>0);
@@ -149,14 +152,19 @@ final class AppUpdates {
         if(!manual && (r.code==0 || r.code==prefs.getInt("ignoredRelease",0)))return;
         String link=r.code==0?PAGE:PAGE+"/tag/"+r.tag;
         boolean install=r.code>0 && r.digest.matches("sha256:[0-9a-fA-F]{64}") && official();
-        AlertDialog.Builder dialog=new AlertDialog.Builder(app)
-            .setTitle(r.code==0?"检查更新":"发现新版本 "+r.tag)
-            .setMessage(r.message+(r.code>0 && !install?"\n\n当前签名或校验信息不满足应用内更新条件，请查看发布页。签名不同无法覆盖安装。":""))
-            .setPositiveButton(install?"下载更新":"查看发布页",(d,w)->{if(install)download(r);else browse(link);})
-            .setNegativeButton(r.code>0?"稍后提醒":"关闭",null);
-        if(r.code>0)dialog.setNeutralButton("跳过此版本",(d,w)->prefs.edit().putInt("ignoredRelease",r.code).apply());
-        else dialog.setNeutralButton("复制链接",(d,w)->copy(link));
-        dialog.show();
+        UpdateCard card=new UpdateCard(app,r.code>0?"发现新版本":"检查更新","refresh");
+        if(r.code>0){
+            String version="当前版本";
+            try{version="v"+app.getPackageManager().getPackageInfo(app.getPackageName(),0).versionName;}
+            catch(PackageManager.NameNotFoundException ignored){}
+            card.version(version,r.tag,r.size);
+        }
+        card.description(r.message);
+        if(r.code>0 && !install)card.description("当前签名或校验信息不满足应用内更新条件，请查看发布页。签名不同无法覆盖安装。");
+        card.buttons(r.code>0?"稍后提醒":"关闭",install?"下载更新":"查看发布页",()->{if(install)download(r);else browse(link);});
+        if(r.code>0)card.link("跳过此版本",()->prefs.edit().putInt("ignoredRelease",r.code).apply());
+        else card.link("复制链接",()->copy(link));
+        card.show();
     }
 
     private static String hex(byte[] bytes){
@@ -175,11 +183,11 @@ final class AppUpdates {
     }
     private void download(Result r){
         if(!app.canStartTask() || !fetching.compareAndSet(false,true)){toast("请稍后再试");return;}
-        ProgressBar bar=new ProgressBar(app,null,android.R.attr.progressBarStyleHorizontal);
-        bar.setIndeterminate(true);
         java.util.concurrent.atomic.AtomicBoolean cancel=new java.util.concurrent.atomic.AtomicBoolean();
-        AlertDialog dialog=new AlertDialog.Builder(app).setTitle("正在下载 "+r.tag).setView(bar)
-            .setNegativeButton("取消",(d,w)->cancel.set(true)).setOnCancelListener(d->cancel.set(true)).show();
+        UpdateCard card=new UpdateCard(app,"正在下载 "+r.tag,"down");
+        android.app.Dialog dialog=card.dialog;
+        card.progress(r.size,()->cancel.set(true));
+        card.show();
         new Thread(()->{
             File part=new File(app.getCacheDir(),"update-part.apk");
             boolean verified=false;
@@ -196,7 +204,7 @@ final class AppUpdates {
                             continue;
                         }
                         if(status!=200)throw new IOException();
-                        long size=c.getContentLengthLong(),total=0;
+                        long length=c.getContentLengthLong(),size=length>0?length:r.size,total=0;
                         MessageDigest hash=MessageDigest.getInstance("SHA-256");
                         try(InputStream in=c.getInputStream();FileOutputStream out=new FileOutputStream(part)){
                             byte[] buf=new byte[65536];
@@ -206,10 +214,11 @@ final class AppUpdates {
                                 if(cancel.get() || total>268435456)throw new IOException();
                                 hash.update(buf,0,n);
                                 out.write(buf,0,n);
-                                int pct=size>0?(int)(total*100/size):-1;
+                                int pct=size>0?(int)(total*100/size):(int)(total/100000);
                                 if(pct>shown){
                                     shown=pct;
-                                    bar.post(()->{bar.setIndeterminate(false);bar.setProgress(pct);});
+                                    long received=total;
+                                    app.runOnUiThread(()->card.update(received,size));
                                 }
                             }
                         }
@@ -230,8 +239,11 @@ final class AppUpdates {
                 dialog.dismiss();
                 if(cancel.get() || !foreground || !app.canStartTask())return;
                 if(!ok){
-                    new AlertDialog.Builder(app).setTitle("下载或校验失败").setMessage("已停止安装，请稍后重试。")
-                        .setPositiveButton("查看发布页",(d,w)->browse(PAGE)).setNeutralButton("复制链接",(d,w)->copy(PAGE)).setNegativeButton("关闭",null).show();
+                    UpdateCard failure=new UpdateCard(app,"下载或校验失败","shield");
+                    failure.description("已停止安装，请稍后重试。");
+                    failure.buttons("关闭","查看发布页",()->browse(PAGE));
+                    failure.link("复制链接",()->copy(PAGE));
+                    failure.show();
                 }else install();
             });
         },"release-download").start();
