@@ -210,6 +210,14 @@ public final class PlanChecks {
         check(StationLevel.current(prefs,3)==1);
         fields.clear();map.clear();
         checkTaskMessages(prefs);
+        LoginTiming timingDefaults=new LoginTiming(prefs);
+        check(timingDefaults.autoClose && timingDefaults.closeSeconds==10);
+        check(!LoginTiming.canClose(timingDefaults.closeSeconds,13000));
+        check(LoginTiming.canClose(timingDefaults.closeSeconds,13001));
+        prefs.edit().putBoolean("closeGameAfterRound",false).putInt("closeSeconds",0).apply();
+        LoginTiming savedTiming=new LoginTiming(prefs);
+        check(!savedTiming.autoClose && savedTiming.closeSeconds==0);
+        prefs.edit().remove("closeGameAfterRound").remove("closeSeconds").apply();
         StationBudget defaults=new StationBudget(prefs);
         check(!defaults.limited && defaults.reserve(0,1));
         prefs.edit().putBoolean("budgetLimited",true).apply();

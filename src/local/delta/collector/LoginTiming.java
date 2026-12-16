@@ -9,8 +9,8 @@ final class LoginTiming {
     LoginTiming(SharedPreferences p){
         seconds=bounded(p.getInt("lead",150));
         late=p.getBoolean("loginLate",false);
-        autoClose=p.getBoolean("closeGameAfterRound",false);
-        closeSeconds=bounded(p.getInt("closeSeconds",5));
+        autoClose=p.getBoolean("closeGameAfterRound",true);
+        closeSeconds=bounded(p.getInt("closeSeconds",10));
     }
     static int bounded(int value){return Math.max(0,Math.min(MAX,value));}
     static int parse(String value){
