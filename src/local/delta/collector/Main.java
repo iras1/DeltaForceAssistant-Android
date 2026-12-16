@@ -167,6 +167,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         review.setOnDismissListener(d->{if(guideDialog==review)guideDialog=null;});
         review.show();
     }
+    boolean canShowInstaller(){return resumed && !destroying && guideFinished;}
     boolean completeGuide(){
         if(!resumed || destroying || isFinishing())return false;
         if(!getPreferences(0).edit().putBoolean(GuidePolicy.COMPLETE,true).remove("seenGuide").commit()){

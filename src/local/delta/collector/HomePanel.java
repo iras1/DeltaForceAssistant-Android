@@ -95,7 +95,7 @@ final class HomePanel {
         LinearLayout permissionRow=desk.row(access);
         desk.flex(permissionRow,"Shizuku",14,desk.ink);
         permissionState=desk.label(permissionRow,"",14,desk.good);
-        authorize=desk.compact(permissionRow,"授权",app::authorizeService);
+        authorize=desk.compact(permissionRow,"授权",()->ShizukuSetup.select(app));
         permissionRow.setMinimumHeight(desk.d(42));
         desk.divide(access,0);
         LinearLayout rootRow=desk.row(access);
@@ -158,7 +158,10 @@ final class HomePanel {
         boolean running=!app.rootVerified && app.shizukuRunning();
         ControlAccess choice=ControlAccess.resolve(app.usingRoot(),app.rootVerified,running,running && app.shizukuGranted());
         boolean selectable=canChange && !app.testWaiting() && !UnlockRecorder.recording();
-        showChoice(permissionState,authorize,choice.shizukuState,choice.shizukuAction,selectable);
+        if(!running && !app.rootVerified){
+            boolean present=ShizukuSetup.installed(app);
+            showChoice(permissionState,authorize,present?"未运行":"未安装",present?"打开":"安装",selectable);
+        }else showChoice(permissionState,authorize,choice.shizukuState,choice.shizukuAction,selectable);
         showChoice(rootState,rootAuthorize,choice.rootState,choice.rootAction,selectable);
         permissions.refresh();
 

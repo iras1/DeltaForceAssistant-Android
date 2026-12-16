@@ -9,6 +9,7 @@
 /.vscode/
 local.properties
 *.apk
+!assets/shizuku.apk
 *.aab
 *.idsig
 *.aar

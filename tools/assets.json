@@ -53,7 +53,7 @@
   },
   {
     "name": "THIRD-PARTY.md",
-    "sha256": "52672df40c4ec19abb961fa60ff6056e1fa0a6806e0b3612ef3efd7b715f9325"
+    "sha256": "23288f68c6b503018dfdd63f58377b43b3fadc1df888387b3945bda54eb93a5b"
   },
   {
     "name": "MaaCommonAssets-LICENSE.txt",
@@ -62,5 +62,13 @@
   {
     "name": "guide_task.jpg",
     "sha256": "49f680e5324c6ec9a15c5ae574fc6a660dd600fb2f97eab22931df37ae50b9fa"
+  },
+  {
+    "name": "shizuku.apk",
+    "sha256": "6e273ab0e991c4e79bc8b1bbb9b9dd739ccac1a8712a541a214078886b7b790f"
+  },
+  {
+    "name": "Shizuku-Manager-LICENSE.txt",
+    "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
   }
 ]

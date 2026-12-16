@@ -5,6 +5,7 @@
 - [MaaDeltaForce v1.0.3](https://github.com/quensol/MaaDeltaForce/tree/v1.0.3)（quensol，MIT）。从 config.yaml 的四站分组整理 recipes.json，移除子分类并补充一项。ProfitPlan.java 参考 fetch_crafting_profits.py 中的快照格式和时薪算法，以 Java 实现并适配本应用。随附 MaaDeltaForce-LICENSE.txt。
 - [PaddleOCR PP-OCRv6_small_rec](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx)（PaddlePaddle，模型卡标注 Apache-2.0）。rec.onnx、keys.txt 和同目录 README.md 来自上述 v1.0.3 的 resource/model/ocr，复制时未修改。仅打包识别模型和字符表。字符表取自 inference.yml。此模型文件与模型卡当前下载版本哈希不同，勿混用或据此假定权重相同。Apache-2.0 全文见 libsu-LICENSE.txt。
 - [MaaCommonAssets PP-OCRv6 small](https://github.com/MaaXYZ/MaaCommonAssets/tree/dabcd4681ac990dc4361de26416d986abd80e4aa/OCR/ppocr_v6/small)（MAA，MIT，见 MaaCommonAssets-LICENSE.txt）。本包 rec.onnx 与 keys.txt 均与此版本逐字节一致。模型依据 PaddleOCR 模型卡另附 Apache-2.0 许可。
+- [Shizuku 管理器 v13.6.0](https://github.com/RikkaApps/Shizuku/releases/tag/v13.6.0)（RikkaApps）。shizuku.apk 为官方发布的原始独立安装包，未修改、未重签。代码许可见 Shizuku-Manager-LICENSE.txt，图标与分发例外见[上游说明](https://github.com/RikkaApps/Shizuku/tree/v13.6.0#license)。
 - [Shizuku API](https://github.com/RikkaApps/Shizuku-API) 13.1.5（RikkaW，MIT），api、provider、shared、aidl。见 Shizuku-LICENSE.txt。
 - [libsu](https://github.com/topjohnwu/libsu/tree/6.0.0) 6.0.0（topjohnwu，Apache-2.0），core、service 及 service 内的 main.jar。见 libsu-LICENSE.txt。
 - [ONNX Runtime Android](https://github.com/microsoft/onnxruntime/tree/v1.20.0) 1.20.0（Microsoft，MIT），使用 Java 接口和 ARM64 动态库。见 ONNXRuntime-LICENSE.txt 和 ONNXRuntime-ThirdPartyNotices.txt。
