@@ -16,6 +16,7 @@
 
 特勤处助手采用 GNU AGPL 第 3 版，随包提供 AGPL-3.0.txt。以下手势实现按 AGPL-3.0 改编部分处理，保留上游作者及贡献者的权利。
 
+- 虚拟屏兼容策略（v1.0.1）。分档创建和独立显示组保活的设计参考 MaaEnd 安卓端使用的 [MaaFwApp 虚拟屏管理](https://github.com/Aliothmoon/MaaFwApp/blob/66ba63ed6f7beb5bfaa712737f8a30715388c227/app/src/main/java/com/aliothmoon/maafw/remote/internal/VirtualDisplayManager.kt)与[电源管理](https://github.com/Aliothmoon/MaaFwApp/blob/66ba63ed6f7beb5bfaa712737f8a30715388c227/app/src/main/java/com/aliothmoon/maafw/remote/internal/PowerController.kt)。助手沿用原有的 Shizuku UserService 和 Root 服务。 参考项目 Aliothmoon/MaaFwApp 采用 AGPL-3.0，感谢其作者及贡献者。
 - [Aliothmoon/MaaFwApp](https://github.com/Aliothmoon/MaaFwApp/tree/1736e50deef562dc7bc0addf7c232a64897b55ac) 的 InputDeviceProbe、TouchStreamParser、UnlockGestureCodec、GestureRecorder 和 UnlockGestureReplay。参考范围涉及设备筛选、触摸解析、轨迹处理及录制回放。
 - [Aliothmoon/MAA-Meow](https://github.com/Aliothmoon/MAA-Meow/tree/f7997e044b909981d431495cd2829f5a51cf1132) 为上述功能的[上游来源](https://github.com/Aliothmoon/MaaFwApp/commit/ae7bee7bff3f39ddc31f035e3798b325dd179b86)。两处链接标识复核版本。
 

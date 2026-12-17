@@ -18,6 +18,7 @@ public class ScreenService extends IScreen.Stub {
             Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
     private final Context context;
     private VirtualDisplay display;
+    private final DisplaySession session = new DisplaySession();
     private Surface surface;
     private ComponentName activeComponent;
 
@@ -62,26 +63,36 @@ public class ScreenService extends IScreen.Stub {
             ComponentName component = parseComponent(pkg);
             Context shell = context.createPackageContext("com.android.shell", 0);
             DisplayManager dm = shell.getSystemService(DisplayManager.class);
-            int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
-                    | (1 << 6) | (1 << 8) | (1 << 10); // touch, destroy-on-removal, trusted
-            if (Build.VERSION.SDK_INT >= 34) flags |= (1 << 14); // independent focus
-            android.view.Display physical = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
-            if (Build.VERSION.SDK_INT >= 34 && physical != null) {
-                android.hardware.display.VirtualDisplayConfig config =
-                        new android.hardware.display.VirtualDisplayConfig.Builder("DeltaCollector", 1280, 720, 240)
-                                .setSurface(surface).setFlags(flags)
-                                .setRequestedRefreshRate(physical.getMode().getRefreshRate()).build();
-                display = dm.createVirtualDisplay(config);
-            } else {
-                display = dm.createVirtualDisplay("DeltaCollector", 1280, 720, 240, surface, flags);
-            }
-            if (display == null) throw new IllegalStateException("系统拒绝创建虚拟屏");
-            String id = String.valueOf(display.getDisplay().getDisplayId());
+            ScreenCompat.Result<VirtualDisplay> created = ScreenCompat.create(Build.VERSION.SDK_INT, (flags, matchRefresh) -> {
+                if (matchRefresh && Build.VERSION.SDK_INT >= 34) {
+                    android.view.Display physical = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
+                    if (physical != null) {
+                        android.hardware.display.VirtualDisplayConfig config =
+                                new android.hardware.display.VirtualDisplayConfig.Builder("DeltaCollector", 1280, 720, 240)
+                                        .setSurface(surface).setFlags(flags)
+                                        .setRequestedRefreshRate(physical.getMode().getRefreshRate()).build();
+                        return dm.createVirtualDisplay(config);
+                    }
+                }
+                return dm.createVirtualDisplay("DeltaCollector", 1280, 720, 240, surface, flags);
+            });
+            display = created.display;
+            android.view.Display screen = display.getDisplay();
+            if (screen == null || !screen.isValid() || screen.getDisplayId() <= 0)
+                throw new IllegalStateException("系统未返回有效的虚拟屏");
+            String id = String.valueOf(screen.getDisplayId());
+            String mode = session.start(shell, screen, created.mode);
+            android.util.Log.i("DeltaControl", "虚拟屏 " + id + " · " + mode
+                    + " flags=0x" + Integer.toHexString(screen.getFlags()));
             command("/system/bin/am","start","--user","current","--display",id,"-a","android.intent.action.MAIN",
                     "-c","android.intent.category.LAUNCHER","-n",component.flattenToString());
             activeComponent = component;
-            return "";
-        } catch (Exception e) { closeScreen(); return e.toString(); }
+            return ScreenCompat.SUCCESS + mode;
+        } catch (Exception e) {
+            String stage = display == null ? "创建虚拟屏失败" : "虚拟屏已创建，启动游戏失败";
+            closeScreen();
+            return stage + " · " + e;
+        }
     }
 
     @Override public synchronized String gesture(int x, int y, int endX, int endY, int ms) {
@@ -96,6 +107,7 @@ public class ScreenService extends IScreen.Stub {
     }
 
     @Override public synchronized void closeScreen() {
+        session.stop();
         activeComponent = null;
         if (display != null) { display.release(); display = null; }
         if (surface != null) { surface.release(); surface = null; }

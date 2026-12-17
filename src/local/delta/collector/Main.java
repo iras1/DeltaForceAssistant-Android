@@ -80,8 +80,6 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     }
     int downX,downY; long downTime;
     View gestureOwner;
-    final Shizuku.UserServiceArgs args=new Shizuku.UserServiceArgs(new ComponentName("local.delta.collector","local.delta.collector.ScreenService"))
-            .daemon(false).processNameSuffix("screen").version(9);
     private enum ServiceAction { AUTHORIZE, LOAD, OPEN, CLOSE_GAME, WAKE }
     private ServiceAction permissionAction;
     private int permissionRequest=20;
@@ -1010,20 +1008,47 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             if(action==ServiceAction.CLOSE_GAME)openAfterBind=false;
             openAfterBind|=action==ServiceAction.OPEN;
             if(binding!=null)return;
-            ScreenConnection pending=new ScreenConnection(root);
-            binding=pending;
-            bound=true;
-            bindTimeout=()->bindingFailed(pending,root?"Root 服务连接超时，请检查授权后重试。":"虚拟屏服务连接超时，请重新加载。");
-            timer.postDelayed(bindTimeout,root?32000:15000);
-            msg(root?"正在请求 Root 并连接服务…":"正在连接虚拟屏服务…");
-            if(root)pending.requestRoot();
-            else Shizuku.bindUserService(args,pending);
+            startBinding(new ScreenConnection(root,false));
         }catch(Exception e){
             permissionAction=null;
             closeAfterBind=null;
             if(binding!=null)bindingFailed(binding,"服务连接失败 · "+e);
             else launchFailed("服务启动失败 · "+e);
         }
+    }
+    private void startBinding(ScreenConnection pending){
+        binding=pending;
+        bound=true;
+        bindTimeout=()->{
+            if(binding!=pending || destroying)return;
+            if(pending.root)bindingFailed(pending,"Root 服务连接超时，请检查授权后重试。");
+            else shizukuBindFailed(pending,"连接超时");
+        };
+        timer.postDelayed(bindTimeout,pending.root?32000:15000);
+        if(pending.root){
+            msg("正在请求 Root 并连接服务…");
+            pending.requestRoot();
+        }else{
+            msg(pending.retry?"正在重新连接 Shizuku 虚拟屏服务…":"正在连接虚拟屏服务…");
+            try{Shizuku.bindUserService(pending.args,pending);}
+            catch(RuntimeException e){bindingFailed(pending,"Shizuku 服务启动失败 · "+e);}
+        }
+    }
+    private void shizukuBindFailed(ScreenConnection pending,String reason){
+        if(binding!=pending || destroying)return;
+        if(!shizukuRunning()){bindingFailed(pending,"Shizuku 已停止，请重新启动。");return;}
+        if(!shizukuGranted()){bindingFailed(pending,"请在 Shizuku 中重新授权特勤处助手。");return;}
+        if(pending.retry){
+            bindingFailed(pending,"Shizuku 服务重试后仍"+reason+"，请重启 Shizuku 并重新加载。");
+            return;
+        }
+        cancelBindTimeout();
+        // Preserve the pending action. Retire the old callback before unbinding it.
+        ScreenConnection next=new ScreenConnection(false,true);
+        binding=next;
+        pending.release();
+        progress("Shizuku 服务"+reason+" · 自动重试一次");
+        startBinding(next);
     }
     private void saveControl(boolean root){
         rootSelected=root;
@@ -1032,9 +1057,16 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     }
     // Keep the idle service available until the replacement binder is ready.
     private final class ScreenConnection implements ServiceConnection {
-        final boolean root;
+        final boolean root,retry;
+        final Shizuku.UserServiceArgs args;
         boolean released;
-        ScreenConnection(boolean root){this.root=root;}
+        ScreenConnection(boolean root,boolean retry){
+            this.root=root;this.retry=retry;
+            // Shizuku groups callbacks by tag, including late callbacks after a timeout.
+            args=root?null:new Shizuku.UserServiceArgs(new ComponentName(Main.this,ScreenService.class))
+                    .daemon(false).processNameSuffix("screen").version(10)
+                    .tag("screen-"+java.util.UUID.randomUUID());
+        }
         void requestRoot(){
             Shell.EXECUTOR.execute(()->{
                 try{
@@ -1072,7 +1104,11 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             released=true;
             try{
                 if(root)RootService.unbind(this);
-                else Shizuku.unbindUserService(args,this,true);
+                else {
+                    // remove=true stops the remote but does not clear the SDK's local callback set.
+                    try{Shizuku.unbindUserService(args,this,true);}
+                    finally{Shizuku.unbindUserService(args,this,false);}
+                }
             }catch(RuntimeException ignored){}
         }
         @Override public void onServiceConnected(ComponentName name,IBinder binder){
@@ -1082,7 +1118,11 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                     return;
                 }
                 IScreen next=IScreen.Stub.asInterface(binder);
-                if(next==null || !binder.isBinderAlive()){bindingFailed(this,"虚拟屏服务未返回连接。");return;}
+                if(next==null || !binder.isBinderAlive()){
+                    if(root)bindingFailed(this,"Root 服务未返回连接。");
+                    else shizukuBindFailed(this,"未返回有效连接");
+                    return;
+                }
                 cancelBindTimeout();
                 ScreenConnection previous=connection;
                 binding=null;connection=this;service=next;
@@ -1098,7 +1138,10 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             });
         }
         @Override public void onServiceDisconnected(ComponentName name){
-            runOnUiThread(()->bindingFailed(this,"虚拟屏服务已断开，可重新加载。"));
+            runOnUiThread(()->{
+                if(!root && binding==this)shizukuBindFailed(this,"连接中断");
+                else bindingFailed(this,"虚拟屏服务已断开，可重新加载。");
+            });
         }
     }
     private void cancelBinding(){
@@ -1192,7 +1235,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                     return;
                 }
                 if(previous!=null)previous.close();
-                if(!err.isEmpty()){
+                if(!err.isEmpty() && !err.startsWith(ScreenCompat.SUCCESS)){
                     incoming.close();gameFrames=null;activePackage="";activeEntry="";
                     if(task==run)launchFailed(err);
                     return;
@@ -1200,6 +1243,10 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                 live=true;activePackage=name;activeEntry=component;getPreferences(0).edit().putString("pkg",name).apply();
                 updatePreviewTarget();
                 if(task!=run)return;
+                if(err.startsWith(ScreenCompat.SUCCESS)){
+                    String mode=err.substring(ScreenCompat.SUCCESS.length());
+                    progress("虚拟屏 · "+mode+(mode.startsWith(ScreenCompat.BASIC)?" · 请保持主屏亮屏解锁":""));
+                }
                 msg("轻点预览放大后操作游戏。");
                 if(startOnLaunch){
                     progress("虚拟屏已连接 · 等待游戏画面");

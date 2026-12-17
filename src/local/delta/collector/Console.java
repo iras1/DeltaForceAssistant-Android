@@ -417,7 +417,7 @@ final class Console extends Ui {
                     Toast.makeText(app,"无法复制，请手动输入群号 "+qqGroup,Toast.LENGTH_LONG).show();
                 }
             });
-            option("info","关于","特勤处助手 1.0.0",()->new AlertDialog.Builder(app).setTitle("关于特勤处助手").setMessage("独立开发的安卓客户端。配方目录与 OCR 模型来自 MaaDeltaForce v1.0.3（MIT）。使用 Shizuku API、libsu 与 ONNX Runtime。行情来源为 moligod。").setPositiveButton("关闭",null).show());
+            option("info","关于","特勤处助手 1.0.1",()->new AlertDialog.Builder(app).setTitle("关于特勤处助手").setMessage("独立开发的安卓客户端。配方目录与 OCR 模型来自 MaaDeltaForce v1.0.3（MIT）。使用 Shizuku API、libsu 与 ONNX Runtime。行情来源为 moligod。").setPositiveButton("关闭",null).show());
             LinearLayout star=row(overlay);
             star.setGravity(Gravity.CENTER);
             star.setMinimumHeight(d(54));

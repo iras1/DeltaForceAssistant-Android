@@ -90,3 +90,14 @@ AEC0E10785A494076B2DFCB2A20D9EEB5135E784D166E74BDCD151A6088FE954
 [从源码构建](docs/BUILD.md) · [第三方来源与修改说明](assets/THIRD-PARTY.md) · [GNU AGPL 第 3 版](LICENSE)
 
 本项目独立开发，与游戏官方、其他 MAA 项目及行情网站无合作或隶属关系。程序按 `AGPL-3.0-only` 发布，不提供担保。对应源码和构建脚本随版本发布。应用图标为社区二创，第三方素材与服务按各自条款使用。
+
+
+### 1.0.1 虚拟屏兼容性更新
+
+提高不同 Android 系统上的虚拟屏兼容性。Shizuku 服务首次连接超时或连接中断时，在服务运行且授权有效的情况下自动重试一次。已经运行的任务若失去服务连接仍会停止，避免重复启动或重复操作。
+
+Android 11～12 使用兼容模式。Android 13 起优先申请独立显示组，让虚拟屏与主屏分别管理显示状态。Android 14 起同时申请独立焦点。系统拒绝高级显示权限时，助手会自动尝试兼容模式。可在任务台运行日志中查看本次使用的模式。
+
+建议运行时保持主屏亮屏并解锁。部分系统在主屏锁定后仍可能继续显示和操作虚拟屏内的应用，请只选择游戏并在离开前按需停止任务、关闭虚拟屏。另一些系统可能仍有画面但无法响应点击。定时任务的唤醒和解锁检查保持不变。
+
+分档创建和独立显示组保活的设计参考 MaaEnd 安卓端使用的 [MaaFwApp 虚拟屏管理](https://github.com/Aliothmoon/MaaFwApp/blob/66ba63ed6f7beb5bfaa712737f8a30715388c227/app/src/main/java/com/aliothmoon/maafw/remote/internal/VirtualDisplayManager.kt)与[电源管理](https://github.com/Aliothmoon/MaaFwApp/blob/66ba63ed6f7beb5bfaa712737f8a30715388c227/app/src/main/java/com/aliothmoon/maafw/remote/internal/PowerController.kt)。助手沿用原有的 Shizuku UserService 和 Root 服务。
