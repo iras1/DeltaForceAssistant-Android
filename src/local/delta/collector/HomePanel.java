@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
@@ -19,6 +20,9 @@ final class HomePanel {
     private Button serviceButton, authorize, open, select, unlockButton;
     private Switch unlock;
     private TextView wakeHint;
+    private LinearLayout displayCard;
+    private TextView displayTitle, displayDetail;
+    private DisplayHint shownHint;
     private ImageView appIcon;
     private String iconPackage;
 
@@ -67,6 +71,17 @@ final class HomePanel {
         serviceButton.setTextColor(desk.delta?0xff11553d:0xff254bb2);
         serviceButton.setTypeface(null,Typeface.BOLD);
         desk.gap(parent,14);
+
+        displayCard=desk.column();
+        displayCard.setPadding(desk.d(15),desk.d(11),desk.d(15),desk.d(11));
+        parent.addView(displayCard,-1,-2);
+        displayTitle=desk.strong(displayCard,"",14,desk.ink);
+        desk.gap(displayCard,5);
+        displayDetail=desk.label(displayCard,"",13,desk.ink);
+        displayDetail.setLineSpacing(desk.d(2),1f);
+        shownHint=null;
+        refreshDisplayHint();
+        desk.gap(parent,12);
 
         LinearLayout controller=desk.card(parent);
         LinearLayout controllerHead=desk.row(controller);
@@ -138,8 +153,24 @@ final class HomePanel {
         button.setEnabled(enabled);
     }
 
+    private void refreshDisplayHint(){
+        int sdk=Build.VERSION.SDK_INT;
+        DisplayHint hint=DisplayHint.resolve(sdk,app.live?app.displayMode:"");
+        if(hint==shownHint)return;
+        shownHint=hint;
+        int ink=hint.ink(desk.dark);
+        displayCard.setBackground(desk.shape(hint.background(desk.dark),16));
+        String release=sdk==32?"12L":Build.VERSION.RELEASE;
+        displayTitle.setText("Android "+release+" · "+hint.title);
+        displayTitle.setTextColor(ink);
+        desk.leading(displayTitle,hint==DisplayHint.INDEPENDENT?"check":"info",17,ink);
+        displayDetail.setText(hint.detail);
+        displayDetail.setTextColor(ink);
+    }
+
     void refresh(){
         if(serviceState==null)return;
+        refreshDisplayHint();
         boolean transitioning=app.serviceTransitioning();
         boolean canChange=!app.busy && !app.taskActive() && !transitioning;
         desk.update(serviceState,app.live?"虚拟屏运行中":app.sleeping?"等待下次上线":

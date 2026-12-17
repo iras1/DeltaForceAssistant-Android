@@ -21,6 +21,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     TextView status; String entry; FeedbackPanel feedback;
     volatile IScreen service;
     boolean live, busy, bound; String activePackage="", activeEntry="";
+    String displayMode="";
     final Handler timer=new Handler(Looper.getMainLooper());
     boolean repeat;
     private TaskRun task;
@@ -1297,13 +1298,13 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                     if(task==run)launchFailed(err);
                     return;
                 }
+                displayMode=err.startsWith(ScreenCompat.SUCCESS)?err.substring(ScreenCompat.SUCCESS.length()):"";
                 live=true;activePackage=name;activeEntry=component;getPreferences(0).edit().putString("pkg",name).apply();
                 Diagnostics.probe(this);
                 updatePreviewTarget();
                 if(task!=run)return;
-                if(err.startsWith(ScreenCompat.SUCCESS)){
-                    String mode=err.substring(ScreenCompat.SUCCESS.length());
-                    progress("虚拟屏 · "+mode+(mode.startsWith(ScreenCompat.BASIC)?" · 请保持主屏亮屏解锁":""));
+                if(!displayMode.isEmpty()){
+                    progress("虚拟屏 · "+displayMode+(displayMode.startsWith(ScreenCompat.BASIC)?" · 请保持主屏亮屏解锁":""));
                 }
                 msg("轻点预览放大后操作游戏。");
                 if(startOnLaunch){

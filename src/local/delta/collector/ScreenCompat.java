@@ -2,6 +2,8 @@ package local.delta.collector;
 
 /** Only retry display allocation. Never retry the game launch or a gesture. */
 final class ScreenCompat {
+    static final int GROUP_SDK = 33;
+    static final int FOCUS_SDK = 34;
     // Android DisplayManager bits. Tier selection follows MaaEnd's MaaFwApp, see README.
     static final int TRUSTED = 1 << 10;
     static final int OWN_DISPLAY_GROUP = 1 << 11;
@@ -36,12 +38,12 @@ final class ScreenCompat {
     }
 
     static <T> Result<T> create(int sdk, Factory<T> factory) {
-        if (sdk < 33) return new Result<>(factory.create(BASE, false), BASIC);
+        if (sdk < GROUP_SDK) return new Result<>(factory.create(BASE, false), BASIC);
         int basic = BASE | TOUCH_FEEDBACK_DISABLED;
         int flags = basic | TRUSTED | OWN_DISPLAY_GROUP | ALWAYS_UNLOCKED;
-        if (sdk >= 34) flags |= OWN_FOCUS | DEVICE_DISPLAY_GROUP | STEAL_TOP_FOCUS_DISABLED;
+        if (sdk >= FOCUS_SDK) flags |= OWN_FOCUS | DEVICE_DISPLAY_GROUP | STEAL_TOP_FOCUS_DISABLED;
         try {
-            if (sdk >= 34) {
+            if (sdk >= FOCUS_SDK) {
                 try {
                     return new Result<>(factory.create(flags, true), STANDARD);
                 } catch (IllegalArgumentException unsupportedRate) {
