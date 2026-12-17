@@ -112,7 +112,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         permissionAction=null;
         if(result==PackageManager.PERMISSION_GRANTED) {
             if(action==ServiceAction.AUTHORIZE)authorizeService();
-            else connectService(action);
+            else connectService(action,false,true);
         } else {
             closeAfterBind=null;
             launchFailed("Shizuku 授权未获得。");
@@ -153,7 +153,6 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         status.setPadding(dp(2),dp(5),dp(2),dp(5));
         HomePermissions.retireSampleTree(this);
         feedback=new FeedbackPanel(this,desk);
-        feedback.build();
         desk.finish();
         if(!guideFinished){
             guideDialog=new GuideDialog(this,true,b);
@@ -849,12 +848,13 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     }
     private static final long FRAME_WAIT_MS=15_000;
     private static final int FRAME_RETRIES=3;
-    Bitmap taskFrame() throws Exception {
+    Bitmap taskFrame() throws Exception {return taskFrame(null);}
+    Bitmap taskFrame(long[] stamp) throws Exception {
         long started=SystemClock.elapsedRealtime();
         for(int retry=0;retry<=FRAME_RETRIES;retry++){
             checkTaskCancellation();
             if(retry>0)progress("等待游戏画面超时 · 正在重新检测画面（"+retry+"/"+FRAME_RETRIES+"）");
-            Bitmap frame=waitForFrame();
+            Bitmap frame=waitForFrame(stamp);
             if(frame!=null){
                 if(SystemClock.elapsedRealtime()-started>=2000)progress("已获取游戏画面 · 继续识别");
                 return frame;
@@ -862,7 +862,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         }
         throw new IOException("等待游戏画面超时，已重试 3 次");
     }
-    private Bitmap waitForFrame() throws Exception {
+    private Bitmap waitForFrame(long[] stamp) throws Exception {
         long deadline=SystemClock.elapsedRealtime()+FRAME_WAIT_MS;
         while(SystemClock.elapsedRealtime()<deadline){
             checkTaskCancellation();
@@ -871,7 +871,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                 if(grab.isDone())return;
                 try{
                     if(!live || isDestroyed() || gameFrames==null)throw new IllegalStateException("虚拟屏已关闭");
-                    Bitmap frame=gameFrames.snapshot();
+                    Bitmap frame=gameFrames.snapshot(stamp);
                     if(!grab.complete(frame) && frame!=null)frame.recycle();
                 }catch(RuntimeException e){grab.completeExceptionally(e);}
             });
@@ -918,6 +918,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             String result="";
             boolean failed=false;
             Bitmap stopped=null;
+            String context="初始化文字识别";
             try{
                 checkTaskCancellation();
                 try(LineReader reader=new LineReader(this)){
@@ -927,6 +928,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                     result=collector.run(inspectOnly,run.flowTest);
                     stopped=collector.failureFrame;
                     failed=result.startsWith("已暂停");
+                    if(failed)context=collector.context();
                 }
             }catch(LinkageError e){
                 Diagnostics.error("task.linkage",e);
@@ -943,11 +945,15 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             final String report=result;
             final boolean error=failed;
             final Bitmap stoppedFrame=stopped;
+            final String incidentContext=context;
             runOnUiThread(()->{
                 busy=false;
-                if(destroying)return;
-                if(task!=run){desk.refreshRunControl();return;}
-                if(error){feedback.failure(report,desk.runLog.text(),stoppedFrame);launchFailed(report);return;}
+                if(destroying || task!=run){
+                    Diagnostics.release(stoppedFrame);
+                    if(!destroying)desk.refreshRunControl();
+                    return;
+                }
+                if(error){launchFailed(report,stoppedFrame,incidentContext);return;}
                 android.util.Log.i("DeltaTask",report);
                 desk.log(report);msg(report);
                 LoginTiming timing=new LoginTiming(getPreferences(0));
@@ -969,8 +975,16 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     }
     static final String[] DEPT={"技术中心","工作台","制药台","防具台"};
     void launchFailed(String text){
+        launchFailed(text,null,"服务、任务调度或游戏启动");
+    }
+    private void launchFailed(String text,Bitmap stopped,String context){
         Diagnostics.step("ERROR launchFailed",text);
-        if(testWaiting()){wakeFailure(text);return;}
+        if(testWaiting()){Diagnostics.release(stopped);wakeFailure(text);return;}
+        if(Diagnostics.enabled() && !destroying){
+            String state=context+"\n控制器="+(usingRoot()?"Root":"Shizuku")+" 模式="+(live?displayMode:"未连接")
+                    +"\n"+(gameFrames==null?"无渲染器":gameFrames.diagnosticState());
+            Diagnostics.incident(text,taskActive()?desk.runLog.text():"",state,stopped,live?gameFrames:null);
+        }else Diagnostics.release(stopped);
         if(taskActive()){
             String report=text.startsWith("已暂停")?text:"已暂停："+text;
             desk.log(report);
@@ -1008,6 +1022,9 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     }
     private void connectService(ServiceAction action){connectService(action,rootSelected);}
     private void connectService(ServiceAction action,boolean root){
+        connectService(action,root,false);
+    }
+    private void connectService(ServiceAction action,boolean root,boolean newlyGranted){
         if(Diagnostics.enabled())Diagnostics.event("service.request action="+action+" root="+root+" busy="+busy+" bound="+bound);
         if(destroying || closingService || closingGame || (binding!=null && connection!=null)
                 || (action!=ServiceAction.CLOSE_GAME && (busy || choosingApp)) || permissionAction!=null)return;
@@ -1030,9 +1047,6 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                 }
                 permissionAction=action;Shizuku.requestPermission(++permissionRequest);return;
             }
-            if(action==ServiceAction.AUTHORIZE && !root && connection==null){
-                saveControl(false);msg("已获得 Shizuku 授权。");return;
-            }
             if(service!=null && action!=ServiceAction.AUTHORIZE){
                 if(action==ServiceAction.CLOSE_GAME)closeBoundGame();
                 else if(action==ServiceAction.OPEN)launch();
@@ -1041,7 +1055,8 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             if(action==ServiceAction.CLOSE_GAME)openAfterBind=false;
             openAfterBind|=action==ServiceAction.OPEN;
             if(binding!=null)return;
-            startBinding(new ScreenConnection(root,false));
+            boolean setup=action==ServiceAction.AUTHORIZE || action==ServiceAction.LOAD || newlyGranted;
+            startBinding(new ScreenConnection(root,false,setup,action==ServiceAction.AUTHORIZE || newlyGranted));
         }catch(Exception e){
             Diagnostics.error("service.connect",e);
             permissionAction=null;
@@ -1080,7 +1095,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         }
         cancelBindTimeout();
         // Preserve the pending action. Retire the old callback before unbinding it.
-        ScreenConnection next=new ScreenConnection(false,true);
+        ScreenConnection next=new ScreenConnection(false,true,pending.setup,pending.explicit);
         binding=next;
         pending.release();
         progress("Shizuku 服务"+reason+" · 自动重试一次");
@@ -1093,14 +1108,15 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     }
     // Keep the idle service available until the replacement binder is ready.
     private final class ScreenConnection implements ServiceConnection {
-        final boolean root,retry;
+        final boolean root,retry,setup,explicit;
         final Shizuku.UserServiceArgs args;
         boolean released;
-        ScreenConnection(boolean root,boolean retry){
+        ScreenConnection(boolean root,boolean retry,boolean setup,boolean explicit){
             this.root=root;this.retry=retry;
+            this.setup=setup;this.explicit=explicit;
             // Shizuku groups callbacks by tag, including late callbacks after a timeout.
             args=root?null:new Shizuku.UserServiceArgs(new ComponentName(Main.this,ScreenService.class))
-                    .daemon(false).processNameSuffix("screen").version(13)
+                    .daemon(false).processNameSuffix("screen").version(14)
                     .tag("screen-"+java.util.UUID.randomUUID());
         }
         void requestRoot(){
@@ -1167,6 +1183,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                 binding=null;connection=this;service=next;
                 saveControl(root);
                 if(previous!=null)previous.release();
+                if(setup)desk.home.permissions.afterGrant(next,root,explicit);
                 boolean shouldOpen=openAfterBind;
                 openAfterBind=false;
                 if(lockingForTest)lockAndTest();
@@ -1215,9 +1232,11 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         Diagnostics.step("ERROR bind.failed",message);
         if(destroying || (failed!=binding && failed!=connection))return;
         if(failed.root)rootVerified=false;
-        if(failed==binding){cancelBinding();closeAfterBind=null;}
-        else {detachScreenService();failed.release();}
-        launchFailed(message);
+        if(failed==binding){cancelBinding();closeAfterBind=null;launchFailed(message);}
+        else {
+            launchFailed(message);
+            detachScreenService();failed.release();
+        }
     }
     void closeScreenService(){
         if(destroying || closingService || closingGame)return;

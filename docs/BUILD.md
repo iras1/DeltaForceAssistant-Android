@@ -32,6 +32,20 @@ $build = @{
 
 ## 测试范围
 
+画面恢复、重复操作保护、辅助权限范围和异常 ZIP 可以用 JDK 离线检查。这组测试使用模拟数据，不修改系统权限，也不需要手机。临时目录中只会生成本次测试的类文件和模拟记录。
+
+```powershell
+$out = Join-Path $env:TEMP ("df-recovery-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $out | Out-Null
+$src = 'src/local/delta/collector'
+& "$($build.Jdk)/bin/javac.exe" --release 8 -encoding UTF-8 -d $out "$src/FlowRecovery.java" "$src/HelperSetup.java" "$src/IncidentArchive.java" "$src/DebugStore.java" tests/RecoveryChecks.java tests/IncidentChecks.java
+if ($LASTEXITCODE) { throw 'javac failed' }
+foreach ($suite in 'RecoveryChecks', 'IncidentChecks') {
+    & "$($build.Jdk)/bin/java.exe" "-Djava.io.tmpdir=$out" -cp $out "local.delta.collector.$suite"
+    if ($LASTEXITCODE) { throw $suite }
+}
+```
+
 tests/run.ps1 会向所选 Android 设备写入临时测试包与模板并执行检查，构建不会自动调用。仅在明确授权且仅连接目标测试机时单独运行。不要提交本机画面。无额外图片时，EventChecks 使用随包模板构造 7 个场景。
 
 ```powershell

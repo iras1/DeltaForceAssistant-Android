@@ -154,7 +154,6 @@ final class Console extends Ui {
     }
     private void renderSection(int index){
         section=index;
-        if(app.feedback!=null)app.feedback.refreshVisibility();
         overview.setVisibility(index==0?View.VISIBLE:View.GONE);
         strategyHost.setVisibility(index==1?View.VISIBLE:View.GONE);
         logHost.setVisibility(index==2?View.VISIBLE:View.GONE);
@@ -164,15 +163,9 @@ final class Console extends Ui {
         if(index==2)showLogs();
         if(app.status!=null)app.status.setVisibility(index==2?View.GONE:View.VISIBLE);
     }
-    private void showLogs(){
+    void showLogs(){
         logHost.removeAllViews();history=null;
-        LinearLayout switches=row(logHost);
-        Button liveLog=compact(switches,"运行日志",()->{showingOutput=false;showLogs();});
-        switches.addView(new View(app),d(6),1);
-        Button totals=compact(switches,"产出日志",()->{showingOutput=true;showLogs();});
-        Button inactive=showingOutput?liveLog:totals;
-        press(inactive,surface,12);inactive.setTextColor(muted);
-        gap(logHost,10);
+        app.feedback.header(logHost);
         if(!showingOutput){
             history=label(logHost,"",14,ink);
             history.setBackground(shape(surface,16));
@@ -181,7 +174,8 @@ final class Console extends Ui {
             history.setTextIsSelectable(true);
             renderHistory();return;
         }
-        switches.addView(new View(app),new LinearLayout.LayoutParams(0,1,1));
+        LinearLayout switches=row(logHost);
+        switches.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         Button clear=compact(switches,"清空产出日志",()->new AlertDialog.Builder(app)
             .setTitle("清空产出日志？").setMessage("将删除四个制造站的全部产出统计。队列进度会保留。")
             .setNegativeButton("取消",null).setPositiveButton("清空",(dialog,id)->{
@@ -233,7 +227,7 @@ final class Console extends Ui {
         action(first,"打开游戏",()->{dialog.dismiss();app.open();});
         action(first,"重置配方排除记录",()->{dialog.dismiss();resetRecipeExclusions();});
         LinearLayout second=new LinearLayout(app);panel.addView(second);
-        action(second,"异常样本采集",()->{dialog.dismiss();app.feedback.show();});
+        action(second,"调试日志",()->{dialog.dismiss();app.feedback.show();});
         action(second,"登号时间",()->{dialog.dismiss();scheduleSettings();});
         LinearLayout stopRow=new LinearLayout(app);panel.addView(stopRow);
         action(stopRow,"关闭虚拟屏并停止游戏",()->{dialog.dismiss();app.closeGameNow();}).setTextColor(danger);
@@ -287,7 +281,6 @@ final class Console extends Ui {
         buildTaskPanels();
         previewCover();
         app.status.setTextColor(muted);
-        app.feedback.build();
         tab(active);
         refresh();
         ((ScrollView)overlay.getParent()).post(()->((ScrollView)overlay.getParent()).scrollTo(0,scrollY));
@@ -402,7 +395,7 @@ final class Console extends Ui {
                     .setItems(new String[]{"1 分钟后","2 分钟后","5 分钟后","10 分钟后","30 分钟后"},
                         (dialog,index)->app.scheduleFlowTest(new int[]{1,2,5,10,30}[index]))
                     .setNegativeButton("取消",null).show());
-            option("camera","异常样本采集",Diagnostics.enabled()?"调试记录中 · 导出日志或关闭":"调试模式、导出日志与画面反馈",()->app.feedback.show());
+
             option("bell","消息推送",prefs.getString("hook","").isEmpty()?"本机异常通知 · Webhook 未设置":"Webhook 已设置 · 收菜完成、任务异常与满仓",this::alerts);
             option("refresh","重置配方排除记录","换号后可重新尝试此前明确提示未解锁的配方",this::resetRecipeExclusions);
             group("帮助与关于");
@@ -418,7 +411,7 @@ final class Console extends Ui {
                     Toast.makeText(app,"无法复制，请手动输入群号 "+qqGroup,Toast.LENGTH_LONG).show();
                 }
             });
-            option("info","关于","特勤处助手 1.0.2",()->new AlertDialog.Builder(app).setTitle("关于特勤处助手").setMessage("独立开发的安卓客户端。配方目录与 OCR 模型来自 MaaDeltaForce v1.0.3（MIT）。使用 Shizuku API、libsu 与 ONNX Runtime。行情来源为 moligod。").setPositiveButton("关闭",null).show());
+            option("info","关于","特勤处助手 1.0.3",()->new AlertDialog.Builder(app).setTitle("关于特勤处助手").setMessage("独立开发的安卓客户端。配方目录与 OCR 模型来自 MaaDeltaForce v1.0.3（MIT）。使用 Shizuku API、libsu 与 ONNX Runtime。行情来源为 moligod。").setPositiveButton("关闭",null).show());
             LinearLayout star=row(overlay);
             star.setGravity(Gravity.CENTER);
             star.setMinimumHeight(d(54));
@@ -708,6 +701,7 @@ final class Console extends Ui {
     static String stamp(long time){return new SimpleDateFormat("MM-dd HH:mm:ss",Locale.CHINA).format(new Date(time));}
     void log(String s){
         Diagnostics.step("task.log",s);
+        if(Diagnostics.enabled() && app.taskActive())Diagnostics.event("run "+DebugStore.safeRun(s).trim());
         if(!app.taskActive())return;
         appendLog(s);
     }

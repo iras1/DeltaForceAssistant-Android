@@ -12,7 +12,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /** Opt-in, app-only flight recorder. Never pass untrusted strings to event(). */
 public final class Diagnostics extends Application {
-    private static final String KEY="debugRecording";
+    // v1.0.2 only asked for text logs. Screenshots require a new opt-in.
+    private static final String KEY="debugWithIncidentV1";
+    private static IncidentArchive archive;
+    static volatile long incidentTime;
+    static volatile boolean imageAvailable, saving, incidentFailed;
+    private static final String EXPORT_PREFIX="diagnostic-export-";
     private static final Handler main=new Handler(Looper.getMainLooper());
     private static final ThreadPoolExecutor io=new ThreadPoolExecutor(1,1,15,TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(512),r->new Thread(r,"diagnostic-writer"));
@@ -56,11 +61,22 @@ public final class Diagnostics extends Application {
         if(!getPackageName().equals(Application.getProcessName()))return;
         app=this;
         store=new DebugStore(getNoBackupFilesDir(),2*1024*1024);
+        archive=new IncidentArchive(getNoBackupFilesDir());
+        io.execute(()->{
+            try{
+                archive.discardPending();
+                incidentTime=archive.latest.lastModified();
+                imageAvailable=archive.hasImage();
+                File[] abandoned=getCacheDir().listFiles((dir,n)->n.startsWith(EXPORT_PREFIX) && n.endsWith(".zip"));
+                if(abandoned!=null)for(File old:abandoned)old.delete();
+            }catch(IOException|RuntimeException e){incidentFailed=true;}
+            notifyLogs();
+        });
         if(getSharedPreferences("diagnostics",0).getBoolean(KEY,false))set(true);
     }
     static boolean enabled(){return active;}
     static boolean failed(){return writeFailed;}
-    static boolean hasRecords(){return active || store.exists() || !io.getQueue().isEmpty();}
+    static boolean hasRecords(){return active || saving || incidentTime>0 || store.exists();}
     static void attach(Main activity){screen=new WeakReference<>(activity);event("activity.create");}
     static void detach(Main activity){if(screen.get()==activity)screen.clear();event("activity.destroy");}
     static void set(boolean on){
@@ -94,7 +110,7 @@ public final class Diagnostics extends Application {
         };
         Thread.setDefaultUncaughtExceptionHandler(hook);
         sampled.clear();
-        event("record.start diagnostic=3 sdk="+Build.VERSION.SDK_INT+" Android="+Build.VERSION.RELEASE
+        event("record.start diagnostic=4 sdk="+Build.VERSION.SDK_INT+" Android="+Build.VERSION.RELEASE
                 +" device="+Build.MANUFACTURER+"/"+Build.MODEL+" abi="+Build.SUPPORTED_ABIS[0]
                 +" pid="+android.os.Process.myPid());
         try{
@@ -173,27 +189,106 @@ public final class Diagnostics extends Application {
         event(stage+DebugStore.codes(raw)+" |"+path);
     }
     interface Done{void finish(String result);}
+    static void notifyLogs(){
+        main.post(()->{
+            Main activity=screen.get();
+            if(activity!=null && !activity.isDestroyed() && activity.feedback!=null)
+                activity.feedback.refreshDebugStatus();
+        });
+    }
+    private static String device(){
+        String version="";
+        try{
+            android.content.pm.PackageInfo p=app.getPackageManager().getPackageInfo(app.getPackageName(),0);
+            version=p.versionName+" ("+p.getLongVersionCode()+")";
+        }catch(Exception ignored){}
+        return "特勤处助手 "+version+"\nAndroid "+Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")"
+                +"\n设备 "+Build.MANUFACTURER+" "+Build.MODEL+"\nABI "+Build.SUPPORTED_ABIS[0]
+                +"\n记录时间 "+java.time.Instant.now()+"\n当前进程丢弃记录 "+dropped.get()+"\n";
+    }
+    static void release(android.graphics.Bitmap bitmap){
+        if(bitmap!=null && !bitmap.isRecycled())bitmap.recycle();
+    }
+    // Ownership of the detached game bitmap is transferred here, never the main display.
+    static void incident(String reason,String steps,String context,android.graphics.Bitmap frame,GameFrames renderer){
+        if(!active){release(frame);return;}
+        CompletableFuture<android.graphics.Bitmap> capture=frame==null && renderer!=null?
+                renderer.incidentFrame():CompletableFuture.completedFuture(frame);
+        String time=java.time.Instant.now().toString();
+        String message=DebugStore.safeRun(reason);
+        String recent=DebugStore.safeRun(steps);
+        event("incident "+time+" "+DebugStore.codes(reason)+" "+context.replace('\n',' '));
+        saving=true;
+        notifyLogs();
+        try{io.execute(()->{
+            android.graphics.Bitmap owned=null;
+            try{
+                try{owned=capture.get(2,TimeUnit.SECONDS);}
+                catch(Exception unavailable){capture.thenAccept(Diagnostics::release);}
+                byte[] snapshot=store.snapshot();
+                String detail=device()+"异常时间 "+time+"\n"+context+"\n原因 "+message;
+                boolean image=owned!=null && !owned.isRecycled();
+                try{
+                    FeedbackReport report=new FeedbackReport(image?owned:null,detail+(image?"已抓取虚拟屏画面":"无有效虚拟屏画面"),recent);
+                    archive.save(out->report.write(out,snapshot));
+                }catch(IOException|RuntimeException badImage){
+                    if(!image)throw badImage;
+                    image=false;
+                    FeedbackReport report=new FeedbackReport(null,detail+"画面写入失败，已保留日志",recent);
+                    archive.save(out->report.write(out,snapshot));
+                }
+                imageAvailable=image;
+                incidentTime=archive.latest.lastModified();
+                incidentFailed=false;
+                write(line("incident.saved image="+image));
+            }catch(IOException|RuntimeException e){
+                incidentFailed=true;imageAvailable=false;incidentTime=0;
+                try{archive.clear();}catch(IOException ignored){}
+                write(line("ERROR incident.write "+DebugStore.trace(e)));
+            }finally{release(owned);saving=false;notifyLogs();}
+        });}catch(RejectedExecutionException full){
+            capture.thenAccept(Diagnostics::release);saving=false;incidentFailed=true;imageAvailable=false;incidentTime=0;
+            dropped.incrementAndGet();notifyLogs();
+        }
+    }
     static void clear(Done done){
         try{io.execute(()->{
-            try{store.clear();writeFailed=false;dropped.set(0);main.post(()->done.finish("已清空本机调试日志"));}
-            catch(Exception e){main.post(()->done.finish("清空失败，请检查存储空间"));}
+            try{
+                archive.clear();incidentTime=0;imageAvailable=false;incidentFailed=false;
+                store.clear();writeFailed=false;dropped.set(0);
+                if(active)write(line("record.cleared recording=true"));
+                main.post(()->done.finish("已清空本机调试记录和异常画面"));
+            }catch(Exception e){main.post(()->done.finish("清空失败，请检查存储空间"));}
+            notifyLogs();
         });}catch(RejectedExecutionException busy){done.finish("记录繁忙，请稍后重试");}
     }
     static void export(Uri uri,Done done){
         try{io.execute(()->{
+            File temp=null;
             try{
                 byte[] bytes=store.snapshot();
-                if(bytes.length==0){main.post(()->done.finish("暂无调试日志，请先开启调试模式并复现问题"));return;}
+                if(bytes.length==0 && incidentTime==0){
+                    main.post(()->done.finish("暂无调试记录，请先开启调试模式并复现问题"));return;
+                }
+                temp=File.createTempFile(EXPORT_PREFIX,".zip",app.getCacheDir());
+                try(OutputStream out=new FileOutputStream(temp)){
+                    archive.bundle(out,bytes,device()+(incidentFailed?"本次异常保存失败\n":""),!incidentFailed && incidentTime>0);
+                }
+                final File ready=temp;
                 new Thread(()->{
                     try{
                         try(OutputStream out=app.getContentResolver().openOutputStream(uri,"wt")){
                             if(out==null)throw new IOException();
-                            out.write(bytes);
+                            java.nio.file.Files.copy(ready.toPath(),out);
                         }
-                        main.post(()->done.finish("已导出调试日志，请检查后再分享"));
+                        main.post(()->done.finish("调试 ZIP 已导出，分享前请核对画面和日志"));
                     }catch(Exception e){main.post(()->done.finish("导出失败，请重新选择保存位置"));}
+                    finally{ready.delete();}
                 },"diagnostic-export").start();
-            }catch(Exception e){main.post(()->done.finish("无法读取调试日志"));}
+            }catch(Exception e){
+                if(temp!=null)temp.delete();
+                main.post(()->done.finish("打包失败，请检查存储空间"));
+            }
         });}catch(RejectedExecutionException busy){done.finish("记录繁忙，请稍后重试");}
     }
 }

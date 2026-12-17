@@ -11,7 +11,7 @@ $ErrorActionPreference = 'Stop'
 $p = Join-Path $PSScriptRoot '../src/local/delta/collector'
 $dest = Join-Path $env:TEMP ('df-checks-' + [guid]::NewGuid())
 New-Item -Type Directory "$dest/classes" | Out-Null
-& "$Jdk/bin/javac.exe" -source 8 -target 8 -encoding UTF-8 -bootclasspath "$Platform/android.jar;$BuildTools/core-lambda-stubs.jar" -d "$dest/classes" "$p/StationBudget.java" "$p/RunLog.java" "$p/StationLevel.java" "$p/StationStatus.java" "$p/Webhook.java" "$p/MarketGate.java" "$p/ProfitPlan.java" "$p/FeedbackReport.java" "$p/RoundLockPolicy.java" "$p/LoginTiming.java" "$p/ControlAccess.java" "$p/RecipeAccess.java" "$p/Production.java" "$p/TaskPlan.java" "$p/WakeSecret.java" "$PSScriptRoot/PlanChecks.java" "$p/ReconnectPrompt.java" "$p/EventNotice.java" "$PSScriptRoot/EventChecks.java"
+& "$Jdk/bin/javac.exe" -source 8 -target 8 -encoding UTF-8 -bootclasspath "$Platform/android.jar;$BuildTools/core-lambda-stubs.jar" -d "$dest/classes" "$p/StationBudget.java" "$p/RunLog.java" "$p/StationLevel.java" "$p/StationStatus.java" "$p/Webhook.java" "$p/MarketGate.java" "$p/ProfitPlan.java" "$p/FeedbackReport.java" "$p/IncidentArchive.java" "$p/RoundLockPolicy.java" "$p/LoginTiming.java" "$p/ControlAccess.java" "$p/RecipeAccess.java" "$p/Production.java" "$p/TaskPlan.java" "$p/WakeSecret.java" "$PSScriptRoot/PlanChecks.java" "$p/ReconnectPrompt.java" "$p/EventNotice.java" "$PSScriptRoot/EventChecks.java"
 if ($LASTEXITCODE) { throw 'javac failed' }
 & "$Jdk/bin/jar.exe" cf "$dest/check.jar" -C "$dest/classes" .
 if ($LASTEXITCODE) { throw 'jar failed' }

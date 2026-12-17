@@ -47,6 +47,22 @@ final class DebugStore {
         if(text!=null)for(String code:CODES)if(text.contains(code))out.append(' ').append(code);
         return out.length()==0?" OTHER":out.toString();
     }
+    // Only for messages already displayed in the app's own run log. Never pass input, raw OCR or logcat.
+    static String safeRun(String text){
+        if(text==null)return "";
+        StringBuilder safe=new StringBuilder();
+        for(String line:text.split("\\r?\\n")){
+            String lower=line.toLowerCase(java.util.Locale.ROOT);
+            if(lower.contains("://") || lower.contains("token") || lower.contains("password")
+                    || lower.contains("authorization") || lower.contains("webhook") || lower.contains("cookie")
+                    || lower.contains("密钥") || lower.contains("密码") || lower.contains("手势轨迹")
+                    || lower.contains("/data/") || lower.contains("/storage/") || lower.contains("uid"))
+                line="[已隐藏敏感内容]"+codes(line);
+            safe.append(line.substring(0,Math.min(line.length(),500))).append('\n');
+            if(safe.length()>=20000)break;
+        }
+        return safe.toString();
+    }
     static String trace(Throwable error){
         StringBuilder out=new StringBuilder();
         for(int cause=0;error!=null && cause<4;cause++,error=error.getCause()){

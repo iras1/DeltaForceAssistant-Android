@@ -152,15 +152,28 @@ final class GameFrames implements AutoCloseable {
     }
 
     /** Returns a separate bitmap owned by the caller. */
-    Bitmap snapshot() {
+    Bitmap snapshot() {return snapshot(null);}
+    Bitmap snapshot(long[] stamp) {
         if (closed) return null;
-        return call(() -> {
-            if (frame == 0 || SystemClock.elapsedRealtime() - received > SNAPSHOT_MAX_AGE_MS) {
-                return null;
-            }
-            Bitmap image = readCurrent();
-            return image == null ? null : image.copy(Bitmap.Config.ARGB_8888, false);
-        });
+        return call(() -> copyOnRenderer(stamp));
+    }
+    private Bitmap copyOnRenderer(long[] stamp){
+        if(frame==0 || SystemClock.elapsedRealtime()-received>SNAPSHOT_MAX_AGE_MS)return null;
+        Bitmap image=readCurrent();
+        if(stamp!=null){stamp[0]=frame;stamp[1]=received;}
+        return image==null?null:image.copy(Bitmap.Config.ARGB_8888,false);
+    }
+    // Queue the read before a disconnect tears down EGL. Never wait for the GPU on the UI thread.
+    java.util.concurrent.CompletableFuture<Bitmap> incidentFrame(){
+        java.util.concurrent.CompletableFuture<Bitmap> result=new java.util.concurrent.CompletableFuture<>();
+        if(closed || !handler.post(()->{
+            if(result.isDone())return;
+            try{
+                Bitmap b=copyOnRenderer(null);
+                if(!result.complete(b) && b!=null)b.recycle();
+            }catch(RuntimeException unavailable){result.complete(null);}
+        }))result.complete(null);
+        return result;
     }
 
     @Override

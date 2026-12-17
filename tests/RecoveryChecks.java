@@ -1,0 +1,96 @@
+package local.delta.collector;
+
+import local.delta.collector.FlowRecovery.*;
+import java.util.*;
+import java.io.IOException;
+
+/** Deterministic host tests. No device or operating system operations. */
+public final class RecoveryChecks {
+    static int n;
+    static void test(boolean value){if(!value)throw new AssertionError("case "+(n+1));n++;}
+    static Action decide(Page p,Target target,Send pending,boolean expired){
+        return FlowRecovery.decide(new Scene(p,0),target,0,pending,expired);
+    }
+    public static void main(String[] args){
+        test(!FlowRecovery.runningTimer("12:00:00","生产厂"));
+        test(!FlowRecovery.runningTimer("08:00:00","一键补齐"));
+        test(FlowRecovery.runningTimer("剩余时间：11:59:52","中址"));
+        test(FlowRecovery.runningTimer("01:59:52","中止"));
+        test(!FlowRecovery.runningTimer("剩余时间","中止"));
+        for(String stop:new String[]{"中止制造","终止生产","停止制造","取消制造","暂停生产","制造中","生产中"})
+            test(FlowRecovery.stopAction(stop));
+        test(!FlowRecovery.stopAction("制造"));
+        test(!FlowRecovery.stopAction("生产"));
+        test(decide(Page.RUNNING,Target.OVERVIEW,null,false)==Action.BACK);
+        test(decide(Page.RUNNING,Target.RECIPE,null,false)==Action.RESCAN);
+        for(Target t:Target.values())for(Send pending:new Send[]{null,Send.BUY,Send.CLAIM,Send.START}){
+            test(decide(Page.UNKNOWN,t,pending,false)==Action.WAIT);
+            test(decide(Page.UNKNOWN,t,pending,true)==Action.STOP);
+            test(decide(Page.NOTICE,t,pending,false)==Action.DISMISS_NOTICE);
+            test(decide(Page.MODE,t,pending,false)==Action.RESCAN);
+            test(decide(Page.LOBBY,t,pending,false)==Action.RESCAN);
+        }
+        test(!new Scene(Page.STATION,2).same(new Scene(Page.STATION,3)));
+        test(new Scene(Page.REWARD).same(new Scene(Page.REWARD)));
+        test(decide(Page.STATION,Target.OVERVIEW,null,false)==Action.BACK);
+        for(Target target:new Target[]{Target.IDLE,Target.PROGRESS}){
+            test(decide(Page.OVERVIEW,target,null,false)==Action.RESCAN);
+            test(decide(Page.STATION,target,null,false)==Action.BACK);
+        }
+        test(decide(Page.SHEET,Target.OVERVIEW,null,false)==Action.CLOSE_SHEET);
+        test(decide(Page.REWARD,Target.OVERVIEW,null,false)==Action.DISMISS_REWARD);
+        test(decide(Page.OVERVIEW,Target.CLAIM,Send.CLAIM,false)==Action.RESCAN);
+        test(decide(Page.STATION,Target.BUY,Send.BUY,false)==Action.RESCAN);
+        test(decide(Page.STATION,Target.QUOTE,null,false)==Action.RESCAN);
+        test(decide(Page.SHEET,Target.BUY,Send.BUY,false)==Action.WAIT);
+        test(decide(Page.SHEET,Target.BUY,Send.BUY,true)==Action.RESCAN);
+        test(decide(Page.STATION,Target.START,Send.START,true)==Action.RESCAN);
+        test(decide(Page.OVERVIEW,Target.START,Send.START,false)==Action.RESCAN);
+        test(decide(Page.STATION,Target.RECIPE,null,false)==Action.WAIT);
+        test(FlowRecovery.decide(new Scene(Page.STATION,1),Target.RECIPE,0,null,false)==Action.RESCAN);
+        for(Send a:Send.values()){
+            Guard g=new Guard();
+            test(g.canClaim());
+            test(!g.begin(a,true));
+            test(g.begin(a,false));
+            test(!g.canClaim());
+            test(!g.begin(a,false));
+            g.interrupted(a==Send.CLAIM?Target.CLAIM:a==Send.BUY?Target.BUY:Target.START);
+            test(g.pending==null && g.skipCraft==(a!=Send.CLAIM));
+            test(!g.canClaim());
+            test(g.retry() && !g.begin(a,false));
+            test(g.retry() && !g.begin(a,false) && !g.retry());
+            for(int i=0;i<6;i++)test(g.move());
+            test(!g.move());
+        }
+        Guard g=new Guard();
+        for(Send a:new Send[]{Send.CLAIM,Send.BUY,Send.START}){
+            test(g.begin(a,false));
+            g.confirm(a);
+            test(!g.begin(a,false));
+        }
+        Guard cancelled=new Guard();cancelled.interrupted(Target.QUOTE);
+        test(cancelled.skipCraft);
+        test(!cancelled.begin(Send.START,false) && !cancelled.begin(Send.BUY,false));
+        for(int sdk=30;sdk<=37;sdk++){
+            final List<List<String>> calls=new ArrayList<>();
+            int result=HelperSetup.apply(sdk,0,~0,argv->{
+                calls.add(Arrays.asList(argv));
+                if(argv[1].equals("deviceidle"))throw new IOException("not available");
+                return true;
+            });
+            test(calls.size()==(sdk<31?2:sdk<33?3:4));
+            test(result==(HelperSetup.supported(sdk)&~HelperSetup.POWER));
+            for(List<String> c:calls){
+                test(c.get(0).equals("/system/bin/cmd"));
+                test(c.contains("local.delta.collector") || c.contains("+local.delta.collector"));
+                test(!c.contains("settings") && !c.contains("sh"));
+            }
+        }
+        test(HelperSetup.apply(35,0,0,argv->{throw new AssertionError();})==0);
+        test(HelperSetup.apply(35,-1,~0,argv->{throw new AssertionError();})==0);
+        test(HelperSetup.apply(35,10,HelperSetup.POWER,argv->{throw new AssertionError();})==0);
+        test(HelperSetup.apply(35,10,HelperSetup.OVERLAY,argv->Arrays.asList(argv).contains("10"))==HelperSetup.OVERLAY);
+        System.out.println("PASS "+n+" recovery, transaction and scoped setup checks");
+    }
+}

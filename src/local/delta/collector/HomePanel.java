@@ -13,7 +13,7 @@ import android.widget.*;
 final class HomePanel {
     private final Main app;
     private final Console desk;
-    private final HomePermissions permissions;
+    final HomePermissions permissions;
     private TextView rootState;
     private Button rootAuthorize;
     private TextView serviceState, permissionState, application, packageName;
@@ -132,7 +132,7 @@ final class HomePanel {
         desk.leading(title,"moon",19,desk.accent);
         unlockButton=desk.compact(wakeHeader,"唤醒解锁",()->new WakePanel(desk).show());
         SharedPreferences prefs=app.getPreferences(0);
-        desk.label(wakeCard,"定时任务和无人值守巡检到点时会自动唤醒屏幕。",12,desk.muted);
+        desk.label(wakeCard,"已开启 · 定时任务和无人值守巡检到点时会自动唤醒屏幕。",12,desk.muted);
         desk.divide(wakeCard,0);
         unlock=desk.toggle(wakeCard,"自动解锁",prefs.getBoolean("patrolUnlock",false));
         unlock.setOnCheckedChangeListener((view,checked)->{

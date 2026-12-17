@@ -50,8 +50,16 @@ final class RecipeSheet extends Dialog {
         bar.gravity = Gravity.CENTER_HORIZONTAL;
         body.addView(handle, bar);
         LinearLayout header = desk.row(body);
-        desk.strong(header, Main.DEPT[dept], 20, desk.ink);
-        count = desk.flex(header, "", 13, desk.muted);
+        TextView title = desk.strong(header, Main.DEPT[dept], 20, desk.ink);
+        TextView level = desk.label(header, "Lv." + StationLevel.current(desk.prefs,dept), 13, desk.muted);
+        level.setPadding(d(8),0,d(6),0);
+        int width = d(desk.app.getResources().getConfiguration().screenWidthDp);
+        float required = title.getPaint().measureText(Main.DEPT[dept])
+                + level.getPaint().measureText("Lv.3  999 项匹配") + d(32+14+44);
+        if (width < required) {
+            header.addView(new View(desk.app),new LinearLayout.LayoutParams(0,1,1));
+            count = desk.label(body,"",13,desk.muted);
+        } else count = desk.flex(header, "", 13, desk.muted);
         count.setGravity(Gravity.END);
         ImageView close = control(header, "关闭", this::dismiss);
         close.setPadding(d(12),d(12),d(4),d(12));

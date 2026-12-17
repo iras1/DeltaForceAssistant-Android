@@ -7,7 +7,7 @@ final class LoginTiming {
     final int seconds, closeSeconds;
     final boolean late, autoClose;
     LoginTiming(SharedPreferences p){
-        seconds=bounded(p.getInt("lead",150));
+        seconds=bounded(p.getInt("lead",30));
         late=p.getBoolean("loginLate",false);
         autoClose=p.getBoolean("closeGameAfterRound",true);
         closeSeconds=bounded(p.getInt("closeSeconds",10));

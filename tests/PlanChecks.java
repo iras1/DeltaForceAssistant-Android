@@ -163,6 +163,11 @@ public final class PlanChecks {
                         default:throw new UnsupportedOperationException(m.getName());
                     }
                 });
+        check(!new LoginTiming(prefs).late && new LoginTiming(prefs).seconds==30);
+        fields.put("lead",150);
+        fields.put("loginLate",true);
+        check(new LoginTiming(prefs).late && new LoginTiming(prefs).seconds==150);
+        fields.remove("lead");fields.remove("loginLate");
         for(String invalid:Arrays.asList(null,"","未解锁","等级3解锁","Lv.0","Lv.4","Lv.12","1:","Lv.2 30")){
             StationLevel.Reading unchanged=new StationLevel.Reading(3);
             check(unchanged.accept(invalid) && unchanged.level==3);

@@ -254,6 +254,21 @@ public class ScreenService extends IScreen.Stub {
         try{return android.os.Binder.getCallingUid()==context.getPackageManager().getPackageUid("local.delta.collector",0);}
         catch(Exception e){return false;}
     }
+    @Override public int configureHelpers(int requested){
+        if(!ownClient())throw new SecurityException("Only the assistant can configure its own permissions");
+        int user=android.os.Binder.getCallingUid()/100000;
+        return HelperSetup.apply(Build.VERSION.SDK_INT,user,requested,argv->{
+            Process child=new ProcessBuilder(argv).redirectErrorStream(true).start();
+            try{
+                return child.waitFor(2500,java.util.concurrent.TimeUnit.MILLISECONDS) && child.exitValue()==0;
+            }finally{
+                if(child.isAlive())child.destroyForcibly();
+                child.getInputStream().close();
+                child.getOutputStream().close();
+                child.getErrorStream().close();
+            }
+        });
+    }
     @Override public boolean sleepScreen(){
         if(!ownClient())return false;
         try{

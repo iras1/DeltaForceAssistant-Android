@@ -16,4 +16,5 @@ interface IScreen {
     void cancelGestureRecord() = 12;
     String[] launchForDebug(in Surface target, String packageName) = 13;
     String gameProbe() = 14;
+    int configureHelpers(int requested) = 15;
 }

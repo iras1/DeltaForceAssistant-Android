@@ -1,5 +1,6 @@
 package local.delta.collector;
 
+import local.delta.collector.FlowRecovery.*;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.os.SystemClock;
@@ -35,33 +36,136 @@ final class CollectTask {
     }
 
 
-    private boolean scanning, purchaseSent;
-    private String unconfirmedAction, stationProgress;
+    private boolean readOnly;
+    private int currentDept=-1;
+    private final long[] stamp=new long[2];
+    private FlowRecovery.Guard guard=new FlowRecovery.Guard();
+    private String stationProgress;
+    private String expected="游戏入口",confirmed="尚未确认",observed="尚未识别";
+    private long lastAction;
+    private String lastOperation="无";
     private static final long PAGE_MS=15_000, TRANSACTION_MS=30_000;
     private static final java.util.regex.Pattern CLOCK=java.util.regex.Pattern.compile(
             "(\\d{1,3})[:：]([0-5]\\d)[:：]([0-5]\\d)");
     private interface FrameCondition {
         boolean matches() throws Exception;
     }
-
-    // Poll the result of a single action. A delayed response must never replay the action.
-    private void await(String step,long timeout,FrameCondition condition)throws Exception{
+    String context(){
+        return "制造站="+(currentDept<0?"未进入":Main.DEPT[currentDept])+"\n预期步骤="+expected
+                +"\n最近确认="+confirmed+"\n当前识别="+observed+"\n待确认操作="+guard.pending
+                +"\n上次操作="+lastOperation+" 操作距今ms="+(lastAction==0?-1: SystemClock.elapsedRealtime()-lastAction)
+                +"\n帧序号="+stamp[0]+" 帧龄ms="+(stamp[1]==0?-1:SystemClock.elapsedRealtime()-stamp[1]);
+    }
+    private void tap(int x,int y)throws Exception{
+        lastOperation="点击 "+x+","+y;
+        lastAction=SystemClock.elapsedRealtime();
+        host.taskTap(x,y);
+    }
+    private void swipe(int from,int to,int ms)throws Exception{
+        lastOperation="滑动 y="+from+" → "+to;
+        lastAction=SystemClock.elapsedRealtime();
+        int x=from==165?200:190;
+        host.taskGesture(x,from,x,to,ms);
+    }
+    private void begin(Send action)throws IOException{
+        if(!guard.begin(action,readOnly))throw new IOException("操作重复或结果尚未确认，已停止本轮");
+        if(Diagnostics.enabled())Diagnostics.event("transaction.begin "+action+" station="+currentDept);
+    }
+    private void confirm(Send action){
+        guard.confirm(action);
+        if(Diagnostics.enabled())Diagnostics.event("transaction.confirmed "+action+" station="+currentDept);
+    }
+    private void accepted(String step){
+        confirmed=step;observed=step;
+        if(Diagnostics.enabled())Diagnostics.event("scene.ok step="+step+" frame="+stamp[0]);
+    }
+    private boolean reward()throws Exception{return read(555,104,177,60).contains("获得奖励");}
+    private Scene scene()throws Exception{
+        Scene value;
+        if(events.visible(frame))value=new Scene(Page.NOTICE);
+        else if(reward())value=new Scene(Page.REWARD);
+        else if(priceSheet())value=new Scene(Page.SHEET);
+        else if(overview())value=new Scene(Page.OVERVIEW);
+        else if(inLobby())value=new Scene(Page.LOBBY);
+        else if(modeSelection())value=new Scene(Page.MODE);
+        else{
+            String heading=read(49,12,155,44);
+            value=new Scene(Page.UNKNOWN);
+            for(int i=0;i<Main.DEPT.length;i++)if(heading.contains(Main.DEPT[i])){
+                String action=manufactureAction();
+                boolean running=FlowRecovery.stopAction(action)
+                        || FlowRecovery.runningTimer(read(1003,571,242,45),action);
+                value=new Scene(running?Page.RUNNING:Page.STATION,i);break;
+            }
+        }
+        observed=value.dept>=0?Main.DEPT[value.dept]+value.page.label:value.page.label;
+        if(Diagnostics.enabled())Diagnostics.event("scene.probe expected="+expected+" actual="+observed
+                +" pending="+guard.pending+" dept="+currentDept+" frame="+stamp[0]);
+        return value;
+    }
+    private void navigate(Action action)throws Exception{
+        if(!guard.move())throw new IOException("画面恢复次数已达上限 · "+observed);
+        if(Diagnostics.enabled())Diagnostics.event("scene.recover "+action+" "+observed);
+        switch(action){
+            case DISMISS_NOTICE: tap(EventNotice.CLOSE_X,EventNotice.CLOSE_Y);break;
+            case DISMISS_REWARD:
+                if(!read(552,663,185,39).contains("空白"))
+                    throw new IOException("已识别奖励弹窗，未确认关闭提示");
+                tap(640,681);break;
+            case CLOSE_SHEET: tap(1215,85);break;
+            case BACK: tap(28,31);break;
+            case RESCAN: throw new Recheck();
+            default:throw new IOException("无法安全返回制造总览");
+        }
+        host.progress("已识别"+observed+" · 正在恢复"+expected);
+    }
+    // A transient frame is not a reason to change course. Only navigate on two distinct frames.
+    private void await(Target target,String step,long timeout,FrameCondition condition)throws Exception{
         long start=SystemClock.elapsedRealtime();
+        expected=step;observed="等待新画面";
         Diagnostics.step("wait.begin",step);
-        long nextReport=start+3000;
+        long nextReport=start+3000, nextProbe=start+1600,previousId=-1;
         int interval=180;
+        Scene previous=null,acted=null;
         while(true){
             host.checkTaskCancellation();
             Thread.sleep(interval);
             refresh();
             checkWarehouse();
             long now=SystemClock.elapsedRealtime();
-            if(condition.matches()){
+            if(!events.visible(frame) && condition.matches()){
+                accepted(step);
                 if(Diagnostics.enabled())Diagnostics.event("wait.ok ms="+(now-start));
                 if(now-start>=3000)host.progress(step+"已确认 · 等待 "+(now-start)/1000+" 秒");
                 return;
             }
-            if(now-start>=timeout)throw new IOException("等待"+step+"超时（"+(now-start)/1000+" 秒）");
+            boolean expired=now-start>=timeout;
+            if(now>=nextProbe || expired){
+                Scene current=scene();
+                Action action=FlowRecovery.decide(current,target,currentDept,guard.pending,expired);
+                boolean stable=current.same(previous) && previousId!=stamp[0];
+                // The original screen can stay visible during a slow server round trip.
+                if(action==Action.RESCAN && !expired && now-start<4000
+                        && (current.page==Page.OVERVIEW || current.page==Page.STATION))stable=false;
+                if(stable && !current.same(acted) && action!=Action.WAIT && action!=Action.STOP
+                        && (!expired || action==Action.RESCAN)){
+                    if(action==Action.RESCAN){
+                        if(guard.pending!=null)host.progress("画面已变化 · 重新读取本站实际状态，跳过重复操作");
+                        guard.interrupted(target);
+                        if(current.page==Page.RUNNING)guard.skipCraft=true;
+                    }
+                    navigate(action);
+                    acted=current;
+                    previous=null;
+                    nextProbe=now+1800;
+                }else{
+                    previous=current;previousId=stamp[0];nextProbe=now+750;
+                }
+                if(expired){
+                    String extra=guard.pending==null?"":" · 已避免重复操作";
+                    throw new IOException("等待"+step+"超时（"+(now-start)/1000+" 秒） · 当前为"+observed+extra);
+                }
+            }
             if(now>=nextReport){
                 host.progress("等待"+step+" · 已等待 "+(now-start)/1000+" 秒，正在重新识别");
                 nextReport=now+5000;
@@ -69,9 +173,13 @@ final class CollectTask {
             interval=now-start<2000?200:450;
         }
     }
-
     private boolean stationPage(int dept)throws Exception{
         return read(49,12,155,44).contains(Main.DEPT[dept]);
+    }
+    private boolean selectableStation(int dept)throws Exception{
+        if(!stationPage(dept) || priceSheet() || reward())return false;
+        String action=manufactureAction();
+        return !FlowRecovery.stopAction(action) && !FlowRecovery.runningTimer(read(1003,571,242,45),action);
     }
     private boolean priceSheet()throws Exception{
         return read(76,54,260,51).contains("补齐");
@@ -84,11 +192,12 @@ final class CollectTask {
         return normalize(read(521,132,width,31)).contains(expected);
     }
     private boolean recipeReady(String item)throws Exception{
-        if(!sameRecipe(item))return false;
+        if(priceSheet() || reward() || !sameRecipe(item))return false;
         String action=manufactureAction();
+        if(FlowRecovery.stopAction(action) || FlowRecovery.runningTimer(read(1003,571,242,45),action))return false;
         return StationLevel.lockedAction(action) || canManufacture(action) || action.contains("补齐") || RecipeAccess.restricted(action);
     }
-    private static final class LeftStation extends IOException {}
+    private static final class Recheck extends IOException {}
     private boolean inLobby() throws Exception {
         return read(528,642,100,50).contains("特勤处");
     }
@@ -97,50 +206,47 @@ final class CollectTask {
     }
     private void refresh() throws Exception {
         readConnectedFrame();
-        if(scanning && (inLobby() || modeSelection())){
-            if(unconfirmedAction!=null)throw new IOException(unconfirmedAction+"结果未确认，已离开特勤处");
-            throw new LeftStation();
-        }
     }
     private void enterOverview() throws Exception {
-        boolean enteredMode=false, closedNotice=false, tappedStation=false;
-        boolean previous=false;
-        long until=SystemClock.elapsedRealtime()+TRANSACTION_MS;
-        long nextReport=SystemClock.elapsedRealtime()+5000;
-        do {
-            if(overview()){
+        expected="制造总览";
+        long start=SystemClock.elapsedRealtime(),until=start+TRANSACTION_MS,nextReport=start+5000;
+        long lastId=-1;
+        Scene previous=null,lastTap=null;
+        do{
+            checkWarehouse();
+            Scene here=scene();
+            long now=SystemClock.elapsedRealtime();
+            if(here.page==Page.OVERVIEW){
+                accepted("制造总览");
                 host.progress("已进入特勤处 · 制造总览识别成功");
                 return;
             }
-            boolean notice=!tappedStation && events.visible(frame);
-            if(notice){
-                if(!closedNotice && previous){
-                    host.taskTap(EventNotice.CLOSE_X,EventNotice.CLOSE_Y);
-                    host.progress("连续两帧识别到活动关闭键，已点关闭");
-                    closedNotice=true;
-                    until=SystemClock.elapsedRealtime()+TRANSACTION_MS;
+            // Require a clearly identified new screen before issuing another navigation tap.
+            if(here.page!=Page.UNKNOWN && !here.same(lastTap) && here.same(previous) && stamp[0]!=lastId){
+                if(here.page==Page.MODE || here.page==Page.LOBBY){
+                    if(!guard.move())throw new IOException("返回制造总览次数过多");
+                    if(here.page==Page.LOBBY){
+                        host.progress("已进入游戏大厅 · 正在打开特勤处");
+                        tap(575,666);
+                    }else{
+                        host.progress("已进入游戏 · 正在进入烽火地带");
+                        tap(195,650);
+                    }
+                }else{
+                    Action a=FlowRecovery.decide(here,Target.OVERVIEW,currentDept,guard.pending,false);
+                    navigate(a);
                 }
-            }else if(inLobby() && !tappedStation){
-                host.progress("已进入游戏大厅 · 正在打开特勤处");
-                host.taskTap(575,666);
-                tappedStation=true;
-                until=SystemClock.elapsedRealtime()+TRANSACTION_MS;
-            }else if(!enteredMode && !tappedStation && modeSelection()){
-                host.progress("已进入游戏 · 正在进入烽火地带");
-                host.taskTap(195,650);
-                enteredMode=true;
-                until=SystemClock.elapsedRealtime()+45_000;
+                lastTap=here;
+                until=Math.min(start+100_000,now+(here.page==Page.MODE?45_000:TRANSACTION_MS));
             }
-            previous=notice;
-            if(SystemClock.elapsedRealtime()>=nextReport){
-                host.progress(tappedStation?"等待特勤处制造总览":"等待进入游戏大厅");
-                nextReport=SystemClock.elapsedRealtime()+5000;
+            previous=here;lastId=stamp[0];
+            if(now>=nextReport){
+                host.progress("等待进入制造总览 · 当前为"+observed);
+                nextReport=now+5000;
             }
             Thread.sleep(450);readConnectedFrame();
-        }while(android.os.SystemClock.elapsedRealtime()<until);
-        if(tappedStation)throw new IOException("已点击大厅特勤处入口，未确认制造总览");
-        if(closedNotice)throw new IOException("已点关闭活动公告，未确认大厅入口");
-        throw new IOException(enteredMode?"已点前往游玩，未确认大厅入口":"未确认模式选择、大厅或特勤处总览");
+        }while(SystemClock.elapsedRealtime()<until);
+        throw new IOException("未能进入制造总览 · 当前为"+observed+" · 请检查游戏画面");
     }
     private void readConnectedFrame() throws Exception {
         grab();
@@ -148,39 +254,31 @@ final class CollectTask {
         if(!prompt && !host.reconnect.pending())return;
         long until=android.os.SystemClock.elapsedRealtime()+90000;
         String previous="";
+        long previousFrame=-1;
         while(true){
             if(android.os.SystemClock.elapsedRealtime()>=until)throw new IOException("网络尚未恢复，请检查手机网络");
             if(prompt){
                 previous="";
                 host.confirmReconnect();
             }else{
-                String page=recoveryPage();
-                if(!page.isEmpty() && page.equals(previous)){
+                Scene candidate=scene();
+                String page=candidate.page==Page.UNKNOWN?"":observed;
+                if(!page.isEmpty() && page.equals(previous) && previousFrame!=stamp[0]){
                     host.reconnect.recovered();
                     host.progress("网络重连成功 · "+page);
                     return;
                 }
-                previous=page;
+                previous=page;previousFrame=stamp[0];
             }
             Thread.sleep(1000);
             grab();
             prompt=host.reconnect.visible(frame);
         }
     }
-    private String recoveryPage() throws Exception {
-        if(!scanning && events.visible(frame))return "大厅活动公告";
-        if(overview())return "特勤处总览";
-        if(read(555,104,177,60).contains("获得奖励"))return "获得奖励";
-        if(read(76,54,260,51).contains("补齐"))return "补齐清单";
-        String heading=read(49,12,155,44);
-        for(String department:Main.DEPT)if(heading.contains(department))return department;
-        if(read(528,642,100,50).contains("特勤处"))return "大厅";
-        if(read(27,612,270,75).contains("前往游玩"))return "模式选择";
-        return "";
-    }
     private void grab() throws Exception {
         if(frame!=null)frame.recycle();
-        frame=host.taskFrame();
+        frame=null;
+        frame=host.taskFrame(stamp);
         if(frame==null)throw new IOException("无可用画面");
     }
     private String read(int x,int y,int w,int h)throws Exception{
@@ -194,7 +292,9 @@ final class CollectTask {
     }
     private String manufactureAction()throws Exception{return read(1056,637,134,47);}
     private static boolean canManufacture(String action){
-        return !StationLevel.lockedAction(action) && !RecipeAccess.restricted(action) && !action.contains("补齐") && (action.contains("生产") || action.contains("制造"));
+        return !FlowRecovery.stopAction(action) && !StationLevel.lockedAction(action)
+                && !RecipeAccess.restricted(action) && !action.contains("补齐")
+                && (action.contains("生产") || action.contains("制造"));
     }
     private static String normalize(String text){return text.replace('．','.').replaceAll("\\s","").toLowerCase(java.util.Locale.ROOT).replaceFirst("^\\.(?=45acp)", "");}
     private List<int[]> listLines(){
@@ -221,6 +321,7 @@ final class CollectTask {
         final long started=SystemClock.elapsedRealtime();
         RecipePage(List<String> previous){this.previous=previous;}
         public boolean matches()throws Exception{
+            if(!selectableStation(currentDept))return false;
             names.clear();
             centers.clear();
             for(int[] line:listLines()){
@@ -241,29 +342,29 @@ final class CollectTask {
         boolean fromTop=read(10,124,115,39).contains("已解锁");
         // Returning from a rejected candidate may reopen the list at its previous offset.
         for(int rewind=0;!fromTop && rewind<6;rewind++){
-            host.taskGesture(200,165,200,640,150);
+            swipe(165,640,150);
             Thread.sleep(750);
             refresh();
-            if(!stationPage(activeDept))throw new IOException("未确认制造页");
+            if(!selectableStation(activeDept))await(Target.STATION,"返回制造页",PAGE_MS,()->selectableStation(activeDept));
             fromTop=read(10,124,115,39).contains("已解锁");
         }
         boolean reachedEnd=false;
         for(int page=0;page<90;page++){
             RecipePage current=new RecipePage(previous);
-            await("配方列表加载",PAGE_MS,current);
+            await(Target.RECIPE,"配方列表加载",PAGE_MS,current);
             if(current.names.equals(previous)){
                 // Retry once so a single dropped swipe cannot blacklist the requested recipe.
-                host.taskGesture(190,590,190,330,750);
+                swipe(590,330,750);
                 Thread.sleep(450);
-                await("确认配方列表末页",PAGE_MS,current);
+                await(Target.RECIPE,"确认配方列表末页",PAGE_MS,current);
                 if(current.names.equals(previous)){reachedEnd=page>=2;break;}
             }
             for(int row=0;row<current.names.size();row++){
                 String item=current.names.get(row);
                 if(available ? item.length()>=2 && tried.add(item) : normalize(item).equals(normalize(recipe))){
-                    host.taskTap(200,current.centers.get(row));
+                    tap(200,current.centers.get(row));
                     Thread.sleep(300);
-                    await(item+"的详情与制造按钮",PAGE_MS,()->recipeReady(item));
+                    await(Target.RECIPE,"配方详情与制造按钮",PAGE_MS,()->stationPage(activeDept) && recipeReady(item));
                     if(available){
                         String action=manufactureAction();
                         if(StationLevel.lockedAction(action) || action.contains("补齐") || RecipeAccess.restricted(action))continue;
@@ -274,7 +375,7 @@ final class CollectTask {
                 }
             }
             previous=current.names;
-            host.taskGesture(190,590,190,330,750);
+            swipe(590,330,750);
             Thread.sleep(450);
         }
         if(!available && fromTop && reachedEnd){
@@ -295,32 +396,31 @@ final class CollectTask {
         return read(left-3,top-3,right-left+7,bottom-top+7).replace(",","").replace("，","");
     }
     private String refill(int dept,boolean ranked)throws Exception{
-        if(purchaseSent)throw new IOException("补齐结果未确认，当前配方仍需补料");
+        if(guard.sent(Send.BUY))return "本轮已尝试补齐，已跳过补料";
         if(budget.limited && budget.left(dept)==0)return "本站本轮预算为 0，已跳过补料";
         if(ranked && !host.market.usable(prices))return "行情已变化，已跳过补料";
         host.progress("材料不足 · 正在打开补齐清单");
-        host.taskTap(1110,662);
-        await("补齐清单",PAGE_MS,this::priceSheet);
+        tap(1110,662);
+        await(Target.SHEET,"补齐清单",PAGE_MS,this::priceSheet);
         host.progress("已进入补齐清单 · 等待金额加载并核对报价");
         StableQuote quote=new StableQuote();
-        await("补齐金额",TRANSACTION_MS,quote);
+        await(Target.QUOTE,"补齐金额",TRANSACTION_MS,quote);
         String price=quote.previous;
         if(ranked && !host.market.usable(prices)){
-            host.taskTap(1215,85);
-            await("关闭补齐清单",PAGE_MS,()->!priceSheet() && sameRecipe(selectedItem));
+            tap(1215,85);
+            await(Target.CLOSE_SHEET,"关闭补齐清单",PAGE_MS,()->!priceSheet() && sameRecipe(selectedItem));
             return "行情已变化，已跳过补料";
         }
         if(!budget.reserve(dept,Long.parseLong(price))){
-            host.taskTap(1215,85);
-            await("关闭补齐清单",PAGE_MS,()->!priceSheet() && sameRecipe(selectedItem));
+            tap(1215,85);
+            await(Target.CLOSE_SHEET,"关闭补齐清单",PAGE_MS,()->!priceSheet() && sameRecipe(selectedItem));
             return "报价 "+price+" 超过本站剩余预算 "+budget.left(dept);
         }
         host.progress("已确认补齐金额 "+price+" · 正在补齐材料");
-        purchaseSent=true;
-        unconfirmedAction="补齐";
-        host.taskTap(640,585);
-        await("补齐结果",TRANSACTION_MS,()->!priceSheet() && sameRecipe(selectedItem) && canManufacture(manufactureAction()));
-        unconfirmedAction=null;
+        begin(Send.BUY);
+        tap(640,585);
+        await(Target.BUY,"补齐结果",TRANSACTION_MS,()->selectableStation(dept) && sameRecipe(selectedItem) && canManufacture(manufactureAction()));
+        confirm(Send.BUY);
         host.progress("材料已补齐");
         return "";
     }
@@ -347,16 +447,17 @@ final class CollectTask {
         return StationLevel.LOCKED;
     }
     private void returnToOverview(int dept)throws Exception{
-        if(!stationPage(dept))await("返回制造页",PAGE_MS,()->stationPage(dept));
-        host.taskTap(28,31);
-        await("返回制造总览",PAGE_MS,this::overview);
+        if(overview() && !priceSheet() && !reward())return;
+        if(!stationPage(dept))await(Target.STATION,"返回制造页",PAGE_MS,()->stationPage(dept));
+        tap(28,31);
+        await(Target.OVERVIEW,"返回制造总览",PAGE_MS,this::overview);
     }
     private String craft(int dept,int dx,int dy,String recipe,String requested,boolean ranked)throws Exception{
         if(!StationLevel.allowed(prefs,dept,StationLevel.current(prefs,dept),recipe))
             return levelSkip(dept,recipe);
         host.progress(Main.DEPT[dept]+" · 正在选择配方 "+recipe);
-        host.taskTap(269+dx,260+dy);
-        await(Main.DEPT[dept]+"制造页",PAGE_MS,()->stationPage(dept));
+        tap(269+dx,260+dy);
+        await(Target.STATION,Main.DEPT[dept]+"制造页",PAGE_MS,()->selectableStation(dept));
         String outcome=selectRecipe(recipe,dept);
         if(outcome.isEmpty()){
             String action=manufactureAction();
@@ -369,10 +470,15 @@ final class CollectTask {
             else if(action.contains("补齐")){outcome=recipe.equals("仅用现有材料")?"材料不足":refill(dept,ranked);action=manufactureAction();}
             if(outcome.isEmpty() && canManufacture(action)){
                 host.progress(Main.DEPT[dept]+" · 已核对配方，正在制造 "+selectedItem);
-                unconfirmedAction="开工";
-                host.taskTap(1110,662);
-                await("开工倒计时",TRANSACTION_MS,()->CLOCK.matcher(read(1003,571,242,45)).find());
-                unconfirmedAction=null;
+                begin(Send.START);
+                tap(1110,662);
+                await(Target.START,"开工倒计时",TRANSACTION_MS,()->{
+                    if(overview())return CLOCK.matcher(read(189+dx,290+dy,100,32)).find()
+                            && normalize(overviewItem(dx,dy,false)).equals(normalize(selectedItem));
+                    return stationPage(dept) && !priceSheet()
+                            && FlowRecovery.runningTimer(read(1003,571,242,45),manufactureAction());
+                });
+                confirm(Send.START);
                 outcome="已开始制造";
                 stationProgress=selectedItem+" · "+outcome;
                 String produced=recipe.equals("仅用现有材料")?selectedItem:recipe;
@@ -386,8 +492,10 @@ final class CollectTask {
     }
     private void checkWarehouse()throws Exception{
         String notice=read(555,185,168,45);
-        if(notice.matches(".*(空间不足|仓库已满|容量不足|空间不够).*"))throw new IOException("仓库空间不足");
-        if(notice.contains("无法领取"))throw new IOException("游戏提示无法领取");
+        if(notice.matches(".*(空间不足|仓库已满|容量不足|空间不够).*")){
+            observed="仓库空间不足";throw new IOException(observed);
+        }
+        if(notice.contains("无法领取")){observed="游戏提示无法领取";throw new IOException(observed);}
     }
     private boolean overview()throws Exception{return read(213,139,110,36).contains("技术中心");}
     private boolean ready(int dx,int dy){
@@ -400,26 +508,20 @@ final class CollectTask {
     }
     private String claim(int dept,int x,int y)throws Exception{
         host.progress(Main.DEPT[dept]+" · 正在领取产物");
-        unconfirmedAction="领取";
-        host.taskTap(x,y);
-        await("领取反馈",TRANSACTION_MS,()->read(555,104,177,60).contains("获得奖励"));
+        begin(Send.CLAIM);
+        tap(x,y);
+        await(Target.CLAIM,"领取反馈",TRANSACTION_MS,this::reward);
         stationProgress="已领取";
         rememberItem(dept,"");
-        host.taskTap(640,676);
-        await("奖励关闭并返回总览",PAGE_MS,new FrameCondition(){
-            private int dismissAttempts;
-            public boolean matches()throws Exception{
-                if(!read(555,104,177,60).contains("获得奖励"))return overview();
-                if(++dismissAttempts%3==0 && read(552,663,185,39).contains("空白"))host.taskTap(640,681);
-                return false;
-            }
-        });
-        unconfirmedAction=null;
+        tap(640,676);
+        await(Target.DISMISS,"奖励关闭并返回总览",PAGE_MS,()->!reward() && overview());
+        confirm(Send.CLAIM);
         host.progress(Main.DEPT[dept]+" · 领取成功，已返回总览");
         return "已领取";
     }
     String run(boolean inspectOnly,boolean flowTest)throws Exception{
         if(Diagnostics.enabled())Diagnostics.event("collect.start inspect="+inspectOnly+" flowTest="+flowTest);
+        readOnly=inspectOnly || flowTest;
         StringBuilder report=new StringBuilder();
         String department="";
         try{
@@ -429,9 +531,10 @@ final class CollectTask {
                 host.waitForGame=false;
                 long loadingSince=android.os.SystemClock.elapsedRealtime();
                 long nextReport=loadingSince;
-                while(!overview() && !inLobby() && !modeSelection() && !events.visible(frame)){
+                while(scene().page==Page.UNKNOWN){
+                    checkWarehouse();
                     long now=android.os.SystemClock.elapsedRealtime();
-                    if(now-loadingSince>=150_000)break;
+                    if(now-loadingSince>=150_000)throw new IOException("游戏加载超时 · 未识别到已知画面");
                     if(now>=nextReport){
                         host.progress("等待游戏加载 · 已等待 "+((now-loadingSince)/1000)+" 秒");
                         nextReport=now+15_000;
@@ -441,21 +544,21 @@ final class CollectTask {
             }
             enterOverview();
             if(flowTest)return "流程测试成功 · 已确认特勤处制造总览";
-            scanning=true;
             for(int i=0;i<Main.DEPT.length;i++){
                 department=Main.DEPT[i];
                 host.progress("正在检查"+department);
                 stationProgress=null;
-                purchaseSent=false;
-                for(int attempt=0;;attempt++){
+                currentDept=i;
+                guard=new FlowRecovery.Guard();
+                while(true){
                     try{
                         String result=scanStation(i,inspectOnly);
                         host.progress(result);
                         report.append(result).append("\n");
                         break;
-                    }catch(LeftStation failure){
-                        if(attempt>=2)throw new IOException("多次离开特勤处");
-                        host.progress("检测到误退，返回总览重新核对"+Main.DEPT[i]);
+                    }catch(Recheck failure){
+                        if(!guard.retry())throw new IOException("多次无法恢复"+department+" · 当前为"+observed);
+                        host.progress("已识别"+observed+" · 返回总览重新核对"+department);
                         enterOverview();
                     }
                 }
@@ -465,7 +568,7 @@ final class CollectTask {
             throw cancelled;
         }catch(Exception failure){
             Diagnostics.error("collect",failure);
-            if(frame!=null && !frame.isRecycled()){failureFrame=frame;frame=null;}
+            if(Diagnostics.enabled() && frame!=null && !frame.isRecycled()){failureFrame=frame;frame=null;}
             String detail=failure.getMessage()==null?failure.getClass().getSimpleName():failure.getMessage();
             String reason=department.isEmpty()?detail:department+"："+detail;
             if(stationProgress!=null)report.append(department).append(" ").append(stationProgress).append("\n");
@@ -504,8 +607,8 @@ final class CollectTask {
         boolean[] locked={false};
         int previousLevel=StationLevel.current(prefs,i);
         StationLevel.Reading reading=new StationLevel.Reading(previousLevel);
-        await(Main.DEPT[i]+"状态",PAGE_MS,()->{
-            if(!overview())return false;
+        await(Target.OVERVIEW,Main.DEPT[i]+"状态",PAGE_MS,()->{
+            if(!overview() || reward() || priceSheet() || events.visible(frame))return false;
             if(!ready(dx,dy)){
                 String caption=read(229+dx,269+dy,81,35);
                 if(!caption.contains("空闲")){
@@ -534,7 +637,7 @@ final class CollectTask {
         String state;
         if(ready(dx,dy)){
             rememberItem(i,overviewItem(dx,dy,true));
-            state=inspectOnly?"待领取":claim(i,269+dx,260+dy);
+            state=inspectOnly || !guard.canClaim()?"待领取":claim(i,269+dx,260+dy);
         }
         else if(read(229+dx,269+dy,81,35).contains("空闲")){
             rememberItem(i,"");
@@ -561,8 +664,8 @@ final class CollectTask {
                 return inspectOnly?Main.DEPT[i]+" · "+recipe+" 未解锁":StationLevel.skipMessage(Main.DEPT[i],recipe);
             }
         }
-        if(!inspectOnly && planned && idle){
-            await(Main.DEPT[i]+"空闲",PAGE_MS,()->overview() && read(229+dx,269+dy,81,35).contains("空闲"));
+        if(!inspectOnly && planned && idle && !guard.skipCraft && !guard.sent(Send.START)){
+            await(Target.IDLE,Main.DEPT[i]+"空闲",PAGE_MS,()->overview() && read(229+dx,269+dy,81,35).contains("空闲"));
             if(ranked || legacyQueue){
                 LinkedHashSet<String> candidates=new LinkedHashSet<>();
                 if(legacyQueue){
@@ -609,7 +712,7 @@ final class CollectTask {
         }
         String time=state.startsWith("制造中 ")?state.substring(4):"";
         if(state.endsWith("已开始制造")){
-            await("总览更新制造倒计时",PAGE_MS,()->overview() && CLOCK.matcher(read(189+dx,290+dy,100,32)).find());
+            await(Target.PROGRESS,"总览更新制造倒计时",PAGE_MS,()->overview() && CLOCK.matcher(read(189+dx,290+dy,100,32)).find());
             time=read(189+dx,290+dy,100,32);
         }
         java.util.regex.Matcher clock=CLOCK.matcher(time);

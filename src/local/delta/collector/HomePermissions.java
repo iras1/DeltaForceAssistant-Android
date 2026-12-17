@@ -29,7 +29,10 @@ final class HomePermissions {
 
     private final Main app;
     private final Console desk;
-    private boolean expanded;
+    private boolean expanded=true;
+    private boolean configuring;
+    private TextView result;
+    private String status="";
     private Button toggle;
     private TextView overlay, battery, accessibility, notifications, alarms;
 
@@ -52,6 +55,13 @@ final class HomePermissions {
         parent.addView(details, -1, -2);
         details.setVisibility(expanded ? View.VISIBLE : View.GONE);
 
+        android.widget.Switch automatic=desk.toggle(details,"授权后自动配置其他权限",
+                desk.prefs.getBoolean(HelperSetup.ENABLED,true));
+        automatic.setOnCheckedChangeListener((view,on)->desk.prefs.edit().putBoolean(HelperSetup.ENABLED,on).apply());
+        desk.label(details,"授权或首次加载时，尝试配置悬浮窗、电池优化、通知和精确闹钟。无障碍需手动开启。",12,desk.muted);
+        result=desk.label(details,"",12,desk.accent);
+        showResult();
+        desk.gap(details,5);
         overlay = setting(details, "悬浮窗设置",
                 () -> openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri())));
         battery = setting(details, "电池设置", this::showBatterySettings);
@@ -78,6 +88,12 @@ final class HomePermissions {
         desk.update(notifications, "本机通知 · " + (notificationManager.areNotificationsEnabled() ? "已开启" : "未开启"));
         desk.update(alarms, "精确闹钟 · " + (Build.VERSION.SDK_INT < 31 ? "系统允许"
                 : alarmManager.canScheduleExactAlarms() ? "已授权" : "未授权"));
+        if(!configuring && !status.isEmpty() && Settings.canDrawOverlays(app)
+                && power.isIgnoringBatteryOptimizations(app.getPackageName())
+                && notificationManager.areNotificationsEnabled()
+                && (Build.VERSION.SDK_INT < 31 || alarmManager.canScheduleExactAlarms())){
+            status="";showResult();
+        }
     }
 
     private void styleToggle() {
@@ -85,22 +101,75 @@ final class HomePermissions {
         toggle.setTextColor(desk.muted);
         toggle.setGravity(Gravity.CENTER_VERTICAL);
         toggle.setPadding(0,0,0,0);
-        toggle.setLayoutParams(new LinearLayout.LayoutParams(-1,desk.d(40)));
+        toggle.setTextSize(13);
+        toggle.setMinimumHeight(desk.d(44));
+        toggle.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));
         desk.press(toggle,android.graphics.Color.TRANSPARENT,9);
         toggle.setCompoundDrawables(null,null,desk.icon(expanded?"up":"down",16,desk.muted),null);
     }
 
     private String expandLabel() {
-        return expanded ? "收起其他权限" : "展开其他权限";
+        return (expanded ? "收起其他权限" : "展开其他权限")+"（未授权可能会影响到软件使用）";
+    }
+
+    private void showResult(){
+        if(result==null)return;
+        result.setVisibility(status.isEmpty()?View.GONE:View.VISIBLE);
+        desk.update(result,status);
+    }
+    private int missing(){
+        int mask=0;
+        if(!Settings.canDrawOverlays(app))mask|=HelperSetup.OVERLAY;
+        if(!app.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(app.getPackageName()))
+            mask|=HelperSetup.POWER;
+        if(Build.VERSION.SDK_INT>=33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                !=PackageManager.PERMISSION_GRANTED)mask|=HelperSetup.NOTIFICATIONS;
+        if(Build.VERSION.SDK_INT>=31 && !app.getSystemService(AlarmManager.class).canScheduleExactAlarms())
+            mask|=HelperSetup.ALARMS;
+        return mask;
+    }
+    void afterGrant(IScreen remote,boolean root,boolean explicit){
+        if(configuring || !desk.prefs.getBoolean(HelperSetup.ENABLED,true))return;
+        String key=HelperSetup.DONE+root;
+        if(!explicit && desk.prefs.getBoolean(key,false))return;
+        final int mask;
+        try{mask=missing();}
+        catch(RuntimeException e){Diagnostics.error("setup.check",e);return;}
+        desk.prefs.edit().putBoolean(key,true).apply();
+        if(mask==0){refresh();return;}
+        configuring=true;
+        status="正在配置其他权限…";showResult();
+        new Thread(()->{
+            try{
+                int attempted=remote.configureHelpers(mask);
+                if(Diagnostics.enabled())Diagnostics.event("setup.requested="+mask+" commandsOk="+attempted);
+            }catch(Exception e){Diagnostics.error("setup.request",e);}
+            app.timer.postDelayed(()->{
+                configuring=false;
+                if(app.isDestroyed() || app.service!=remote){status="";showResult();return;}
+                try{
+                    int remaining=missing();
+                    status=remaining==0?"":"部分权限仍需手动设置，请检查下方状态";
+                    if(Diagnostics.enabled())Diagnostics.event("setup.remaining="+remaining);
+                }catch(RuntimeException e){status="请在下方核对授权结果";Diagnostics.error("setup.verify",e);}
+                showResult();refresh();
+            },600);
+        },"assistant-permissions").start();
     }
 
     private TextView setting(LinearLayout parent, String button, Runnable open) {
         LinearLayout row = new LinearLayout(app);
-        row.setGravity(Gravity.CENTER_VERTICAL);
+        android.content.res.Configuration screen=app.getResources().getConfiguration();
+        boolean stack=screen.screenWidthDp<64+224*screen.fontScale;
+        if(stack)row.setOrientation(LinearLayout.VERTICAL);
+        row.setGravity(stack?Gravity.END:Gravity.CENTER_VERTICAL);
         parent.addView(row, -1, -2);
         TextView state = desk.label(null, "", 14, desk.muted);
-        row.addView(state, new LinearLayout.LayoutParams(0, -2, 2));
-        desk.compact(row, button, open);
+        row.addView(state, new LinearLayout.LayoutParams(stack?-1:0, -2, stack?0:1));
+        Button entry=desk.compact(row, button, open);
+        entry.setMinimumHeight(desk.d(38));
+        entry.getLayoutParams().height=-2;
+        if(stack)row.setPadding(0,desk.d(6),0,desk.d(5));
         row.setMinimumHeight(desk.d(49));
         return state;
     }
