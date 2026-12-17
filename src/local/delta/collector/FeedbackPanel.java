@@ -13,6 +13,10 @@ import java.io.*;
 /** One in-memory incident. Only a user-selected document receives a copy. */
 final class FeedbackPanel {
     private static final int SAVE=32;
+    private static final int SAVE_DEBUG=33;
+    private TextView recording;
+    private Button saveDebug;
+    private boolean exporting;
     private final Main app;
     private final Console ui;
     private LinearLayout panel,links;
@@ -34,6 +38,21 @@ final class FeedbackPanel {
         ui.body.addView(panel,-1,-2);
         LinearLayout card=ui.card(panel);
         ui.heading(card,"异常样本采集","camera");
+        Switch debug=ui.toggle(card,"调试模式",Diagnostics.enabled());
+        recording=ui.label(card,"",12,ui.muted);
+        ui.gap(card,5);
+        ui.label(card,"先开启，再复现问题。记录机型、运行状态、游戏进程与退出原因、显示屏与焦点、图层送帧、画面统计和异常堆栈。保留最近约 4 MB，重启后继续，直到手动关闭。不含截图和输入内容，不自动上传。",12,ui.muted);
+        ui.gap(card,8);
+        LinearLayout debugActions=ui.row(card);
+        saveDebug=ui.action(debugActions,"导出调试日志",this::exportDebug);
+        ui.press(saveDebug,ui.tint,12);saveDebug.setTextColor(ui.accent);
+        ui.action(debugActions,"清空调试日志",()->new AlertDialog.Builder(app)
+                .setTitle("清空本机调试日志？").setMessage("不会删除已导出的文件。调试模式开启时会继续生成新记录。")
+                .setNegativeButton("取消",null).setPositiveButton("清空",(d,w)->Diagnostics.clear(this::debugResult)).show());
+        debug.setOnCheckedChangeListener((v,on)->{Diagnostics.set(on);renderDebug();});
+        renderDebug();
+        ui.gap(card,14);
+        ui.label(card,"画面与反馈",14,ui.ink);
         ui.gap(card,8);
         LinearLayout buttons=ui.row(card);
         Button snap=ui.action(buttons,"捕捉游戏画面",this::capture);
@@ -94,6 +113,32 @@ final class FeedbackPanel {
     }
     void refreshVisibility(){
         if(panel!=null)panel.setVisibility(expanded && ui.section==0?View.VISIBLE:View.GONE);
+        if(recording!=null)renderDebug();
+    }
+    private void renderDebug(){
+        recording.setText(Diagnostics.failed()?"部分记录写入失败，请检查存储空间":Diagnostics.enabled()
+                ?"正在记录 · 收起面板后继续":"已停止 · 已有日志仍可导出");
+        recording.setTextColor(Diagnostics.failed()?ui.danger:Diagnostics.enabled()?ui.accent:ui.muted);
+        saveDebug.setEnabled(!exporting);
+    }
+    void refreshDebugStatus(){
+        if(expanded && recording!=null && Diagnostics.failed())renderDebug();
+    }
+    private void exportDebug(){
+        if(exporting)return;
+        if(!Diagnostics.hasRecords()){debugResult("暂无调试日志，请先开启调试模式并复现问题");return;}
+        exporting=true;renderDebug();
+        try{
+            app.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TITLE,"特勤处调试-"+System.currentTimeMillis()+".txt"),SAVE_DEBUG);
+        }catch(ActivityNotFoundException | SecurityException e){debugFinished("无法打开系统文件选择器");}
+    }
+    private void debugFinished(String message){exporting=false;debugResult(message);}
+    private void debugResult(String message){
+        if(app.isDestroyed())return;
+        renderDebug();
+        if(message!=null)Toast.makeText(app,message,Toast.LENGTH_LONG).show();
     }
     void show(){
         expanded=true;
@@ -146,6 +191,12 @@ final class FeedbackPanel {
         }catch(ActivityNotFoundException | SecurityException e){complete("无法打开系统文件选择器");}
     }
     void onResult(int code,int res,Intent data){
+        if(code==SAVE_DEBUG){
+            if(res!=Activity.RESULT_OK || data==null || data.getData()==null){debugFinished(null);return;}
+            exporting=true;renderDebug();
+            Diagnostics.export(data.getData(),this::debugFinished);
+            return;
+        }
         if(code!=SAVE || pending==null)return;
         if(res!=Activity.RESULT_OK || data==null || data.getData()==null){pending=null;render();return;}
         Uri uri=data.getData();

@@ -39,6 +39,10 @@ final class HomePanel {
 
         update.setTextColor(desk.accent);
         desk.press(update,desk.soft,12);
+        if(Diagnostics.enabled()){
+            Button logs=desk.action(desk.row(parent),"调试记录中 · 查看与导出",()->app.feedback.show());
+            desk.press(logs,desk.tint,12);logs.setTextColor(desk.accent);
+        }
 
         LinearLayout hero=desk.column();
         hero.setBackground(new Landscape(desk.delta,desk.dark,false));

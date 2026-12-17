@@ -57,6 +57,54 @@ public class ScreenService extends IScreen.Stub {
     }
 
     @Override public synchronized String launch(Surface target, String pkg) {
+        return launchInternal(target,pkg,null);
+    }
+    @Override public synchronized String[] launchForDebug(Surface target,String pkg){
+        StringBuilder trace=new StringBuilder("remote uid=").append(android.os.Process.myUid())
+                .append(" validSurface=").append(target!=null && target.isValid());
+        String result=launchInternal(target,pkg,trace);
+        return new String[]{result,trace.toString()};
+    }
+    // Only on a fresh untrusted display, before any game activity has been launched.
+    private String prepareFocus(android.view.Display screen){
+        int id=screen.getDisplayId();
+        if(id<=0 || (screen.getFlags() & (1<<7))!=0)return "notNeeded";
+        String owner=DisplayPrimer.class.getPackage().getName();
+        String target=owner+"/.DisplayPrimer";
+        String number=Integer.toString(id);
+        try{
+            String start=command("/system/bin/am","start","-W","--user","current","--display",number,
+                    "-n",target,"--ei","targetDisplay",number);
+            if(!start.contains("Status: ok") || !screen.isValid())return "notReady";
+            // Wait for the input window, not just the activity launch acknowledgement.
+            String full=owner+"/"+owner+".DisplayPrimer";
+            long deadline=android.os.SystemClock.elapsedRealtime()+4500;
+            Thread.sleep(450);
+            for(int attempt=0;attempt<4 && screen.isValid();attempt++){
+                boolean ready=false;
+                String windows=command("/system/bin/dumpsys","-t","1","window","windows");
+                for(String block:windows.split("Window #")){
+                    String header=block.substring(0,Math.max(0,block.indexOf('\n')));
+                    if(!header.contains(full) && !header.contains(target))continue;
+                    if(block.contains("mDisplayId="+number+" ") && block.contains("mHasSurface=true")
+                            && block.contains("isOnScreen=true")){ready=true;break;}
+                }
+                if(!screen.isValid() || android.os.SystemClock.elapsedRealtime()>deadline)break;
+                if(ready){
+                    command("/system/bin/input","-d",number,"tap","640","360");
+                    Thread.sleep(160);
+                    String displays=command("/system/bin/dumpsys","-t","1","window","displays");
+                    for(String line:displays.split("\n")){
+                        if(line.contains("mCurrentFocus=") && (line.contains(full)||line.contains(target)))
+                            return "confirmed attempt="+(attempt+1);
+                    }
+                }
+                Thread.sleep(220);
+            }
+            return "unconfirmed";
+        }catch(Exception error){return "unavailable "+error.getClass().getSimpleName();}
+    }
+    private String launchInternal(Surface target,String pkg,StringBuilder trace){
         closeScreen();
         surface = target;
         try {
@@ -64,9 +112,12 @@ public class ScreenService extends IScreen.Stub {
             Context shell = context.createPackageContext("com.android.shell", 0);
             DisplayManager dm = shell.getSystemService(DisplayManager.class);
             ScreenCompat.Result<VirtualDisplay> created = ScreenCompat.create(Build.VERSION.SDK_INT, (flags, matchRefresh) -> {
+                if(trace!=null)trace.append("\n  create flags=0x").append(Integer.toHexString(flags)).append(" matchHz=").append(matchRefresh);
+                try{
                 if (matchRefresh && Build.VERSION.SDK_INT >= 34) {
                     android.view.Display physical = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
                     if (physical != null) {
+                        if(trace!=null)trace.append(" Hz=").append(physical.getMode().getRefreshRate());
                         android.hardware.display.VirtualDisplayConfig config =
                                 new android.hardware.display.VirtualDisplayConfig.Builder("DeltaCollector", 1280, 720, 240)
                                         .setSurface(surface).setFlags(flags)
@@ -75,6 +126,10 @@ public class ScreenService extends IScreen.Stub {
                     }
                 }
                 return dm.createVirtualDisplay("DeltaCollector", 1280, 720, 240, surface, flags);
+                }catch(RuntimeException e){
+                    if(trace!=null)trace.append(" rejected ").append(DebugStore.trace(e));
+                    throw e;
+                }
             });
             display = created.display;
             android.view.Display screen = display.getDisplay();
@@ -82,14 +137,25 @@ public class ScreenService extends IScreen.Stub {
                 throw new IllegalStateException("系统未返回有效的虚拟屏");
             String id = String.valueOf(screen.getDisplayId());
             String mode = session.start(shell, screen, created.mode);
+            if(trace!=null)trace.append("\n  display id=").append(id).append(" mode=").append(mode)
+                    .append(" actualFlags=0x").append(Integer.toHexString(screen.getFlags()))
+                    .append(" group=").append(session.groupId).append(" state=").append(screen.getState())
+                    .append(" rotation=").append(screen.getRotation()).append(" size=").append(screen.getWidth())
+                    .append("x").append(screen.getHeight()).append(" Hz=").append(screen.getRefreshRate());
             android.util.Log.i("DeltaControl", "虚拟屏 " + id + " · " + mode
                     + " flags=0x" + Integer.toHexString(screen.getFlags()));
-            command("/system/bin/am","start","--user","current","--display",id,"-a","android.intent.action.MAIN",
+            String focus=prepareFocus(screen);
+            android.util.Log.i("DeltaControl","display focus "+focus);
+            if(trace!=null)trace.append("\n  display.primer=").append(focus);
+            String output=command("/system/bin/am","start","--user","current","--display",id,"-a","android.intent.action.MAIN",
                     "-c","android.intent.category.LAUNCHER","-n",component.flattenToString());
             activeComponent = component;
+            if(trace!=null)trace.append("\n  am.start warning=").append(output.contains("Warning:"))
+                    .append(" existingTask=").append(output.contains("current task") || output.contains("delivered to"));
             return ScreenCompat.SUCCESS + mode;
         } catch (Exception e) {
             String stage = display == null ? "创建虚拟屏失败" : "虚拟屏已创建，启动游戏失败";
+            if(trace!=null)trace.append("\n  ").append(stage).append(' ').append(DebugStore.trace(e));
             closeScreen();
             return stage + " · " + e;
         }
@@ -104,6 +170,23 @@ public class ScreenService extends IScreen.Stub {
             else command("/system/bin/input","-d",id,"swipe",""+x,""+y,""+endX,""+endY,""+Math.min(2000,Math.max(1,ms)));
             return "";
         } catch (Exception e) { return e.toString(); }
+    }
+
+    @Override public String gameProbe(){
+        final VirtualDisplay current;
+        final String pkg;
+        final int id;
+        synchronized(this){
+            if(display==null || activeComponent==null)return "game.probe inactive";
+            current=display;
+            pkg=activeComponent.getPackageName();
+            id=current.getDisplay().getDisplayId();
+        }
+        String result=new GameProbe(pkg).sample(id);
+        synchronized(this){
+            if(current!=display)return "game.probe displayChanged";
+            return result+" displayState="+current.getDisplay().getState()+" surfaceValid="+(surface!=null && surface.isValid());
+        }
     }
 
     @Override public synchronized void closeScreen() {

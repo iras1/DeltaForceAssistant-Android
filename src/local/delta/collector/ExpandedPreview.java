@@ -53,12 +53,12 @@ final class ExpandedPreview {
         root.setClipChildren(false);
         root.addView(stage);
         dialog.setContentView(root);
-        dialog.setOnDismissListener(ignored -> app.updatePreviewTarget());
+        dialog.setOnDismissListener(ignored -> {Diagnostics.event("preview.fullscreen.exit");app.updatePreviewTarget();});
     }
 
     void show() {
         if (dialog.isShowing()) return;
-        dialog.show();
+        Diagnostics.event("preview.fullscreen.enter");dialog.show();
         dialog.getWindow().setLayout(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT);
         hideBars();

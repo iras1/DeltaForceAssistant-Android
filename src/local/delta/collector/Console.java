@@ -370,6 +370,7 @@ final class Console extends Ui {
         item.setOnClickListener(v->click.run());
     }
     void tab(int n){
+        if(Diagnostics.enabled())Diagnostics.event("ui.tab="+n);
         cooldownHint=null;
         active=n;
         app.updatePreviewTarget();
@@ -401,7 +402,7 @@ final class Console extends Ui {
                     .setItems(new String[]{"1 分钟后","2 分钟后","5 分钟后","10 分钟后","30 分钟后"},
                         (dialog,index)->app.scheduleFlowTest(new int[]{1,2,5,10,30}[index]))
                     .setNegativeButton("取消",null).show());
-            option("camera","异常样本采集","查看停止步骤、捕捉画面并导出反馈",()->app.feedback.show());
+            option("camera","异常样本采集",Diagnostics.enabled()?"调试记录中 · 导出日志或关闭":"调试模式、导出日志与画面反馈",()->app.feedback.show());
             option("bell","消息推送",prefs.getString("hook","").isEmpty()?"本机异常通知 · Webhook 未设置":"Webhook 已设置 · 收菜完成、任务异常与满仓",this::alerts);
             option("refresh","重置配方排除记录","换号后可重新尝试此前明确提示未解锁的配方",this::resetRecipeExclusions);
             group("帮助与关于");
@@ -677,12 +678,16 @@ final class Console extends Ui {
         MarketGate.Snapshot<ProfitPlan> cached=app.market.peek();
         if(trigger==MarketGate.Trigger.DEMAND && app.market.usable(cached) && snapshot==cached.value)return;
         int request=++marketRequest;
+        if(Diagnostics.enabled())Diagnostics.event("market.request "+trigger+" cached="+(cached!=null));
         loading=true;
         if(trigger==MarketGate.Trigger.MANUAL && active==2)tab(2);
         app.market.request(trigger).whenComplete((result,error)->timer.post(()->{
             if(app.isDestroyed() || request!=marketRequest)return;
             loading=false;
             Throwable reason=error==null?null:error.getCause()==null?error:error.getCause();
+            if(reason==null)Diagnostics.event("market.ready");else Diagnostics.error("market",reason);
+            if(Diagnostics.enabled() && reason instanceof MarketGate.HttpFailure)
+                Diagnostics.event("market.http="+((MarketGate.HttpFailure)reason).status);
             cooldown=reason instanceof MarketGate.Cooldown?(MarketGate.Cooldown)reason:null;
             marketError=reason==null || cooldown!=null?"":String.valueOf(reason.getMessage());
             if(reason!=null && trigger==MarketGate.Trigger.MANUAL && (cooldown==null || active!=2))
@@ -702,10 +707,12 @@ final class Console extends Ui {
     }
     static String stamp(long time){return new SimpleDateFormat("MM-dd HH:mm:ss",Locale.CHINA).format(new Date(time));}
     void log(String s){
+        Diagnostics.step("task.log",s);
         if(!app.taskActive())return;
         appendLog(s);
     }
     void pushFailed(int generation){
+        Diagnostics.event("notification.failed");
         if(generation!=runLog.generation() || app.isDestroyed())return;
         appendLog("消息推送失败，请检查网络和 Webhook 设置");
         runLog.save();

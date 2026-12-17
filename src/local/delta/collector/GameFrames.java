@@ -69,9 +69,32 @@ final class GameFrames implements AutoCloseable {
             .order(ByteOrder.nativeOrder()).asFloatBuffer();
     private ByteBuffer pixels;
     private Bitmap latest;
-    private long frame;
+    private volatile long frame,swaps;
+    private long lastStats,lastError;
+    private volatile int previewWidth,previewHeight;
     private long readFrame;
-    private long received;
+    private volatile long received;
+
+    String diagnosticState(){
+        long time=received;
+        return "frames="+frame+" ageMs="+(time==0?-1:SystemClock.elapsedRealtime()-time)
+                +" swaps="+swaps+" preview="+previewWidth+"x"+previewHeight;
+    }
+
+    // Only brightness statistics leave this thread.
+    private void sample(){
+        lastStats=received;
+        Bitmap image=readCurrent();
+        if(image==null){Diagnostics.event("frame.read.failed");return;}
+        int sum=0,max=0,dark=0,count=0;
+        for(int y=20;y<image.getHeight();y+=40)for(int x=20;x<image.getWidth();x+=40){
+            int c=image.getPixel(x,y);
+            int luma=(77*((c>>16)&255)+150*((c>>8)&255)+29*(c&255))>>8;
+            sum+=luma;max=Math.max(max,luma);if(luma<12)dark++;count++;
+        }
+        if(count>0)Diagnostics.event("frame.sample "+diagnosticState()+" lumaMean="+sum/count
+                +" max="+max+" darkPercent="+dark*100/count);
+    }
 
     GameFrames() {
         vertices.put(new float[]{-1, -1, 1, -1, -1, 1, 1, 1}).rewind();
@@ -97,6 +120,7 @@ final class GameFrames implements AutoCloseable {
     }
 
     void setPreview(SurfaceTexture target) {
+        if(Diagnostics.enabled())Diagnostics.event("preview.attach="+(target!=null));
         if (closed) return;
         call(() -> {
             if (target == previewTarget) return null;
@@ -113,6 +137,9 @@ final class GameFrames implements AutoCloseable {
                 if (frame != 0) renderPreview();
             } catch (RuntimeException failure) {
                 Log.w(TAG, "Could not attach the game preview", failure);
+            if(Diagnostics.enabled() && (lastError==0||SystemClock.elapsedRealtime()-lastError>2000)){
+                lastError=SystemClock.elapsedRealtime();Diagnostics.error("Could not attach the game preview",failure);
+            }
                 detachPreview();
             }
             return null;
@@ -192,6 +219,8 @@ final class GameFrames implements AutoCloseable {
         source = new SurfaceTexture(texture);
         source.setDefaultBufferSize(Main.W, Main.H);
         source.setOnFrameAvailableListener(this::onFrame, handler);
+        if(Diagnostics.enabled())Diagnostics.event("renderer.init gl="+GLES20.glGetString(GLES20.GL_VERSION)
+                +" renderer="+GLES20.glGetString(GLES20.GL_RENDERER));
         return new Surface(source);
     }
 
@@ -205,13 +234,22 @@ final class GameFrames implements AutoCloseable {
             received = SystemClock.elapsedRealtime();
         } catch (RuntimeException failure) {
             Log.w(TAG, "Could not acquire game frame", failure);
+            if(Diagnostics.enabled() && (lastError==0||SystemClock.elapsedRealtime()-lastError>2000)){
+                lastError=SystemClock.elapsedRealtime();Diagnostics.error("Could not acquire game frame",failure);
+            }
             return;
+        }
+        if(Diagnostics.enabled() && (lastStats==0 || received-lastStats>=5000)){
+            try{sample();}catch(RuntimeException error){Diagnostics.error("frame.sample",error);}
         }
         if (preview.equals(EGL14.EGL_NO_SURFACE)) return;
         try {
             renderPreview();
         } catch (RuntimeException failure) {
             Log.w(TAG, "Preview surface became unavailable", failure);
+            if(Diagnostics.enabled() && (lastError==0||SystemClock.elapsedRealtime()-lastError>2000)){
+                lastError=SystemClock.elapsedRealtime();Diagnostics.error("Preview surface became unavailable",failure);
+            }
             detachPreview();
         }
     }
@@ -224,8 +262,10 @@ final class GameFrames implements AutoCloseable {
         require(EGL14.eglQuerySurface(display, preview, EGL14.EGL_HEIGHT, size, 0),
                 "Get preview height");
         if (width < 1 || size[0] < 1) return;
+        previewWidth=width;previewHeight=size[0];
         render(width, size[0], false);
         require(EGL14.eglSwapBuffers(display, preview), "Present preview");
+        swaps++;
     }
 
     private Bitmap readCurrent() {
@@ -255,6 +295,9 @@ final class GameFrames implements AutoCloseable {
             return latest;
         } catch (RuntimeException failure) {
             Log.w(TAG, "Could not read the game frame", failure);
+            if(Diagnostics.enabled() && (lastError==0||SystemClock.elapsedRealtime()-lastError>2000)){
+                lastError=SystemClock.elapsedRealtime();Diagnostics.error("Could not read the game frame",failure);
+            }
             return null;
         }
     }
@@ -322,6 +365,9 @@ final class GameFrames implements AutoCloseable {
                 makeCurrent(offscreen);
             } catch (RuntimeException failure) {
                 Log.w(TAG, "Could not restore capture surface", failure);
+            if(Diagnostics.enabled() && (lastError==0||SystemClock.elapsedRealtime()-lastError>2000)){
+                lastError=SystemClock.elapsedRealtime();Diagnostics.error("Could not restore capture surface",failure);
+            }
                 EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE,
                         EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
                 active = EGL14.EGL_NO_SURFACE;
@@ -351,8 +397,11 @@ final class GameFrames implements AutoCloseable {
     }
 
     private static void require(boolean success, String operation) {
-        if (!success) throw new IllegalStateException(operation + " failed: 0x"
-                + Integer.toHexString(EGL14.eglGetError()));
+        if (!success) {
+            String code=Integer.toHexString(EGL14.eglGetError());
+            if(Diagnostics.enabled())Diagnostics.event("ERROR egl "+operation+" code=0x"+code);
+            throw new IllegalStateException(operation+" failed: 0x"+code);
+        }
     }
 
     private <T> T call(Callable<T> action) {

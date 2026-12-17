@@ -14,6 +14,7 @@ import java.util.TimerTask;
 final class DisplaySession {
     private static final String TAG="DeltaControl";
     private Timer activity;
+    int groupId=-1;
 
     private static int group(int id) {
         try {
@@ -53,7 +54,7 @@ final class DisplaySession {
         String mode=ScreenCompat.effectiveMode(requested,screen.getFlags());
         if(!ScreenCompat.STANDARD.equals(mode))return mode;
         int id=screen.getDisplayId();
-        int groupId=group(id);
+        groupId=group(id);
         Log.i(TAG,"Virtual display "+id+" group="+groupId);
         if(groupId<=0)return ScreenCompat.BASIC+"（未确认独立显示组）";
         try {
@@ -81,6 +82,7 @@ final class DisplaySession {
     }
 
     void stop(){
+        groupId=-1;
         if(activity!=null){activity.cancel();activity=null;}
     }
 }

@@ -115,6 +115,7 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
 
     @Override public void onReceive(Context context, Intent intent) {
         if (!ACTION.equals(intent.getAction())) return;
+        Diagnostics.event("patrol.alarm.received");
         if(!context.getSharedPreferences(Main.class.getSimpleName(),Context.MODE_PRIVATE)
                 .getBoolean(GuidePolicy.COMPLETE,false))return;
         Pass pass = pending(context);

@@ -17,6 +17,7 @@ public class PatrolService extends Service {
         wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"delta:patrol");wake.acquire();
     }
     public int onStartCommand(Intent intent,int flags,int id){
+        Diagnostics.event("patrol.service.start");
         String message=intent!=null && "test_wake".equals(intent.getAction())?"正在测试定时唤醒":"循环巡检中，点此返回任务台";
         startForeground(31,notification(this,"patrol","循环巡检").setContentTitle("特勤处助手").setContentText(message).setOngoing(true).build());
         if(intent!=null && "test_wake".equals(intent.getAction()))
@@ -24,7 +25,7 @@ public class PatrolService extends Service {
         return START_NOT_STICKY;
     }
     public android.os.IBinder onBind(Intent i){return null;}
-    public void onDestroy(){if(wake!=null && wake.isHeld())wake.release();super.onDestroy();}
+    public void onDestroy(){Diagnostics.event("patrol.service.stop");if(wake!=null && wake.isHeld())wake.release();super.onDestroy();}
     static void problem(Main app,String report){
         push(app,Webhook.failureMessage(report));
         boolean warehouse=report.contains("仓库空间不足");
@@ -54,7 +55,9 @@ public class PatrolService extends Service {
         if(endpoint.isEmpty())return;
         int generation=app.desk.runLog.generation();
         new Thread(()->{
-            if(!Webhook.send(endpoint,summary))
+            boolean sent=Webhook.send(endpoint,summary);
+            Diagnostics.event(sent?"notification.sent":"notification.failed");
+            if(!sent)
                 app.runOnUiThread(()->app.desk.pushFailed(generation));
         },"task-webhook").start();
     }

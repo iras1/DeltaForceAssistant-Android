@@ -101,3 +101,5 @@ Android 11～12 使用兼容模式。Android 13 起优先申请独立显示组�
 建议运行时保持主屏亮屏并解锁。部分系统在主屏锁定后仍可能继续显示和操作虚拟屏内的应用，请只选择游戏并在离开前按需停止任务、关闭虚拟屏。另一些系统可能仍有画面但无法响应点击。定时任务的唤醒和解锁检查保持不变。
 
 分档创建和独立显示组保活的设计参考 MaaEnd 安卓端使用的 [MaaFwApp 虚拟屏管理](https://github.com/Aliothmoon/MaaFwApp/blob/66ba63ed6f7beb5bfaa712737f8a30715388c227/app/src/main/java/com/aliothmoon/maafw/remote/internal/VirtualDisplayManager.kt)与[电源管理](https://github.com/Aliothmoon/MaaFwApp/blob/66ba63ed6f7beb5bfaa712737f8a30715388c227/app/src/main/java/com/aliothmoon/maafw/remote/internal/PowerController.kt)。助手沿用原有的 Shizuku UserService 和 Root 服务。
+
+针对部分 Android 12 设备启动游戏时的黑屏问题，助手会在非受信任虚拟屏上先准备输入焦点。遇到问题可在「设置 → 异常样本采集」开启调试模式，复现后关闭并导出本地日志。

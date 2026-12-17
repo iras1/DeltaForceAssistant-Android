@@ -47,6 +47,7 @@ final class CollectTask {
     // Poll the result of a single action. A delayed response must never replay the action.
     private void await(String step,long timeout,FrameCondition condition)throws Exception{
         long start=SystemClock.elapsedRealtime();
+        Diagnostics.step("wait.begin",step);
         long nextReport=start+3000;
         int interval=180;
         while(true){
@@ -56,6 +57,7 @@ final class CollectTask {
             checkWarehouse();
             long now=SystemClock.elapsedRealtime();
             if(condition.matches()){
+                if(Diagnostics.enabled())Diagnostics.event("wait.ok ms="+(now-start));
                 if(now-start>=3000)host.progress(step+"已确认 · 等待 "+(now-start)/1000+" 秒");
                 return;
             }
@@ -183,7 +185,12 @@ final class CollectTask {
     }
     private String read(int x,int y,int w,int h)throws Exception{
         host.checkTaskCancellation();
-        return ocr.read(frame,x,y,w,h);
+        if(!Diagnostics.enabled())return ocr.read(frame,x,y,w,h);
+        long start=SystemClock.elapsedRealtime();
+        String value=ocr.read(frame,x,y,w,h);
+        Diagnostics.event("ocr region="+x+","+y+","+w+","+h+" ms="+(SystemClock.elapsedRealtime()-start)
+                +" chars="+(value==null?0:value.length()));
+        return value;
     }
     private String manufactureAction()throws Exception{return read(1056,637,134,47);}
     private static boolean canManufacture(String action){
@@ -412,6 +419,7 @@ final class CollectTask {
         return "已领取";
     }
     String run(boolean inspectOnly,boolean flowTest)throws Exception{
+        if(Diagnostics.enabled())Diagnostics.event("collect.start inspect="+inspectOnly+" flowTest="+flowTest);
         StringBuilder report=new StringBuilder();
         String department="";
         try{
@@ -456,6 +464,7 @@ final class CollectTask {
         }catch(InterruptedException cancelled){
             throw cancelled;
         }catch(Exception failure){
+            Diagnostics.error("collect",failure);
             if(frame!=null && !frame.isRecycled()){failureFrame=frame;frame=null;}
             String detail=failure.getMessage()==null?failure.getClass().getSimpleName():failure.getMessage();
             String reason=department.isEmpty()?detail:department+"："+detail;
