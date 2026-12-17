@@ -183,14 +183,18 @@ final class Console extends Ui {
             }).show());
         clear.setTextColor(danger);press(clear,Color.TRANSPARENT,12);
         org.json.JSONObject data=Production.counts(prefs);
+        org.json.JSONObject quantities=Production.quantities(prefs);
         clear.setEnabled(data.length()!=0);
         if(data.length()==0){
             label(card(logHost),"暂无产出，脚本确认开工后会在这里累计。",14,muted);
             clear.setAlpha(.45f);
+        }else{
+            label(logHost,"按开工次数累计。预计产出只统计已识别数量的批次。",12,muted);
         }
         for(int i=0;i<4;i++){
             org.json.JSONObject station=data.optJSONObject(String.valueOf(i));
             if(station==null || station.length()==0)continue;
+            org.json.JSONObject amounts=quantities.optJSONObject(String.valueOf(i));
             LinearLayout group=card(logHost);
             stationName(group,i);
             ArrayList<String> keys=new ArrayList<>();
@@ -201,8 +205,14 @@ final class Console extends Ui {
                 LinearLayout line=row(group);line.setMinimumHeight(d(52));
                 ItemIcon image=new ItemIcon(this);image.bind(i,name,STATION_ICONS[i]);
                 line.addView(image,d(34),d(34));
-                flex(line,name,14,ink).setPadding(d(10),d(6),d(8),d(6));
-                strong(line,station.optLong(name)+" 次",15,accent);
+                long starts=station.optLong(name);
+                LinearLayout product=column();
+                product.setPadding(d(10),d(7),d(8),d(7));
+                line.addView(product,new LinearLayout.LayoutParams(0,-2,1));
+                label(product,name,14,ink);
+                String estimate=Production.estimate(amounts,name,starts);
+                if(!estimate.isEmpty())label(product,estimate,12,muted);
+                strong(line,starts+" 次",15,accent);
             }
         }
     }
@@ -230,7 +240,7 @@ final class Console extends Ui {
         action(second,"调试日志",()->{dialog.dismiss();app.feedback.show();});
         action(second,"登号时间",()->{dialog.dismiss();scheduleSettings();});
         LinearLayout stopRow=new LinearLayout(app);panel.addView(stopRow);
-        action(stopRow,"关闭虚拟屏并停止游戏",()->{dialog.dismiss();app.closeGameNow();}).setTextColor(danger);
+        action(stopRow,app.nativeMode()?"关闭原生屏游戏":"关闭虚拟屏并停止游戏",()->{dialog.dismiss();app.closeGameNow();}).setTextColor(danger);
         Switch lock=toggle(panel,"任务结束后自动锁屏",prefs.getBoolean(RoundLockPolicy.KEY,false));
         label(panel,"每轮收菜成功后锁屏。定时上线前手机已亮屏解锁，或执行中操作了助手时跳过。",12,muted);
         lock.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(RoundLockPolicy.KEY,on).apply());
@@ -257,7 +267,7 @@ final class Console extends Ui {
         FrameLayout.LayoutParams size=new FrameLayout.LayoutParams(-2,d(44),Gravity.CENTER);
         idle.addView(open,size);
         app.frame.addView(idle,-1,-1);
-        idle.setOnClickListener(v->{if(!app.live && !app.busy)app.open();});
+        idle.setOnClickListener(v->{if((!app.live || app.nativeMode()) && !app.busy && !app.taskActive())app.open();});
         idle.setBackground(new Landscape(delta,dark,true));
         app.frame.setOutlineProvider(new ViewOutlineProvider(){
             public void getOutline(View v,Outline o){
@@ -284,6 +294,32 @@ final class Console extends Ui {
         tab(active);
         refresh();
         ((ScrollView)overlay.getParent()).post(()->((ScrollView)overlay.getParent()).scrollTo(0,scrollY));
+    }
+    void displayChoices(LinearLayout parent){
+        String[] labels={"虚拟屏运行 · 可后台运行","原生屏运行 · 占用手机前台"};
+        LinearLayout group=segmentGroup(parent);
+        Button[] options=new Button[2];
+        for(int i=0;i<options.length;i++){
+            final boolean nativeScreen=i==1;
+            Button b=options[i]=action(group,labels[i],()->{
+                if(nativeScreen!=app.nativeMode() && app.changeMode(nativeScreen))tab(active);
+            });
+            boolean selected=app.nativeMode()==nativeScreen;
+            segment(b,selected);
+            b.setTextSize(13);
+            b.setSingleLine(false);
+            b.setGravity(Gravity.CENTER);
+            b.setContentDescription(labels[i]);
+            b.setMinHeight(d(42));
+            b.setPadding(d(3),d(7),d(3),d(7));
+            b.getLayoutParams().height=-2;
+        }
+        group.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(r-l==or-ol || r<=l)return;
+            boolean wrap=false;
+            for(int i=0;i<2;i++)wrap|=options[i].getPaint().measureText(labels[i])>options[i].getWidth()-d(8);
+            for(int i=0;i<2;i++)update(options[i],wrap?labels[i].replace(" · ","\n"):labels[i]);
+        });
     }
     private void chooseTheme(){
         Dialog dialog=new Dialog(app);
@@ -359,8 +395,10 @@ final class Console extends Ui {
             gap(texts,2);
             label(texts,desc,12,muted);
         }
-        symbol(item,"right",muted,15);
-        item.setOnClickListener(v->click.run());
+        if(click!=null){
+            symbol(item,"right",muted,15);
+            item.setOnClickListener(v->click.run());
+        }
     }
     void tab(int n){
         if(Diagnostics.enabled())Diagnostics.event("ui.tab="+n);
@@ -385,6 +423,9 @@ final class Console extends Ui {
         if(n==3){
             pageTitle(overlay,"设置");
             group("偏好设置");
+            option("phone","安卓控制器","",null);
+            displayChoices(settingsGroup);
+            gap(settingsGroup,10);
             option("palette","外观主题",THEMES[theme],this::chooseTheme);
             option("phone","游戏启动入口",prefs.getString("entryLabel","选择已安装的游戏"),()->{app.chooseApp();});
             option("sliders","制造策略","四站配方、队列模式与补料预算",()->{tab(1);showSection(1);});
@@ -400,7 +441,7 @@ final class Console extends Ui {
             option("refresh","重置配方排除记录","换号后可重新尝试此前明确提示未解锁的配方",this::resetRecipeExclusions);
             group("帮助与关于");
             option("book","使用指南","快速上手与安全说明",app::reviewGuide);
-            final String qqGroup="1060924199";
+            final String qqGroup=FeedbackPanel.GROUP;
             option("copy","更新与反馈QQ群","群号："+qqGroup,()->{
                 try{
                     android.content.ClipboardManager clipboard=app.getSystemService(android.content.ClipboardManager.class);
@@ -411,7 +452,7 @@ final class Console extends Ui {
                     Toast.makeText(app,"无法复制，请手动输入群号 "+qqGroup,Toast.LENGTH_LONG).show();
                 }
             });
-            option("info","关于","特勤处助手 1.0.3",()->new AlertDialog.Builder(app).setTitle("关于特勤处助手").setMessage("独立开发的安卓客户端。配方目录与 OCR 模型来自 MaaDeltaForce v1.0.3（MIT）。使用 Shizuku API、libsu 与 ONNX Runtime。行情来源为 moligod。").setPositiveButton("关闭",null).show());
+            option("info","关于","特勤处助手 "+versionLabel(),()->new AlertDialog.Builder(app).setTitle("关于特勤处助手").setMessage("独立开发的安卓客户端。配方目录与 OCR 模型来自 MaaDeltaForce v1.0.3（MIT）。使用 Shizuku API、libsu 与 ONNX Runtime。行情来源为 moligod。").setPositiveButton("关闭",null).show());
             LinearLayout star=row(overlay);
             star.setGravity(Gravity.CENTER);
             star.setMinimumHeight(d(54));
@@ -525,6 +566,12 @@ final class Console extends Ui {
         header.addView(source,-2,-2);
         overlay.addView(header,-1,-2);
         gap(overlay,12);
+    }
+    private String versionLabel(){
+        try{
+            android.content.pm.PackageInfo info=app.getPackageManager().getPackageInfo(app.getPackageName(),0);
+            return "v"+info.versionName+"（"+info.getLongVersionCode()+"）";
+        }catch(android.content.pm.PackageManager.NameNotFoundException ignored){return "";}
     }
     void market(){
         marketHeader();
@@ -724,7 +771,7 @@ final class Console extends Ui {
         planRow.setVisibility(inTaskTab?View.VISIBLE:View.GONE);
         int mode=TaskPlan.mode(prefs);
         update(planMode,TaskPlan.MODES[mode]);
-        update(planHint,mode==TaskPlan.AUTO?"按最早完工时间上线":mode==TaskPlan.TIMER?(prefs.getBoolean("taskInterval",false)?"固定间隔":"固定时刻"):"");
+        update(planHint,mode==TaskPlan.AUTO?(prefs.getBoolean(TaskPlan.EXCLUDE,false)?"防顶号已开启":"按最早完工时间上线"):mode==TaskPlan.TIMER?(prefs.getBoolean("taskInterval",false)?"固定间隔":"固定时刻"):"");
         quick.setVisibility(inTaskTab?View.VISIBLE:View.GONE);
         if(run.getTag()==null || run.isSelected()!=activeTask){
             run.setTag(true);
@@ -740,11 +787,11 @@ final class Console extends Ui {
     void refresh(){
         int color=app.nextPass>0?accent:app.live?good:app.busy?warning:muted;
         if(color!=connectionColor){connectionColor=color;GradientDrawable dot=shape(color,5);dot.setBounds(0,0,d(7),d(7));session.setCompoundDrawables(dot,null,null,null);session.setCompoundDrawablePadding(d(6));}
-        update(session,app.repeat && app.nextPass>0?"下次上线时间   "+stamp(app.nextPass):app.taskActive() || app.busy?"任务处理中":app.live?"虚拟屏已连接":"虚拟屏未连接");
+        update(session,app.repeat && app.nextPass>0?"下次上线时间   "+stamp(app.nextPass):app.taskActive() || app.busy?"任务处理中":app.nativeMode()?"原生屏 · 返回助手停止当前操作":app.live?"虚拟屏已连接":"虚拟屏未连接");
         refreshRunControl();
         if(active==0)home.refresh();
         if(active==2)refreshCooldown();
-        int visibility=app.live?View.GONE:View.VISIBLE;
+        int visibility=app.live && !app.nativeMode()?View.GONE:View.VISIBLE;
         if(idle!=null && idle.getVisibility()!=visibility){
             idle.setVisibility(visibility);
             app.frame.invalidateOutline();

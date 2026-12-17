@@ -1,6 +1,11 @@
 package local.delta.collector;
 
 import android.content.SharedPreferences;
+import android.content.res.AssetManager;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.json.JSONException;
+import java.io.IOException;
 import java.util.*;
 
 final class RecipeAccess {
@@ -10,6 +15,22 @@ final class RecipeAccess {
                 || text.contains("未解锁") || text.contains("等级不足") || text.contains("无法制造")
                 || text.contains("无法生产") || text.contains("不可制造") || text.contains("不可生产")
                 || text.contains("尚未解锁") || text.contains("未开放");
+    }
+    private static final String[] KEYS={"tech","work","medical","armor"};
+    static final int STATION_COUNT=KEYS.length;
+    static List<List<String>> bundled(AssetManager assets)throws IOException,JSONException{
+        try(Scanner scanner=new Scanner(assets.open("recipes.json"),"UTF-8")){
+            JSONObject source=new JSONObject(scanner.useDelimiter("\\A").next().replace("\uFEFF",""));
+            List<List<String>> options=new ArrayList<>();
+            for(String key:KEYS){
+                JSONArray items=source.getJSONArray(key);
+                if(items.length()==0)throw new JSONException("Empty department");
+                List<String> names=new ArrayList<>();
+                for(int i=0;i<items.length();i++)names.add(items.getString(i));
+                options.add(names);
+            }
+            return options;
+        }
     }
     // The bundled list defines the familiar order, not membership after the first sync.
     static String[] catalog(SharedPreferences p,int station,List<String> bundled){

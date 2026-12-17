@@ -1,6 +1,8 @@
 package local.delta.collector;
 
 import local.delta.collector.FlowRecovery.*;
+import local.delta.collector.HudFrame.Command;
+import local.delta.collector.RecipeNames.Match;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.os.SystemClock;
@@ -13,13 +15,18 @@ final class CollectTask {
     private final Main host;
     private final LineReader ocr;
     private final SharedPreferences prefs;
-    private Bitmap frame;
+    private final TaskTrace trace;
+    private HudFrame map;
+    private GameArea area;
+    private Bitmap frame,source;
     Bitmap failureFrame;
+    int failureEpoch=-1;
     private final StationBudget budget;
     private MarketGate.Snapshot<ProfitPlan> prices;
     private boolean triedLevelCache;
     private final EventNotice events;
-    CollectTask(Main host,LineReader ocr) throws IOException {
+    CollectTask(Main host,LineReader ocr,TaskTrace trace) throws IOException {
+        this.trace=trace;
         this.host=host;this.ocr=ocr;this.prefs=host.getPreferences(0);
         budget=new StationBudget(prefs);
         events=new EventNotice(host.getAssets());
@@ -31,12 +38,12 @@ final class CollectTask {
     }
     private String overviewItem(int dx,int dy,boolean completed)throws Exception{
         // The completed badge overlaps the upper-right corner of the product card.
-        String name=read(160+dx,205+dy,completed?207:228,24).trim();
+        String name=map.card("card.product",160+dx,205+dy,completed?207:228,24).trim();
         return name.isEmpty()?"名称待识别":name;
     }
 
 
-    private boolean readOnly;
+    private boolean readOnly,launching,entering;
     private int currentDept=-1;
     private final long[] stamp=new long[2];
     private FlowRecovery.Guard guard=new FlowRecovery.Guard();
@@ -54,18 +61,39 @@ final class CollectTask {
         return "制造站="+(currentDept<0?"未进入":Main.DEPT[currentDept])+"\n预期步骤="+expected
                 +"\n最近确认="+confirmed+"\n当前识别="+observed+"\n待确认操作="+guard.pending
                 +"\n上次操作="+lastOperation+" 操作距今ms="+(lastAction==0?-1: SystemClock.elapsedRealtime()-lastAction)
-                +"\n帧序号="+stamp[0]+" 帧龄ms="+(stamp[1]==0?-1:SystemClock.elapsedRealtime()-stamp[1]);
+                +"\n帧序号="+stamp[0]+" 帧龄ms="+(stamp[1]==0?-1:SystemClock.elapsedRealtime()-stamp[1])
+                +"\n定位="+(map==null?"暂无画面":map.describe()+" area="+area.describe());
+    }
+    private void checkpoint(){
+        if(Diagnostics.enabled())trace.update(context());
+    }
+    private int middle(){return (frame.getWidth()-1279)/2;}
+    private void anchoredTap(int base,int y,int shift,boolean fromRight)throws Exception{
+        if(shift<0)throw new IOException("未确认安全边距，已取消点击");
+        tap(base+(fromRight?frame.getWidth()-1280-shift:shift),y);
+    }
+    // Thrown only when the service has verified that no input was injected.
+    static final class FrameChanged extends IOException {
+        FrameChanged(){super("原生屏在点击前发生变化，未发送操作");}
     }
     private void tap(int x,int y)throws Exception{
+        if(x<0 || y<0 || x>=frame.getWidth() || y>=720)throw new IOException("未确认目标位置，已取消点击");
+        if(!host.nativeMode())x=area.x(x);
+        y=area.y(y);
         lastOperation="点击 "+x+","+y;
         lastAction=SystemClock.elapsedRealtime();
+        checkpoint();
         host.taskTap(x,y);
     }
     private void swipe(int from,int to,int ms)throws Exception{
         lastOperation="滑动 y="+from+" → "+to;
         lastAction=SystemClock.elapsedRealtime();
-        int x=from==165?200:190;
-        host.taskGesture(x,from,x,to,ms);
+        int inset=map.listInset();
+        if(inset<0)throw new IOException("未确认配方栏位置，已取消滑动");
+        int x=(from==165?200:190)+inset;
+        if(!host.nativeMode())x=area.x(x);
+        checkpoint();
+        host.taskGesture(x,area.y(from),x,area.y(to),ms);
     }
     private void begin(Send action)throws IOException{
         if(!guard.begin(action,readOnly))throw new IOException("操作重复或结果尚未确认，已停止本轮");
@@ -77,52 +105,67 @@ final class CollectTask {
     }
     private void accepted(String step){
         confirmed=step;observed=step;
-        if(Diagnostics.enabled())Diagnostics.event("scene.ok step="+step+" frame="+stamp[0]);
+        trace.policy.sample(Diagnostics.recording(),false,SystemClock.elapsedRealtime());
+        checkpoint();
+        if(Diagnostics.enabled())Diagnostics.event("scene.ok step="+step+" frame="+stamp[0]+" "+map.describe());
     }
-    private boolean reward()throws Exception{return read(555,104,177,60).contains("获得奖励");}
+    private boolean reward()throws Exception{return map.reward();}
     private Scene scene()throws Exception{
         Scene value;
-        if(events.visible(frame))value=new Scene(Page.NOTICE);
-        else if(reward())value=new Scene(Page.REWARD);
-        else if(priceSheet())value=new Scene(Page.SHEET);
-        else if(overview())value=new Scene(Page.OVERVIEW);
-        else if(inLobby())value=new Scene(Page.LOBBY);
-        else if(modeSelection())value=new Scene(Page.MODE);
-        else{
-            String heading=read(49,12,155,44);
-            value=new Scene(Page.UNKNOWN);
-            for(int i=0;i<Main.DEPT.length;i++)if(heading.contains(Main.DEPT[i])){
-                String action=manufactureAction();
-                boolean running=FlowRecovery.stopAction(action)
-                        || FlowRecovery.runningTimer(read(1003,571,242,45),action);
-                value=new Scene(running?Page.RUNNING:Page.STATION,i);break;
+        ImageSearch.Hit close=map.close;
+        if(close==ImageSearch.Hit.AMBIGUOUS)value=new Scene(Page.UNKNOWN);
+        else if(close.found()){
+            HudFrame.EntryModal modal=map.entryModal();
+            if(modal==HudFrame.EntryModal.WARFARE){
+                value=new Scene(Page.MODE_CONFIRM,-1,map.entryX(),map.entryY());
+            }else if(modal==HudFrame.EntryModal.UNCERTAIN){
+                value=new Scene(Page.UNKNOWN);
+            }else{
+                // Material sheets are possible on manual start, but not immediately after mode selection.
+                Page overlay=entering || !map.sheetVisible()?Page.NOTICE:Page.SHEET;
+                value=new Scene(overlay,-1,close.x,close.y);
             }
+        }else if(map.sheetVisible())value=new Scene(Page.UNKNOWN);
+        else if(reward())value=new Scene(Page.REWARD);
+        else if(overview())value=new Scene(Page.OVERVIEW,-1,map.grid());
+        else{
+            int dept=java.util.Arrays.asList(Main.DEPT).indexOf(map.heading());
+            if(dept>=0)value=new Scene(map.command()==Command.RUNNING?Page.RUNNING:Page.STATION,dept,map.listInset());
+            else if(map.lobby()>=0)value=new Scene(Page.LOBBY,-1,map.lobby());
+            else if(map.mode()>=0)value=new Scene(Page.MODE,-1,map.mode());
+            else value=new Scene(Page.UNKNOWN);
         }
+        if(value.page==Page.OVERVIEW || value.dept>=0)entering=false;
         observed=value.dept>=0?Main.DEPT[value.dept]+value.page.label:value.page.label;
         if(Diagnostics.enabled())Diagnostics.event("scene.probe expected="+expected+" actual="+observed
-                +" pending="+guard.pending+" dept="+currentDept+" frame="+stamp[0]);
+                +" entering="+entering+" pending="+guard.pending+" dept="+currentDept+" frame="+stamp[0]+" "+map.describe());
+        checkpoint();
+        int recording=Diagnostics.recording();
+        if(trace.policy.sample(recording,value.page==Page.UNKNOWN,SystemClock.elapsedRealtime(),launching))
+            host.reportStall(trace,recording,trace.snapshot(),trace.state());
         return value;
     }
     private void navigate(Action action)throws Exception{
         if(!guard.move())throw new IOException("画面恢复次数已达上限 · "+observed);
         if(Diagnostics.enabled())Diagnostics.event("scene.recover "+action+" "+observed);
         switch(action){
-            case DISMISS_NOTICE: tap(EventNotice.CLOSE_X,EventNotice.CLOSE_Y);break;
+            case DISMISS_NOTICE:
+            case CLOSE_SHEET: tap(map.close.x,map.close.y);break;
             case DISMISS_REWARD:
-                if(!read(552,663,185,39).contains("空白"))
+                if(!readRegion("reward.dismiss",552+middle(),663,185,39,0).contains("空白"))
                     throw new IOException("已识别奖励弹窗，未确认关闭提示");
-                tap(640,681);break;
-            case CLOSE_SHEET: tap(1215,85);break;
-            case BACK: tap(28,31);break;
+                tap(640+middle(),681);break;
+            case BACK: anchoredTap(28,31,map.left(),false);break;
             case RESCAN: throw new Recheck();
             default:throw new IOException("无法安全返回制造总览");
         }
         host.progress("已识别"+observed+" · 正在恢复"+expected);
     }
+    private String waitReason="";
     // A transient frame is not a reason to change course. Only navigate on two distinct frames.
     private void await(Target target,String step,long timeout,FrameCondition condition)throws Exception{
         long start=SystemClock.elapsedRealtime();
-        expected=step;observed="等待新画面";
+        expected=step;observed="等待新画面";checkpoint();
         Diagnostics.step("wait.begin",step);
         long nextReport=start+3000, nextProbe=start+1600,previousId=-1;
         int interval=180;
@@ -133,7 +176,9 @@ final class CollectTask {
             refresh();
             checkWarehouse();
             long now=SystemClock.elapsedRealtime();
-            if(!events.visible(frame) && condition.matches()){
+            waitReason="";
+            boolean expectsSheet=target==Target.SHEET || target==Target.QUOTE;
+            if((map.close==ImageSearch.Hit.NONE || expectsSheet) && condition.matches()){
                 accepted(step);
                 if(Diagnostics.enabled())Diagnostics.event("wait.ok ms="+(now-start));
                 if(now-start>=3000)host.progress(step+"已确认 · 等待 "+(now-start)/1000+" 秒");
@@ -163,6 +208,7 @@ final class CollectTask {
                 }
                 if(expired){
                     String extra=guard.pending==null?"":" · 已避免重复操作";
+                    if(!waitReason.isEmpty())extra=" · "+waitReason+extra;
                     throw new IOException("等待"+step+"超时（"+(now-start)/1000+" 秒） · 当前为"+observed+extra);
                 }
             }
@@ -174,36 +220,66 @@ final class CollectTask {
         }
     }
     private boolean stationPage(int dept)throws Exception{
-        return read(49,12,155,44).contains(Main.DEPT[dept]);
+        return map.close==ImageSearch.Hit.NONE && Main.DEPT[dept].equals(map.heading()) && !map.sheetVisible() && !reward();
     }
-    private boolean selectableStation(int dept)throws Exception{
-        if(!stationPage(dept) || priceSheet() || reward())return false;
-        String action=manufactureAction();
-        return !FlowRecovery.stopAction(action) && !FlowRecovery.runningTimer(read(1003,571,242,45),action);
+    private boolean priceSheet()throws Exception{return map.close.found() && map.sheetVisible();}
+    private boolean sameRecipe()throws Exception{
+        int inset=map.listInset();
+        if(inset<0){waitReason="未能定位配方栏";return false;}
+        if(targetRecipe!=null)return verifyTarget(inset);
+        // Materials-only mode discovers a product as it browses the catalog.
+        // A full title may include an icon, the batch quantity or a status. Never let a
+        // second, cropped read turn a known different model into a match for its prefix.
+        Match result=Match.MISSING;
+        int width=Math.min(300,20+selectedItem.codePoints().map(c->c<128?17:24).sum());
+        for(int offset:new int[]{inset,0}){
+            Match wide=recipeNames.match(selectedItem,map.detail(488,124,310,40,offset));
+            if(wide!=Match.MISSING)result=wide;
+            if(result==Match.OTHER || inset==0)break;
+        }
+        if(result==Match.MISSING){
+            result=recipeNames.match(selectedItem,map.detail(521,132,width,31,inset));
+            if(result==Match.MISSING && inset!=0)
+                result=recipeNames.match(selectedItem,map.detail(521,132,width,31,0));
+        }
+        if(Diagnostics.enabled())Diagnostics.event("recipe.detail result="+result+" dx="+inset);
+        if(result!=Match.TARGET)waitReason=result==Match.OTHER?"详情与目标配方不符":"详情未读到完整配方名";
+        return result==Match.TARGET;
     }
-    private boolean priceSheet()throws Exception{
-        return read(76,54,260,51).contains("补齐");
+    private boolean verifyTarget(int inset)throws Exception{
+        if(stamp[0]==selectionFrame){waitReason="等待选中后的新画面";return false;}
+        RecipeView view=new RecipeView(frame,inset,this::readRegion,recipeScratch);
+        RecipeView.Box selected=view.selected();
+        if(selected==null){waitReason="未确认左侧选中行";return false;}
+        if(!targetRecipe.row(view.row(selected))){
+            waitReason="左侧选中项与目标配方不符";
+            return false;
+        }
+        RecipeView.Box title=view.title();
+        if(title==null){waitReason="详情未读到完整配方名";return false;}
+        String first=view.detail(title,false),second=view.detail(title,true);
+        int units=targetRecipe.verify(first,second);
+        if(Diagnostics.enabled())Diagnostics.event("recipe.verify selected=true match="+(units>=0)
+                +" quantityKnown="+(units>0)+" dx="+inset+" frame="+stamp[0]);
+        if(units<0){
+            waitReason=first.isEmpty() || second.isEmpty()?"详情未读到完整配方名":"详情与目标配方不符";
+            return false;
+        }
+        // Different reads before and after refill cannot be combined into a count.
+        if(batchUnits<0)batchUnits=units;
+        else if(batchUnits!=units)batchUnits=ExactRecipe.UNKNOWN;
+        return true;
     }
-    private boolean sameRecipe(String item)throws Exception{
-        String expected=normalize(item);
-        if(normalize(read(488,124,310,40)).contains(expected))return true;
-        // Exclude the quality diamond and the list icon beside short recipe titles.
-        int width=Math.min(300,16+item.codePoints().map(c->c<128?17:24).sum());
-        return normalize(read(521,132,width,31)).contains(expected);
-    }
-    private boolean recipeReady(String item)throws Exception{
-        if(priceSheet() || reward() || !sameRecipe(item))return false;
-        String action=manufactureAction();
-        if(FlowRecovery.stopAction(action) || FlowRecovery.runningTimer(read(1003,571,242,45),action))return false;
-        return StationLevel.lockedAction(action) || canManufacture(action) || action.contains("补齐") || RecipeAccess.restricted(action);
+    private boolean recipeReady(int dept)throws Exception{
+        if(!stationPage(dept))return false;
+        Command command=map.command();
+        if(command==Command.NONE || command==Command.RUNNING){
+            waitReason=command==Command.RUNNING?"本站已在制造":"未确认制造或补齐按钮";
+            return false;
+        }
+        return sameRecipe();
     }
     private static final class Recheck extends IOException {}
-    private boolean inLobby() throws Exception {
-        return read(528,642,100,50).contains("特勤处");
-    }
-    private boolean modeSelection() throws Exception {
-        return read(27,612,270,75).contains("前往游玩") && read(14,127,330,102).contains("烽火地带");
-    }
     private void refresh() throws Exception {
         readConnectedFrame();
     }
@@ -212,6 +288,8 @@ final class CollectTask {
         long start=SystemClock.elapsedRealtime(),until=start+TRANSACTION_MS,nextReport=start+5000;
         long lastId=-1;
         Scene previous=null,lastTap=null;
+        int changes=0;
+        boolean confirmedMode=false;
         do{
             checkWarehouse();
             Scene here=scene();
@@ -223,21 +301,34 @@ final class CollectTask {
             }
             // Require a clearly identified new screen before issuing another navigation tap.
             if(here.page!=Page.UNKNOWN && !here.same(lastTap) && here.same(previous) && stamp[0]!=lastId){
-                if(here.page==Page.MODE || here.page==Page.LOBBY){
+                if(here.page==Page.MODE || here.page==Page.MODE_CONFIRM || here.page==Page.LOBBY){
                     if(!guard.move())throw new IOException("返回制造总览次数过多");
-                    if(here.page==Page.LOBBY){
-                        host.progress("已进入游戏大厅 · 正在打开特勤处");
-                        tap(575,666);
-                    }else{
-                        host.progress("已进入游戏 · 正在进入烽火地带");
-                        tap(195,650);
+                    if(here.page==Page.MODE_CONFIRM && (confirmedMode || currentDept>=0 || guard.pending!=null))
+                        throw new IOException("出现额外的模式确认，请手动进入大厅");
+                    int y=here.page==Page.MODE?650:here.page==Page.LOBBY?666:here.anchorY;
+                    try{
+                        tap(here.anchor,y);
+                    }catch(FrameChanged noInput){
+                        // Only these non-transactional entry taps may restart the two-frame check.
+                        if(++changes>2)throw noInput;
+                        host.progress("入口画面发生变化，未点击，正在重新识别");
+                        previous=null;
+                        Thread.sleep(450);
+                        readConnectedFrame();
+                        continue;
                     }
+                    if(here.page==Page.MODE_CONFIRM){
+                        confirmedMode=true;
+                        host.progress("已核对烽火地带首次确认框 · 已点进入游戏");
+                    }else if(here.page==Page.LOBBY)host.progress("已进入游戏大厅 · 正在打开特勤处");
+                    else host.progress("已进入游戏 · 正在进入烽火地带");
+                    entering=true;
                 }else{
                     Action a=FlowRecovery.decide(here,Target.OVERVIEW,currentDept,guard.pending,false);
                     navigate(a);
                 }
                 lastTap=here;
-                until=Math.min(start+100_000,now+(here.page==Page.MODE?45_000:TRANSACTION_MS));
+                until=Math.min(start+100_000,now+(here.page==Page.MODE || here.page==Page.MODE_CONFIRM?45_000:TRANSACTION_MS));
             }
             previous=here;lastId=stamp[0];
             if(now>=nextReport){
@@ -250,16 +341,16 @@ final class CollectTask {
     }
     private void readConnectedFrame() throws Exception {
         grab();
-        boolean prompt=host.reconnect.visible(frame);
-        if(!prompt && !host.reconnect.pending())return;
+        ImageSearch.Hit prompt=host.reconnect.find(frame);
+        if(prompt==ImageSearch.Hit.NONE && !host.reconnect.pending())return;
         long until=android.os.SystemClock.elapsedRealtime()+90000;
         String previous="";
         long previousFrame=-1;
         while(true){
             if(android.os.SystemClock.elapsedRealtime()>=until)throw new IOException("网络尚未恢复，请检查手机网络");
-            if(prompt){
+            if(prompt!=ImageSearch.Hit.NONE){
                 previous="";
-                host.confirmReconnect();
+                if(prompt.found())host.confirmReconnect(host.nativeMode()?prompt.x:area.x(prompt.x),area.y(prompt.y));
             }else{
                 Scene candidate=scene();
                 String page=candidate.page==Page.UNKNOWN?"":observed;
@@ -272,40 +363,55 @@ final class CollectTask {
             }
             Thread.sleep(1000);
             grab();
-            prompt=host.reconnect.visible(frame);
+            prompt=host.reconnect.find(frame);
+            if(prompt==ImageSearch.Hit.NONE && !host.reconnect.pending())return;
         }
     }
     private void grab() throws Exception {
-        if(frame!=null)frame.recycle();
-        frame=null;
-        frame=host.taskFrame(stamp);
-        if(frame==null)throw new IOException("无可用画面");
+        // Retain the last analyzed frame while waiting for a new one. A stop may arrive here.
+        Bitmap next=host.taskFrame(stamp);
+        if(next==null)throw new IOException("无可用画面");
+        if(frame!=source)Diagnostics.release(frame);
+        Bitmap previous=source;
+        source=next;frame=null;map=null;
+        trace.track(host.nativeMode()?null:source,stamp[1],Diagnostics.enabled()?context():"");
+        trace.release(previous);
+        area=host.nativeMode()?GameArea.nativeCanvas(source):GameArea.measure(source);
+        frame=host.nativeMode()?source:area.normalized(source);
+        map=new HudFrame(frame,this::readRegion,ocr::wordCenter,events.find(frame));
     }
-    private String read(int x,int y,int w,int h)throws Exception{
+    private String readRegion(String key,int x,int y,int w,int h,int shift)throws Exception{
         host.checkTaskCancellation();
         if(!Diagnostics.enabled())return ocr.read(frame,x,y,w,h);
         long start=SystemClock.elapsedRealtime();
         String value=ocr.read(frame,x,y,w,h);
-        Diagnostics.event("ocr region="+x+","+y+","+w+","+h+" ms="+(SystemClock.elapsedRealtime()-start)
-                +" chars="+(value==null?0:value.length()));
+        Diagnostics.event("ocr key="+key+" region="+x+","+y+","+w+","+h+" dx="+shift
+                +" ms="+(SystemClock.elapsedRealtime()-start)+" frame="+stamp[0]
+                +" chars="+(value==null?0:value.length())+" match="+DebugStore.match(key,value));
         return value;
     }
-    private String manufactureAction()throws Exception{return read(1056,637,134,47);}
-    private static boolean canManufacture(String action){
-        return !FlowRecovery.stopAction(action) && !StationLevel.lockedAction(action)
-                && !RecipeAccess.restricted(action) && !action.contains("补齐")
-                && (action.contains("生产") || action.contains("制造"));
+    private RecipeNames recipeNames;
+    private final RecipeView.Scratch recipeScratch=new RecipeView.Scratch();
+    private ExactRecipe targetRecipe;
+    private int batchUnits;
+    private long selectionFrame;
+    private RecipeNames stationNames(int dept)throws IOException{
+        // Use both dictionaries for disambiguation only. This never adds choices to a plan.
+        java.util.Set<String> labels=new LinkedHashSet<>(host.recipeCatalog().get(dept));
+        labels.addAll(prefs.getStringSet("marketRecipes:"+dept,java.util.Collections.emptySet()));
+        return new RecipeNames(labels);
     }
-    private static String normalize(String text){return text.replace('．','.').replaceAll("\\s","").toLowerCase(java.util.Locale.ROOT).replaceFirst("^\\.(?=45acp)", "");}
-    private List<int[]> listLines(){
+    private List<int[]> listLines()throws Exception{
         List<int[]> lines=new ArrayList<>();
+        int inset=map.listInset();
+        if(inset<0)return lines;
         int start=-1,last=-1;
+        int[] row=new int[309];
         for(int y=134;y<689;y++){
+            frame.getPixels(row,0,row.length,113+inset,y,row.length,1);
             int hits=0;
-            for(int x=113;x<422;x++){
-                int pixel=frame.getPixel(x,y);
+            for(int pixel:row)
                 if(((pixel>>16)&255)>117 && ((pixel>>8)&255)>117 && (pixel&255)>117)hits++;
-            }
             if(hits>=3 && hits<200){if(start<0)start=y;last=y;}
             if(start>=0 && (y-last>=4 || y==688)){
                 if(last-start>=7 && last-start<=35)lines.add(new int[]{start,last});
@@ -316,129 +422,177 @@ final class CollectTask {
     }
     private final class RecipePage implements FrameCondition {
         final List<String> names=new ArrayList<>();
+        final List<Integer> columns=new ArrayList<>();
         final List<Integer> centers=new ArrayList<>();
         final List<String> previous;
         final long started=SystemClock.elapsedRealtime();
         RecipePage(List<String> previous){this.previous=previous;}
         public boolean matches()throws Exception{
-            if(!selectableStation(currentDept))return false;
-            names.clear();
-            centers.clear();
-            for(int[] line:listLines()){
-                String item=read(111,line[0]-3,315,line[1]-line[0]+7);
-                if(item.isEmpty())continue;
+            // An empty action area is normal until the player selects a blueprint.
+            if(!stationPage(currentDept) || map.command()==Command.RUNNING)return false;
+            names.clear();centers.clear();columns.clear();
+            if(targetRecipe!=null){
+                RecipeView view=new RecipeView(frame,map.listInset(),CollectTask.this::readRegion,recipeScratch);
+                for(RecipeView.Box row:view.rows()){
+                    String name=view.row(row);
+                    if(name.isEmpty())continue;
+                    names.add(name);
+                    columns.add(row.x());
+                    centers.add(row.y());
+                }
+            }else for(int[] line:listLines()){
+                String item=map.list("recipe.row",111,line[0]-3,315,line[1]-line[0]+7).trim();
+                if(item.length()<2 || item.matches("[0-9]+|已解锁|未解锁"))continue;
                 names.add(item);
                 centers.add((line[0]+line[1])/2);
             }
-            // A scroll can take a few frames to move. Confirm an unchanged last page.
+            if(Diagnostics.enabled())Diagnostics.event("recipe.list rows="+names.size()+" "+map.describe());
+            // A scroll can take a few frames to move. Never swipe on a blank or still-loading list.
             return !names.isEmpty() && (!names.equals(previous) || SystemClock.elapsedRealtime()-started>=1500);
         }
+        int find(String requested,java.util.Set<String> tried)throws IOException{
+            int found=-1;
+            String wanted=tried==null?requested:null;
+            for(int i=0;i<names.size();i++){
+                String raw=names.get(i);
+                if(wanted==null){
+                    String name=recipeNames.row(raw);
+                    if(name.isEmpty() || tried.contains(RecipeNames.key(name)))continue;
+                    wanted=name;
+                }
+                boolean matches=targetRecipe!=null?targetRecipe.row(raw):recipeNames.match(wanted,raw)==Match.TARGET;
+                if(!matches)continue;
+                if(found!=-1)throw new IOException("发现多个同名配方，无法确认目标位置");
+                found=i;
+            }
+            return found;
+        }
+    }
+    private RecipePage readRecipes(RecipePage previous,String step)throws Exception{
+        RecipePage page=new RecipePage(previous==null?null:previous.names);
+        await(Target.RECIPE,step,PAGE_MS,page);
+        return page;
+    }
+    private RecipePage scroll(RecipePage page,boolean up)throws Exception{
+        if(up)swipe(165,640,150);
+        else swipe(590,330,750);
+        Thread.sleep(up?750:450);
+        return readRecipes(page,"配方列表加载");
     }
     private String selectedItem;
-    private String selectRecipe(String recipe,int activeDept)throws Exception{
-        selectedItem=recipe;boolean available=recipe.equals("仅用现有材料");
-        java.util.Set<String> tried=new java.util.HashSet<>();
-        List<String> previous=null;
-        boolean fromTop=read(10,124,115,39).contains("已解锁");
-        // Returning from a rejected candidate may reopen the list at its previous offset.
-        for(int rewind=0;!fromTop && rewind<6;rewind++){
-            swipe(165,640,150);
-            Thread.sleep(750);
-            refresh();
-            if(!selectableStation(activeDept))await(Target.STATION,"返回制造页",PAGE_MS,()->selectableStation(activeDept));
-            fromTop=read(10,124,115,39).contains("已解锁");
-        }
-        boolean reachedEnd=false;
-        for(int page=0;page<90;page++){
-            RecipePage current=new RecipePage(previous);
-            await(Target.RECIPE,"配方列表加载",PAGE_MS,current);
-            if(current.names.equals(previous)){
-                // Retry once so a single dropped swipe cannot blacklist the requested recipe.
-                swipe(590,330,750);
-                Thread.sleep(450);
-                await(Target.RECIPE,"确认配方列表末页",PAGE_MS,current);
-                if(current.names.equals(previous)){reachedEnd=page>=2;break;}
+    private String selectRecipe(String recipe,int dept)throws Exception{
+        selectedItem=recipe;
+        boolean available=recipe.equals("仅用现有材料");
+        targetRecipe=available?null:new ExactRecipe(recipe);
+        recipeNames=available?stationNames(dept):null;
+        batchUnits=available?ExactRecipe.UNKNOWN:-1;
+        java.util.Set<String> tried=available?new java.util.HashSet<>():null;
+        RecipePage page=readRecipes(null,Main.DEPT[dept]+"配方列表");
+        boolean fromTop=false,descending=false;
+        int rewinds=0,pages=0;
+        while(pages<90){
+            int row=page.find(recipe,tried);
+            if(row>=0){
+                selectedItem=available?recipeNames.row(page.names.get(row)):recipe;
+                selectionFrame=stamp[0];
+                if(available)anchoredTap(200,page.centers.get(row),map.listInset(),false);
+                else tap(page.columns.get(row),page.centers.get(row));
+                Thread.sleep(300);
+                await(Target.RECIPE,"配方详情与制造按钮",PAGE_MS,()->recipeReady(dept));
+                if(!available || map.command()==Command.START)return "";
+                // A selection can reflow the list. Never reuse an earlier frame's row coordinates.
+                tried.add(RecipeNames.key(selectedItem));
+                if(tried.size()>=450)break;
+                page=readRecipes(null,"返回配方列表");
+                continue;
             }
-            for(int row=0;row<current.names.size();row++){
-                String item=current.names.get(row);
-                if(available ? item.length()>=2 && tried.add(item) : normalize(item).equals(normalize(recipe))){
-                    tap(200,current.centers.get(row));
-                    Thread.sleep(300);
-                    await(Target.RECIPE,"配方详情与制造按钮",PAGE_MS,()->stationPage(activeDept) && recipeReady(item));
-                    if(available){
-                        String action=manufactureAction();
-                        if(StationLevel.lockedAction(action) || action.contains("补齐") || RecipeAccess.restricted(action))continue;
-                        if(!canManufacture(action))throw new IOException("制造按钮未确认 · "+item);
+            // Try visible rows first. Only rewind after a miss on a confirmed list.
+            if(!descending){
+                fromTop=map.list("recipe.top",10,124,115,39).contains("已解锁");
+                if(!fromTop && rewinds++<6){
+                    RecipePage earlier=scroll(page,true);
+                    if(!earlier.names.equals(page.names)){page=earlier;continue;}
+                    page=earlier;
+                }
+                descending=true;
+            }
+            RecipePage next=scroll(page,false);
+            if(next.names.equals(page.names)){
+                next=scroll(next,false); // A dropped gesture cannot blacklist a recipe.
+                if(next.names.equals(page.names)){
+                    if(!available && fromTop && pages>=2){
+                        host.progress(recipe+" · 已解锁列表已查完，未找到该配方");
+                        return RecipeAccess.BLOCKED;
                     }
-                    selectedItem=item;
-                    return "";
+                    break;
                 }
             }
-            previous=current.names;
-            swipe(590,330,750);
-            Thread.sleep(450);
-        }
-        if(!available && fromTop && reachedEnd){
-            host.progress(recipe+" · 已解锁列表已查完，未找到该配方");
-            return RecipeAccess.BLOCKED;
+            page=next;pages++;
         }
         return available?"未找到材料齐全的可生产配方":"列表中未识别到配方";
     }
-    private String readPrice()throws Exception{
+    private String readPrice(int[] quote)throws Exception{
+        if(quote==null)return "";
+        int dx=quote[0]-640,dy=quote[1]-585;
         int left=760,right=510,top=600,bottom=568;
         for(int y=569;y<600;y++)for(int x=525;x<755;x++){
-            int p=frame.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+            int p=frame.getPixel(x+dx,y+dy),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
             if(g>125 && g-r>60 && g-b>25){
                 left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
             }
         }
         if(right-left<5 || bottom-top<8)return "";
-        return read(left-3,top-3,right-left+7,bottom-top+7).replace(",","").replace("，","");
+        return readRegion("sheet.price",dx+left-3,dy+top-3,right-left+7,bottom-top+7,0).replace(",","").replace("，","");
     }
     private String refill(int dept,boolean ranked)throws Exception{
         if(guard.sent(Send.BUY))return "本轮已尝试补齐，已跳过补料";
         if(budget.limited && budget.left(dept)==0)return "本站本轮预算为 0，已跳过补料";
         if(ranked && !host.market.usable(prices))return "行情已变化，已跳过补料";
         host.progress("材料不足 · 正在打开补齐清单");
-        tap(1110,662);
+        anchoredTap(1110,662+map.actionOffset(),map.right(),true);
         await(Target.SHEET,"补齐清单",PAGE_MS,this::priceSheet);
         host.progress("已进入补齐清单 · 等待金额加载并核对报价");
         StableQuote quote=new StableQuote();
         await(Target.QUOTE,"补齐金额",TRANSACTION_MS,quote);
         String price=quote.previous;
         if(ranked && !host.market.usable(prices)){
-            tap(1215,85);
-            await(Target.CLOSE_SHEET,"关闭补齐清单",PAGE_MS,()->!priceSheet() && sameRecipe(selectedItem));
+            tap(map.close.x,map.close.y);
+            await(Target.CLOSE_SHEET,"关闭补齐清单",PAGE_MS,()->stationPage(dept) && sameRecipe());
             return "行情已变化，已跳过补料";
         }
         if(!budget.reserve(dept,Long.parseLong(price))){
-            tap(1215,85);
-            await(Target.CLOSE_SHEET,"关闭补齐清单",PAGE_MS,()->!priceSheet() && sameRecipe(selectedItem));
+            tap(map.close.x,map.close.y);
+            await(Target.CLOSE_SHEET,"关闭补齐清单",PAGE_MS,()->stationPage(dept) && sameRecipe());
             return "报价 "+price+" 超过本站剩余预算 "+budget.left(dept);
         }
         host.progress("已确认补齐金额 "+price+" · 正在补齐材料");
         begin(Send.BUY);
-        tap(640,585);
-        await(Target.BUY,"补齐结果",TRANSACTION_MS,()->selectableStation(dept) && sameRecipe(selectedItem) && canManufacture(manufactureAction()));
+        tap(quote.cx,quote.cy);
+        await(Target.BUY,"补齐结果",TRANSACTION_MS,()->stationPage(dept) && map.command()==Command.START && sameRecipe());
         confirm(Send.BUY);
         host.progress("材料已补齐");
         return "";
     }
     private final class StableQuote implements FrameCondition {
         private String previous="";
-        private long since;
+        private long since,firstFrame;
+        private int cx,cy;
+        private ImageSearch.Hit close;
         public boolean matches()throws Exception{
-            String current=priceSheet()?readPrice():"";
+            int[] quote=priceSheet()?HudGeometry.quote(frame):null;
+            String current=readPrice(quote);
             if(!current.matches("[1-9][0-9]{0,8}")){
                 previous="";
                 return false;
             }
-            if(!current.equals(previous)){
-                previous=current;
+            if(!current.equals(previous) || !map.close.near(close) || Math.abs(cx-quote[0])>3 || Math.abs(cy-quote[1])>3){
+                cx=quote[0];cy=quote[1];
+                previous=current;firstFrame=stamp[0];close=map.close;
                 since=SystemClock.elapsedRealtime();
                 return false;
             }
-            return SystemClock.elapsedRealtime()-since>=500;
+            if(firstFrame==stamp[0] || SystemClock.elapsedRealtime()-since<500)return false;
+            cx=quote[0];cy=quote[1];return true;
         }
     }
     private String levelSkip(int dept,String recipe)throws InterruptedException{
@@ -447,42 +601,45 @@ final class CollectTask {
         return StationLevel.LOCKED;
     }
     private void returnToOverview(int dept)throws Exception{
-        if(overview() && !priceSheet() && !reward())return;
+        if(overview())return;
         if(!stationPage(dept))await(Target.STATION,"返回制造页",PAGE_MS,()->stationPage(dept));
-        tap(28,31);
+        anchoredTap(28,31,map.left(),false);
         await(Target.OVERVIEW,"返回制造总览",PAGE_MS,this::overview);
     }
     private String craft(int dept,int dx,int dy,String recipe,String requested,boolean ranked)throws Exception{
         if(!StationLevel.allowed(prefs,dept,StationLevel.current(prefs,dept),recipe))
             return levelSkip(dept,recipe);
         host.progress(Main.DEPT[dept]+" · 正在选择配方 "+recipe);
-        tap(269+dx,260+dy);
-        await(Target.STATION,Main.DEPT[dept]+"制造页",PAGE_MS,()->selectableStation(dept));
+        if(SystemClock.elapsedRealtime()-stamp[1]>1500)
+            await(Target.IDLE,Main.DEPT[dept]+"空闲",PAGE_MS,()->overview() && map.card("card.state",229+dx,269+dy,81,35).contains("空闲"));
+        anchoredTap(269+dx,260+dy+map.cardOffset(),map.grid(),false);
         String outcome=selectRecipe(recipe,dept);
         if(outcome.isEmpty()){
-            String action=manufactureAction();
-            if(StationLevel.lockedAction(action)){
-                host.progress("配方等级限制 · "+recipe+" · "+action);
+            Command action=map.command();
+            if(action==Command.LOCKED){
+                host.progress("配方等级限制 · "+recipe);
                 returnToOverview(dept);
                 return levelSkip(dept,recipe);
             }
-            if(RecipeAccess.restricted(action)){host.progress("配方限制 · "+recipe+" · "+action);outcome=RecipeAccess.BLOCKED;}
-            else if(action.contains("补齐")){outcome=recipe.equals("仅用现有材料")?"材料不足":refill(dept,ranked);action=manufactureAction();}
-            if(outcome.isEmpty() && canManufacture(action)){
+            if(action==Command.RESTRICTED){host.progress("配方限制 · "+recipe);outcome=RecipeAccess.BLOCKED;}
+            else if(action==Command.REFILL)outcome=refill(dept,ranked);
+            if(outcome.isEmpty() && map.command()==Command.START){
                 host.progress(Main.DEPT[dept]+" · 已核对配方，正在制造 "+selectedItem);
                 begin(Send.START);
-                tap(1110,662);
+                anchoredTap(1110,662+map.actionOffset(),map.right(),true);
                 await(Target.START,"开工倒计时",TRANSACTION_MS,()->{
-                    if(overview())return CLOCK.matcher(read(189+dx,290+dy,100,32)).find()
-                            && normalize(overviewItem(dx,dy,false)).equals(normalize(selectedItem));
-                    return stationPage(dept) && !priceSheet()
-                            && FlowRecovery.runningTimer(read(1003,571,242,45),manufactureAction());
+                    if(overview()){
+                        if(!CLOCK.matcher(map.card("card.timer",189+dx,290+dy,100,32)).find())return false;
+                        String item=overviewItem(dx,dy,false);
+                        return targetRecipe!=null?targetRecipe.title(item)>=0:recipeNames.match(selectedItem,item)==Match.TARGET;
+                    }
+                    return stationPage(dept) && FlowRecovery.runningTimer(map.timer(),map.action());
                 });
                 confirm(Send.START);
                 outcome="已开始制造";
                 stationProgress=selectedItem+" · "+outcome;
                 String produced=recipe.equals("仅用现有材料")?selectedItem:recipe;
-                Production.confirmed(prefs,dept,produced,requested);
+                Production.confirmed(prefs,dept,produced,requested,batchUnits);
                 host.runOnUiThread(host.desk::productionChanged);
                 rememberItem(dept,selectedItem);
             }else if(outcome.isEmpty())throw new IOException("制造按钮未确认 · "+selectedItem);
@@ -491,29 +648,33 @@ final class CollectTask {
         return selectedItem+" · "+outcome;
     }
     private void checkWarehouse()throws Exception{
-        String notice=read(555,185,168,45);
+        String notice=readRegion("warehouse.title",555+middle(),185,168,45,0);
         if(notice.matches(".*(空间不足|仓库已满|容量不足|空间不够).*")){
             observed="仓库空间不足";throw new IOException(observed);
         }
         if(notice.contains("无法领取")){observed="游戏提示无法领取";throw new IOException(observed);}
     }
-    private boolean overview()throws Exception{return read(213,139,110,36).contains("技术中心");}
+    private boolean overview()throws Exception{return map.close==ImageSearch.Hit.NONE && map.overview() && !map.sheetVisible() && !reward();}
     private boolean ready(int dx,int dy){
+        int inset=map.grid();
+        if(inset<0)return false;
         int count=0;
         for(int y=195+dy;y<216+dy;y++)for(int x=368+dx;x<392+dx;x++){
-            int p=frame.getPixel(x,y),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
+            int p=frame.getPixel(x+inset,y+map.cardOffset()),r=(p>>16)&255,g=(p>>8)&255,b=p&255;
             if(r>190 && g>150 && r-b>65)count++;
         }
+        if(Diagnostics.enabled())Diagnostics.event("color key=card.ready region="+(368+dx+inset)+","+(195+dy)
+                +",24,21 dx="+inset+" hits="+count+" match="+(count>55));
         return count>55;
     }
     private String claim(int dept,int x,int y)throws Exception{
         host.progress(Main.DEPT[dept]+" · 正在领取产物");
         begin(Send.CLAIM);
-        tap(x,y);
+        anchoredTap(x,y+map.cardOffset(),map.grid(),false);
         await(Target.CLAIM,"领取反馈",TRANSACTION_MS,this::reward);
         stationProgress="已领取";
         rememberItem(dept,"");
-        tap(640,676);
+        tap(640+middle(),676);
         await(Target.DISMISS,"奖励关闭并返回总览",PAGE_MS,()->!reward() && overview());
         confirm(Send.CLAIM);
         host.progress(Main.DEPT[dept]+" · 领取成功，已返回总览");
@@ -529,6 +690,8 @@ final class CollectTask {
             refresh();
             if(host.waitForGame){
                 host.waitForGame=false;
+                launching=true;
+                expected="游戏加载";
                 long loadingSince=android.os.SystemClock.elapsedRealtime();
                 long nextReport=loadingSince;
                 while(scene().page==Page.UNKNOWN){
@@ -541,6 +704,7 @@ final class CollectTask {
                     }
                     Thread.sleep(1000);refresh();
                 }
+                launching=false;
             }
             enterOverview();
             if(flowTest)return "流程测试成功 · 已确认特勤处制造总览";
@@ -568,13 +732,15 @@ final class CollectTask {
             throw cancelled;
         }catch(Exception failure){
             Diagnostics.error("collect",failure);
-            if(Diagnostics.enabled() && frame!=null && !frame.isRecycled()){failureFrame=frame;frame=null;}
+            failureEpoch=Diagnostics.recording();
+            if(failureEpoch>=0)failureFrame=trace.snapshot();
             String detail=failure.getMessage()==null?failure.getClass().getSimpleName():failure.getMessage();
             String reason=department.isEmpty()?detail:department+"："+detail;
             if(stationProgress!=null)report.append(department).append(" ").append(stationProgress).append("\n");
             return "已暂停："+reason+(report.length()==0?"":"\n"+report.toString().trim());
         }finally{
-            if(frame!=null)frame.recycle();
+            if(frame!=source)Diagnostics.release(frame);
+            trace.release(source);
             host.runOnUiThread(host.desk::refreshStrategy);
         }
     }
@@ -608,18 +774,18 @@ final class CollectTask {
         int previousLevel=StationLevel.current(prefs,i);
         StationLevel.Reading reading=new StationLevel.Reading(previousLevel);
         await(Target.OVERVIEW,Main.DEPT[i]+"状态",PAGE_MS,()->{
-            if(!overview() || reward() || priceSheet() || events.visible(frame))return false;
+            if(!overview())return false;
             if(!ready(dx,dy)){
-                String caption=read(229+dx,269+dy,81,35);
+                String caption=map.card("card.state",229+dx,269+dy,81,35);
                 if(!caption.contains("空闲")){
-                    if(caption.contains("未解锁") || read(204+dx,159+dy,60,26).contains("未解锁")){
+                    if(caption.contains("未解锁") || map.card("card.lock",204+dx,159+dy,60,26).contains("未解锁")){
                         locked[0]=true;
                         return true;
                     }
-                    if(!CLOCK.matcher(read(189+dx,290+dy,100,32)).find())return false;
+                    if(!CLOCK.matcher(map.card("card.timer",189+dx,290+dy,100,32)).find())return false;
                 }
             }
-            return reading.accept(read(204+dx,161+dy,74,33));
+            return reading.accept(map.card("card.level",204+dx,161+dy,74,33));
         });
         if(locked[0]){
             host.checkTaskCancellation();
@@ -639,12 +805,12 @@ final class CollectTask {
             rememberItem(i,overviewItem(dx,dy,true));
             state=inspectOnly || !guard.canClaim()?"待领取":claim(i,269+dx,260+dy);
         }
-        else if(read(229+dx,269+dy,81,35).contains("空闲")){
+        else if(map.card("card.state",229+dx,269+dy,81,35).contains("空闲")){
             rememberItem(i,"");
             state="空闲";
         }
         else {
-            String time=read(189+dx,290+dy,100,32);
+            String time=map.card("card.timer",189+dx,290+dy,100,32);
             if(!CLOCK.matcher(time).find())throw new IOException("部门状态未确认");
             state="制造中 "+time;
             rememberItem(i,overviewItem(dx,dy,false));
@@ -665,7 +831,7 @@ final class CollectTask {
             }
         }
         if(!inspectOnly && planned && idle && !guard.skipCraft && !guard.sent(Send.START)){
-            await(Target.IDLE,Main.DEPT[i]+"空闲",PAGE_MS,()->overview() && read(229+dx,269+dy,81,35).contains("空闲"));
+            await(Target.IDLE,Main.DEPT[i]+"空闲",PAGE_MS,()->overview() && map.card("card.state",229+dx,269+dy,81,35).contains("空闲"));
             if(ranked || legacyQueue){
                 LinkedHashSet<String> candidates=new LinkedHashSet<>();
                 if(legacyQueue){
@@ -712,8 +878,8 @@ final class CollectTask {
         }
         String time=state.startsWith("制造中 ")?state.substring(4):"";
         if(state.endsWith("已开始制造")){
-            await(Target.PROGRESS,"总览更新制造倒计时",PAGE_MS,()->overview() && CLOCK.matcher(read(189+dx,290+dy,100,32)).find());
-            time=read(189+dx,290+dy,100,32);
+            await(Target.PROGRESS,"总览更新制造倒计时",PAGE_MS,()->overview() && CLOCK.matcher(map.card("card.timer",189+dx,290+dy,100,32)).find());
+            time=map.card("card.timer",189+dx,290+dy,100,32);
         }
         java.util.regex.Matcher clock=CLOCK.matcher(time);
         long end=0;

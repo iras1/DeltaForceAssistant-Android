@@ -25,7 +25,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Scanner;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -38,7 +37,6 @@ final class StrategyPanel {
     private static final String NO_CRAFT = Production.NONE;
     private static final String CURRENT = "当前配方";
     private static final String LEGACY_QUEUE = "自定义队列";
-    private static final String[] DEPARTMENTS = {"tech", "work", "medical", "armor"};
 
     private final Main app;
     private final Console desk;
@@ -205,7 +203,7 @@ final class StrategyPanel {
 
     private JSONArray prefValues(String key) {
         JSONArray values = new JSONArray();
-        for (int dept = 0; dept < DEPARTMENTS.length; dept++) {
+        for (int dept = 0; dept < RecipeAccess.STATION_COUNT; dept++) {
             values.put(prefs.getString(key + dept, ""));
         }
         return values;
@@ -249,7 +247,7 @@ final class StrategyPanel {
         boolean online = BEST.equals(name);
         JSONArray recipes = online ? new JSONArray() : plan.optJSONArray("recipes");
         JSONArray queues = online ? new JSONArray() : plan.optJSONArray("queues");
-        for (int dept = 0; dept < DEPARTMENTS.length; dept++) {
+        for (int dept = 0; dept < RecipeAccess.STATION_COUNT; dept++) {
             String recipe = online ? RANKED : recipes.optString(dept, "");
             if (Production.enabled(plan)) recipe=Production.Queue.read(plan,dept).recipe();
             edit.putString("recipe"+dept,recipe);
@@ -377,7 +375,7 @@ final class StrategyPanel {
         String name = "策略" + index;
         JSONArray recipes = new JSONArray();
         JSONArray queues = new JSONArray();
-        for (int dept=0; dept<DEPARTMENTS.length; dept++) {
+        for (int dept=0; dept<RecipeAccess.STATION_COUNT; dept++) {
             String[] available=catalog(dept);
             recipes.put(available.length==0?NO_CRAFT:available[0]);
             queues.put("");
@@ -452,17 +450,8 @@ final class StrategyPanel {
     private boolean loadCatalog() {
         if (!bundled.isEmpty()) return true;
 
-        try (Scanner scanner = new Scanner(app.getAssets().open("recipes.json"), "UTF-8")) {
-            JSONObject source = new JSONObject(scanner.useDelimiter("\\A").next().replace("\uFEFF", ""));
-            List<List<String>> options = new ArrayList<>();
-            for (int dept = 0; dept < DEPARTMENTS.length; dept++) {
-                JSONArray items = source.getJSONArray(DEPARTMENTS[dept]);
-                if (items.length() == 0) throw new JSONException("Empty department");
-                List<String> names = new ArrayList<>();
-                for(int i=0;i<items.length();i++)names.add(items.getString(i));
-                options.add(names);
-            }
-            bundled.addAll(options);
+        try {
+            bundled.addAll(app.recipeCatalog());
             return true;
         } catch (Exception e) {
             Toast.makeText(app, "配方目录读取失败", Toast.LENGTH_SHORT).show();

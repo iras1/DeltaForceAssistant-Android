@@ -12,11 +12,12 @@ final class FeedbackReport {
         this.image=image;this.description=description;this.log=log;
     }
     void write(OutputStream out)throws IOException{
-        write(out,null);
+        write(out,null,null);
     }
-    void write(OutputStream out,byte[] frozen)throws IOException{
+    void write(OutputStream out,byte[] frozen,IncidentArchive.Info info)throws IOException{
         if(out==null)throw new IOException("无法写入");
         try(ZipOutputStream zip=new ZipOutputStream(out)){
+            if(info!=null)zip.setComment(info.key());
             zip.putNextEntry(new ZipEntry("feedback.txt"));
             zip.write(description.getBytes(StandardCharsets.UTF_8));
             zip.closeEntry();

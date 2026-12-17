@@ -15,8 +15,21 @@ final class FlowRecovery {
                 || action.contains("取消") || action.contains("暂停") || action.contains("制造中")
                 || action.contains("生产中");
     }
+    static final String[] STATIONS={"技术中心","工作台","制药台","防具台"};
+    // Empty is an OCR miss (a tighter read may help). Null denotes conflicting labels.
+    static String title(String line){
+        String result="";
+        for(int i=-1;i<STATIONS.length;i++){
+            String name=i<0?"特勤处":STATIONS[i];
+            int pos=line.indexOf(name);
+            if(pos<0)continue;
+            if(!result.isEmpty() || pos!=line.lastIndexOf(name))return null;
+            result=name;
+        }
+        return result;
+    }
     enum Page {
-        UNKNOWN("未知画面"), MODE("模式选择"), LOBBY("游戏大厅"), NOTICE("活动公告"),
+        UNKNOWN("未知画面"), MODE("模式选择"), MODE_CONFIRM("烽火地带进入确认"), LOBBY("游戏大厅"), NOTICE("活动公告"),
         OVERVIEW("制造总览"), STATION("制造页"), RUNNING("制造中详情"), SHEET("补齐清单"), REWARD("获得奖励");
         final String label;
         Page(String label){this.label=label;}
@@ -26,10 +39,13 @@ final class FlowRecovery {
     enum Send { CLAIM, BUY, START }
     static final class Scene {
         final Page page;
-        final int dept;
+        final int dept,anchor,anchorY;
         Scene(Page page){this(page,-1);}
-        Scene(Page page,int dept){this.page=page;this.dept=dept;}
-        boolean same(Scene previous){return previous!=null && previous.page==page && previous.dept==dept;}
+        Scene(Page page,int dept){this(page,dept,0);}
+        Scene(Page page,int dept,int x){this(page,dept,x,0);}
+        Scene(Page page,int dept,int x,int y){this.page=page;this.dept=dept;anchor=x;anchorY=y;}
+        boolean same(Scene previous){return previous!=null && previous.page==page && previous.dept==dept
+                && Math.abs(previous.anchor-anchor)<=6 && Math.abs(previous.anchorY-anchorY)<=6;}
     }
 
     // One guard per station, not per attempt. Navigation retries cannot reset transaction state.
@@ -65,8 +81,13 @@ final class FlowRecovery {
     static Action decide(Scene actual,Target target,int dept,Send pending,boolean expired){
         Page p=actual.page;
         Action wait=expired?Action.STOP:Action.WAIT;
-        if(p==Page.UNKNOWN)return wait;
-        if(p==Page.NOTICE)return Action.DISMISS_NOTICE;
+        if(p==Page.UNKNOWN || p==Page.MODE_CONFIRM)return wait;
+        if(p==Page.NOTICE){
+            // A partially rendered material list may show its cross before the heading.
+            if(pending==Send.BUY || target==Target.SHEET || target==Target.QUOTE
+                    || target==Target.BUY || target==Target.CLOSE_SHEET)return wait;
+            return Action.DISMISS_NOTICE;
+        }
         if(pending!=null){
             if(pending==Send.CLAIM && target==Target.DISMISS && p==Page.REWARD)
                 return Action.DISMISS_REWARD;
@@ -88,8 +109,8 @@ final class FlowRecovery {
             if(actual.dept!=dept)return Action.RESCAN;
             if(target==Target.QUOTE)return Action.RESCAN;
             if(expired && target==Target.CLOSE_SHEET)return Action.RESCAN;
-            if(target==Target.SHEET || expired && (target==Target.RECIPE || target==Target.STATION))
-                return Action.RESCAN;
+            // Waiting for the list or details on the correct station cannot be fixed by re-entering it.
+            if(target==Target.SHEET)return Action.RESCAN;
         }
         return wait;
     }

@@ -12,6 +12,16 @@ public final class RecoveryChecks {
         return FlowRecovery.decide(new Scene(p,0),target,0,pending,expired);
     }
     public static void main(String[] args){
+        test(new Scene(Page.MODE,-1,190).same(new Scene(Page.MODE,-1,196)));
+        test(!new Scene(Page.MODE,-1,190).same(new Scene(Page.MODE,-1,255)));
+        test(!new Scene(Page.STATION,0,65).same(new Scene(Page.STATION,1,65)));
+        test(new Scene(Page.NOTICE,-1,801,193).same(new Scene(Page.NOTICE,-1,798,190)));
+        test(!new Scene(Page.NOTICE,-1,801,193).same(new Scene(Page.NOTICE,-1,801,232)));
+        for(String name:FlowRecovery.STATIONS)test(name.equals(FlowRecovery.title("◀ "+name+" Lv.2")));
+        test("特勤处".equals(FlowRecovery.title("特勤处")));
+        test(FlowRecovery.title("工作台 技术中心")==null);
+        test(FlowRecovery.title("工作台工作台")==null);
+        test(FlowRecovery.title("工作").isEmpty());
         test(!FlowRecovery.runningTimer("12:00:00","生产厂"));
         test(!FlowRecovery.runningTimer("08:00:00","一键补齐"));
         test(FlowRecovery.runningTimer("剩余时间：11:59:52","中址"));
@@ -25,8 +35,12 @@ public final class RecoveryChecks {
         test(decide(Page.RUNNING,Target.RECIPE,null,false)==Action.RESCAN);
         for(Target t:Target.values())for(Send pending:new Send[]{null,Send.BUY,Send.CLAIM,Send.START}){
             test(decide(Page.UNKNOWN,t,pending,false)==Action.WAIT);
+            test(decide(Page.MODE_CONFIRM,t,pending,false)==Action.WAIT);
+            test(decide(Page.MODE_CONFIRM,t,pending,true)==Action.STOP);
             test(decide(Page.UNKNOWN,t,pending,true)==Action.STOP);
-            test(decide(Page.NOTICE,t,pending,false)==Action.DISMISS_NOTICE);
+            boolean payment=pending==Send.BUY || t==Target.BUY || t==Target.SHEET || t==Target.QUOTE || t==Target.CLOSE_SHEET;
+            test(decide(Page.NOTICE,t,pending,false)==(payment?Action.WAIT:Action.DISMISS_NOTICE));
+            if(payment)test(decide(Page.NOTICE,t,pending,true)==Action.STOP);
             test(decide(Page.MODE,t,pending,false)==Action.RESCAN);
             test(decide(Page.LOBBY,t,pending,false)==Action.RESCAN);
         }
@@ -46,7 +60,10 @@ public final class RecoveryChecks {
         test(decide(Page.SHEET,Target.BUY,Send.BUY,true)==Action.RESCAN);
         test(decide(Page.STATION,Target.START,Send.START,true)==Action.RESCAN);
         test(decide(Page.OVERVIEW,Target.START,Send.START,false)==Action.RESCAN);
-        test(decide(Page.STATION,Target.RECIPE,null,false)==Action.WAIT);
+        for(Target target:new Target[]{Target.RECIPE,Target.STATION}){
+            test(decide(Page.STATION,target,null,false)==Action.WAIT);
+            test(decide(Page.STATION,target,null,true)==Action.STOP);
+        }
         test(FlowRecovery.decide(new Scene(Page.STATION,1),Target.RECIPE,0,null,false)==Action.RESCAN);
         for(Send a:Send.values()){
             Guard g=new Guard();

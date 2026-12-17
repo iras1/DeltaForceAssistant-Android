@@ -43,10 +43,6 @@ final class HomePanel {
 
         update.setTextColor(desk.accent);
         desk.press(update,desk.soft,12);
-        if(Diagnostics.enabled()){
-            Button logs=desk.action(desk.row(parent),"调试记录中 · 查看与导出",()->app.feedback.show());
-            desk.press(logs,desk.tint,12);logs.setTextColor(desk.accent);
-        }
 
         LinearLayout hero=desk.column();
         hero.setBackground(new Landscape(desk.delta,desk.dark,false));
@@ -87,6 +83,8 @@ final class HomePanel {
         LinearLayout controllerHead=desk.row(controller);
         desk.flex(controllerHead,"安卓控制器",17,desk.ink).setTypeface(null,Typeface.BOLD);
         select=desk.compact(controllerHead,"选择本机应用",app::chooseApp);
+        desk.gap(controller,8);
+        desk.displayChoices(controller);
         desk.gap(controller,12);
         LinearLayout game=desk.row(controller);
         appIcon=new ImageView(app);
@@ -127,12 +125,14 @@ final class HomePanel {
 
         LinearLayout wakeCard=desk.card(parent);
         LinearLayout wakeHeader=desk.row(wakeCard);
-        TextView title=desk.flex(wakeHeader,"巡检唤醒",17,desk.ink);
+        TextView title=desk.flex(wakeHeader,"自动唤醒",17,desk.ink);
         title.setTypeface(null,Typeface.BOLD);
         desk.leading(title,"moon",19,desk.accent);
         unlockButton=desk.compact(wakeHeader,"唤醒解锁",()->new WakePanel(desk).show());
         SharedPreferences prefs=app.getPreferences(0);
-        desk.label(wakeCard,"已开启 · 定时任务和无人值守巡检到点时会自动唤醒屏幕。",12,desk.muted);
+        TextView wakeInfo=desk.label(wakeCard,"到点上号时，助手会自动唤醒屏幕。开启「自动解锁」后，助手还会尝试解锁。上号操作中途息屏会影响脚本运行，其余时间无需亮屏。",12,desk.muted);
+        wakeInfo.setLineSpacing(desk.d(2),1f);
+        wakeInfo.setPadding(0,desk.d(5),0,desk.d(10));
         desk.divide(wakeCard,0);
         unlock=desk.toggle(wakeCard,"自动解锁",prefs.getBoolean("patrolUnlock",false));
         unlock.setOnCheckedChangeListener((view,checked)->{
@@ -154,6 +154,22 @@ final class HomePanel {
     }
 
     private void refreshDisplayHint(){
+        if(app.nativeMode()){
+            if(shownHint==null && displayCard.isClickable())return;
+            shownHint=null;
+            displayCard.setBackground(desk.shape(desk.tint,16));
+            displayTitle.setText("原生屏 · 允许助手在后台运行");
+            displayTitle.setTextColor(desk.ink);
+            desk.leading(displayTitle,"info",17,desk.accent);
+            displayDetail.setText("游戏会占用前台。若打开后任务停住，点此查看助手的电池优化权限。只建议备用机以及虚拟屏出现问题时使用。");
+            displayDetail.setTextColor(desk.ink);
+            displayCard.setOnClickListener(v->permissions.openAppDetails());
+            return;
+        }
+        if(displayCard.isClickable()){
+            displayCard.setOnClickListener(null);
+            displayCard.setClickable(false);
+        }
         int sdk=Build.VERSION.SDK_INT;
         DisplayHint hint=DisplayHint.resolve(sdk,app.live?app.displayMode:"");
         if(hint==shownHint)return;
@@ -173,7 +189,7 @@ final class HomePanel {
         refreshDisplayHint();
         boolean transitioning=app.serviceTransitioning();
         boolean canChange=!app.busy && !app.taskActive() && !transitioning;
-        desk.update(serviceState,app.live?"虚拟屏运行中":app.sleeping?"等待下次上线":
+        desk.update(serviceState,app.live?(app.nativeMode()?"原生屏已启动":"虚拟屏运行中"):app.sleeping?"等待下次上线":
                 transitioning?"服务切换中":app.service!=null?"服务已就绪":"服务未加载");
         desk.update(serviceButton,app.bound?"关闭所有服务":"加载所有服务");
         serviceButton.setEnabled(canChange);

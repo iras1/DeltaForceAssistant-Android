@@ -154,7 +154,7 @@ final class GuideDialog extends Dialog {
         int color=ui.dark?0xffffdfa0:0xff774906;
         ui.leading(ui.strong(box,"账号与授权风险",16,color),"shield",18,color);
         ui.gap(box,9);
-        paragraph(box,"特勤处助手是第三方非官方工具。它在本机虚拟屏中运行游戏，识别画面并模拟点击和滑动。",color);
+        paragraph(box,"特勤处助手是第三方非官方工具。助手会在虚拟屏或原生屏上识别游戏画面，模拟点击和滑动。使用原生屏时，游戏会占用手机前台。",color);
         ui.gap(box,10);
         paragraph(box,"自动化操作可能违反游戏规则。账号可能进入观察期、受到限制，甚至被封禁。具体处理以游戏方为准。",color);
         ui.gap(box,10);
@@ -183,11 +183,26 @@ final class GuideDialog extends Dialog {
         paragraph(body,detail,ui.ink);
         ui.gap(body,15);
     }
+    private void modeGuide(String mode,String detail){
+        LinearLayout block=ui.column();
+        block.setBackground(ui.shape(ui.soft,12));
+        block.setPadding(dp(12),dp(10),dp(12),dp(10));
+        body.addView(block,-1,-2);
+        ui.strong(block,mode,14,ui.ink);
+        ui.gap(block,4);
+        paragraph(block,detail,ui.ink);
+        ui.gap(body,9);
+    }
     private void instructions(){
         String status=selection==null?"请在首页核对游戏，必要时点「选择本机应用」切换。":selection;
-        step("01   确认游戏与登录",status+" 首次使用请自行完成登录和验证。托管前，请确认游戏能自动登录。\n\n请确保从启动游戏到进入特勤处的过程中，没有回归奖励、回归任务等特殊弹窗。助手暂不支持处理这类弹窗。");
-        step("02   加载服务并打开游戏","在首页选择 Shizuku 或 Root，授权后会自动加载服务。请检查其他权限，需要时手动开启无障碍。已有授权可点「加载所有服务」。从助手打开游戏，进入任务台。");
-        step("03   手动进入特勤处并同步四站","首次运行时，建议点击下图上方红框中的任务台预览区进入全屏，手动完整操作一遍从游戏启动到进入特勤处的流程，再用手机的返回操作退出全屏。\n\n随后点击下方红框中的「同步四站状态」，对照游戏核对各站的等级、产物和剩余时间。");
+        step("01   确认游戏与登录",status+" 首次使用请自行登录并完成验证。助手暂不支持回归奖励、回归任务等特殊弹窗，请先手动处理。托管前请确认游戏能自动登录。");
+        step("02   选择运行方式并打开游戏","在首页「安卓控制器」选择运行方式。选择 Shizuku 或 Root 并授权，助手会自动加载服务。已有授权可点「加载所有服务」。核对权限后，点游戏旁的「打开」。");
+        ui.strong(body,"03   手动进入特勤处并同步四站",16,ui.accent);
+        ui.gap(body,8);
+        modeGuide("虚拟屏运行（默认）","在任务台点上方预览区进入全屏，手动进入特勤处，再用手机的返回操作退出全屏。");
+        modeGuide("原生屏运行","游戏会占用手机前台。直接在游戏中手动进入特勤处，再切回助手。");
+        paragraph(body,"两种模式都在「任务台 → 制造总览」点「同步四站状态」。同步时请保持亮屏并解锁。原生屏会自动切回游戏，请等同步结束再切换应用。同步后核对各站等级、产物和剩余时间。",ui.ink);
+        ui.gap(body,10);
         image();
         step("04   设置预算，试跑一次","在「制造策略」选择配方。默认补料不限额。若只想使用库存，请开启「限制每站补料预算」，将四站预算都设为 0。建议先选「仅执行一次」，在旁观察整轮操作，再启用托管。");
     }
@@ -197,16 +212,16 @@ final class GuideDialog extends Dialog {
                 picture=BitmapFactory.decodeStream(in);
             }catch(IOException ignored){}
         }
-        if(picture==null){ui.label(body,"示意图加载失败，请查看任务台上方预览区和下方同步按钮。",14,ui.warning);return;}
+        if(picture==null){ui.label(body,"示意图加载失败，请在「任务台 → 制造总览」找到「同步四站状态」。",14,ui.warning);return;}
         ImageView preview=new ImageView(app);
         preview.setImageBitmap(picture);
         preview.setAdjustViewBounds(true);
         preview.setMaxHeight(dp(340));
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        preview.setContentDescription("任务台全屏预览区与同步四站状态，点击放大");
+        preview.setContentDescription("虚拟屏示例，上方是预览区，下方是两种模式共用的同步四站状态按钮，点击放大");
         preview.setOnClickListener(v->zoom());
         body.addView(preview,-1,-2);
-        ui.label(body,"点击图片放大",12,ui.accent).setGravity(Gravity.CENTER);
+        ui.label(body,"虚拟屏示例 · 点击图片放大",12,ui.accent).setGravity(Gravity.CENTER);
         ui.gap(body,16);
     }
     private void zoom(){
@@ -214,7 +229,7 @@ final class GuideDialog extends Dialog {
         ImageView large=new ImageView(app);
         large.setImageBitmap(picture);
         large.setAdjustViewBounds(true);
-        large.setContentDescription("任务台示意图，点击关闭");
+        large.setContentDescription("虚拟屏任务台示意图，点击关闭");
         large.setOnClickListener(v->viewer.dismiss());
         ScrollView scroll=new ScrollView(app);
         scroll.addView(large,-1,-2);

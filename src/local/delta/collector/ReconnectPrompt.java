@@ -8,48 +8,64 @@ import java.io.IOException;
 import java.io.InputStream;
 
 final class ReconnectPrompt {
-    private final Patch title, button;
+    private final ImageSearch title,button;
     private long lastTap;
     private int attempts;
     private boolean pending;
-    ReconnectPrompt(Context context) {
+
+    ReconnectPrompt(Context context){
         try(InputStream a=context.getAssets().open("disconnect_prompt.png");
             InputStream b=context.getAssets().open("reconnect_button.png")){
-            title=new Patch(BitmapFactory.decodeStream(a),455,275);
-            button=new Patch(BitmapFactory.decodeStream(b),750,477);
+            title=read(a);button=read(b);
         }catch(IOException e){throw new IllegalStateException("缺少重连模板",e);}
     }
-
-    static final class Patch {
-        final int x,y,w,h;
-        final int[] template, pixels;
-        Patch(Bitmap reference,int x,int y){
-            this.x=x;this.y=y;w=reference.getWidth();h=reference.getHeight();
-            template=new int[w*h];pixels=new int[(w+4)*(h+4)];
-            reference.getPixels(template,0,w,0,0,w,h);reference.recycle();
-        }
-        boolean matches(Bitmap frame){
-            int stride=w+4;
-            frame.getPixels(pixels,0,stride,x-2,y-2,stride,h+4);
-            for(int dy=0;dy<=4;dy++)for(int dx=0;dx<=4;dx++){
-                int both=0, either=0;
-                for(int j=0;j<h;j+=2)for(int i=0;i<w;i+=2){
-                    boolean expected=((template[j*w+i]>>8)&255)>70;
-                    boolean seen=((pixels[(dy+j)*stride+dx+i]>>8)&255)>70;
-                    if(expected||seen)either++;
-                    if(expected&&seen)both++;
-                }
-                if(both>25 && both>either*0.60)return true;
-            }
-            return false;
+    ReconnectPrompt(Bitmap heading,Bitmap confirm){
+        title=new ImageSearch(heading,.82);button=new ImageSearch(confirm,.82);
+    }
+    private static ImageSearch read(InputStream stream)throws IOException{
+        Bitmap image=BitmapFactory.decodeStream(stream);
+        if(image==null)throw new IOException("无法读取重连模板");
+        try{return new ImageSearch(image,.82);}finally{image.recycle();}
+    }
+    // Preview probes own a detached snapshot. Task probes instead reuse their normalized frame.
+    ImageSearch.Hit findAndRelease(Bitmap source){
+        if(source==null)return ImageSearch.Hit.NONE;
+        Bitmap frame=null;
+        try{
+            GameArea area=GameArea.measure(source);
+            frame=area.normalized(source);
+            ImageSearch.Hit hit=find(frame);
+            return hit.found()?new ImageSearch.Hit(area.x(hit.x),area.y(hit.y),hit.score):hit;
+        }catch(IOException uncertain){return ImageSearch.Hit.NONE;}
+        finally{
+            if(frame!=null && frame!=source)frame.recycle();
+            source.recycle();
         }
     }
-    synchronized boolean visible(Bitmap frame){
-        boolean match=frame!=null && frame.getWidth()==1280 && frame.getHeight()==720
-                && button.matches(frame) && title.matches(frame);
-        if(match)pending=true;
-        if(!match && SystemClock.elapsedRealtime()-lastTap>15000)attempts=0;
-        return match;
+    // Search the whole game area. Only the green confirmation below a matching title is actionable.
+    synchronized ImageSearch.Hit find(Bitmap frame){
+        ImageSearch.Hit hit=button.find(frame,0);
+        if(hit!=ImageSearch.Hit.NONE){
+            ImageSearch.Hit heading=title.find(frame,0);
+            if(heading!=ImageSearch.Hit.NONE){
+                if(!hit.found() || !heading.found())return ImageSearch.Hit.AMBIGUOUS;
+                if(hit.y>heading.y+35 && Math.abs(hit.x-heading.x)<frame.getWidth()/3 && green(frame,hit)){
+                    pending=true;
+                    return hit;
+                }
+            }
+        }
+        if(SystemClock.elapsedRealtime()-lastTap>15000)attempts=0;
+        return ImageSearch.Hit.NONE;
+    }
+    private static boolean green(Bitmap image,ImageSearch.Hit hit){
+        if(hit.x<41 || hit.x+41>=image.getWidth() || hit.y<10 || hit.y+10>=image.getHeight())return false;
+        int count=0;
+        for(int y=hit.y-10;y<=hit.y+10;y+=2)for(int x=hit.x-41;x<=hit.x+41;x+=2){
+            int p=image.getPixel(x,y),g=(p>>>8)&255;
+            if(g>80 && g-((p>>>16)&255)>42 && g-(p&255)>15 && ++count>=22)return true;
+        }
+        return false;
     }
     synchronized boolean pending(){return pending;}
     synchronized void recovered(){pending=false;attempts=0;}

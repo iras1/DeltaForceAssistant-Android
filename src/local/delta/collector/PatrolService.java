@@ -19,7 +19,16 @@ public class PatrolService extends Service {
     public int onStartCommand(Intent intent,int flags,int id){
         Diagnostics.event("patrol.service.start");
         String message=intent!=null && "test_wake".equals(intent.getAction())?"正在测试定时唤醒":"循环巡检中，点此返回任务台";
-        startForeground(31,notification(this,"patrol","循环巡检").setContentTitle("特勤处助手").setContentText(message).setOngoing(true).build());
+        Notification.Builder builder=notification(this,"patrol","循环巡检").setContentTitle("特勤处助手");
+        if("native".equals(getSharedPreferences("Main",0).getAll().get("runDisplay"))
+                && (intent==null || !"test_wake".equals(intent.getAction()))){
+            message="原生屏任务 · 返回助手可停止当前操作";
+            Intent stop=new Intent(this,Main.class).setAction("local.delta.collector.STOP_NATIVE")
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"停止任务",
+                    PendingIntent.getActivity(this,31,stop,PendingIntent.FLAG_IMMUTABLE)).build());
+        }
+        startForeground(31,builder.setContentText(message).setOngoing(true).build());
         if(intent!=null && "test_wake".equals(intent.getAction()))
             new Handler(Looper.getMainLooper()).postDelayed(()->stopSelf(id),180000);
         return START_NOT_STICKY;

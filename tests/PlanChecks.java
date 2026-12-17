@@ -57,6 +57,53 @@ public final class PlanChecks {
         check(!done.running && done.warning && done.status.equals("待确认领取"));
         for(String key:p.getAll().keySet())p.edit().remove(key).apply();
     }
+    private static void checkExclusions(SharedPreferences prefs){
+        int before=checks;
+        TaskPlan plan=new TaskPlan(prefs);
+        check(!plan.exclude && plan.exclusions.isEmpty());
+        plan.mode=TaskPlan.AUTO;plan.exclude=true;
+        check(!plan.error().isEmpty());
+        plan.exclusions.add("22:00-08:00");
+        plan.exclusions.add("07:30-09:00");
+        plan.exclusions.add("09:00-09:15");
+        plan.exclusions.add("12:00-13:00");
+        check(plan.error().isEmpty());
+        plan.save(prefs.edit());
+        TaskPlan copy=new TaskPlan(prefs);
+        check(copy.exclude && copy.exclusions.equals(plan.exclusions));
+        DailyExclusions d=TaskPlan.autoSchedule(prefs);
+        long day=ms("2026-12-14T00:00:00");
+        for(int i=0;i<1440;i++){
+            long target=day+i*60000L+59999;
+            int end=i<555?555:i>=1320?1440+555:i>=720 && i<780?780:-1;
+            check(d.next(target,ZoneOffset.UTC)==(end<0?target:day+end*60000L));
+        }
+        check(d.next(day+1320*60000L,ZoneOffset.UTC)==day+1995*60000L);
+        check(d.next(day+555*60000L,ZoneOffset.UTC)==day+555*60000L);
+        check(d.next(ms("2026-12-14T04:20:00"),ZoneId.of("Asia/Shanghai"))==ms("2026-12-14T05:00:00"));
+        check(d.next(day+LoginTiming.delay(12*3600000,90,true),ZoneOffset.UTC)==day+13*3600000L);
+        check(d.next(day+LoginTiming.delay(12*3600000,90,false),ZoneOffset.UTC)==day+12*3600000L-90000);
+        plan.exclude=false;
+        plan.save(prefs.edit());
+        check(TaskPlan.autoSchedule(prefs).next(day)==day && new TaskPlan(prefs).exclusions.size()==4);
+        plan.exclude=true;plan.save(prefs.edit());
+        for(int mode:new int[]{TaskPlan.ONCE,TaskPlan.TIMER}){
+            plan.mode=mode;plan.save(prefs.edit());
+            check(plan.schedule()==DailyExclusions.OFF && TaskPlan.autoSchedule(prefs)==DailyExclusions.OFF);
+        }
+        plan.mode=TaskPlan.AUTO;
+        plan.exclusions.add("09:15-22:00");
+        check(!plan.error().isEmpty() && plan.schedule().next(day)==Long.MAX_VALUE);
+        for(String bad:new String[]{"00:00-00:00","24:00-01:10","10:60-12:00","broken"})
+            check(!new DailyExclusions(Collections.singleton(bad)).error.isEmpty());
+        DailyExclusions dst=new DailyExclusions(Collections.singleton("01:30-02:30"));
+        ZoneId zone=ZoneId.of("America/New_York");
+        check(dst.next(ms("2025-03-09T06:45:00"),zone)==ms("2025-03-09T07:00:00"));
+        check(dst.next(ms("2025-11-02T05:45:00"),zone)==ms("2025-11-02T06:00:00"));
+        check(dst.next(ms("2025-11-02T06:45:00"),zone)==ms("2025-11-02T07:30:00"));
+        for(String key:prefs.getAll().keySet())prefs.edit().remove(key).apply();
+        System.out.println("PASS "+(checks-before)+" exclusion checks");
+    }
     public static void main(String[] args)throws Exception{
         check(ControlAccess.managerAction(false,true,false)==ControlAccess.ManagerAction.INSTALL);
         check(ControlAccess.managerAction(false,false,false)==ControlAccess.ManagerAction.INSTALL);
@@ -163,6 +210,7 @@ public final class PlanChecks {
                         default:throw new UnsupportedOperationException(m.getName());
                     }
                 });
+        checkExclusions(prefs);
         check(!new LoginTiming(prefs).late && new LoginTiming(prefs).seconds==30);
         fields.put("lead",150);
         fields.put("loginLate",true);
@@ -324,14 +372,45 @@ public final class PlanChecks {
         fields.put("unlockTried",false);
         check(!WakeSecret.reserveAttempt(prefs,"current"));
         check(WakeSecret.reserveAttempt(prefs,"next"));
-        Production.confirmed(prefs,1,"A",Production.TOP);
+        String ap="4.6x30mm AP SX",m62="7.62x51mm M62";
+        // Different winners of the same hourly queue must never share a tally.
+        Production.confirmed(prefs,1,ap,Production.TOP,150);
         check(Production.TOP.equals(map.get("recipe1")));
-        Production.confirmed(prefs,1,"A",Production.TOP);
+        Production.confirmed(prefs,1,m62,Production.TOP,120);
         check(Production.NONE.equals(map.get("recipe1")));
-        Production.confirmed(prefs,2,"A","A");
-        check(Production.counts(prefs).getJSONObject("1").getLong("A")==2);
+        JSONObject starts=Production.counts(prefs).getJSONObject("1");
+        check(starts.length()==2 && starts.getLong(ap)==1 && starts.getLong(m62)==1);
+        JSONObject first=Production.quantities(prefs).getJSONObject("1");
+        check(first.length()==2 && !first.has(Production.TOP));
+        check(Production.estimate(first,ap,1).equals("预计产出 150 件"));
+        check(Production.estimate(first,m62,1).equals("预计产出 120 件"));
+        // A later explicit order for the same product belongs with just that product.
+        Production.confirmed(prefs,1,ap,ap,150);
+        starts=Production.counts(prefs).getJSONObject("1");
+        check(starts.length()==2 && starts.getLong(ap)==2 && starts.getLong(m62)==1);
+        first=Production.quantities(prefs).getJSONObject("1");
+        check(first.getJSONObject(ap).getLong("batches")==2);
+        check(Production.estimate(first,ap,2).equals("预计产出 300 件"));
+        check(Production.estimate(first,m62,1).equals("预计产出 120 件"));
+        Production.confirmed(prefs,2,"A","A",0);
         check(Production.counts(prefs).getJSONObject("2").getLong("A")==1);
+        check(!Production.quantities(prefs).has("2"));
+        check(Production.estimate(null,"A",1).isEmpty());
+        Production.confirmed(prefs,2,"A","A",4);
+        check(Production.counts(prefs).getJSONObject("2").getLong("A")==2);
+        check(Production.estimate(Production.quantities(prefs).getJSONObject("2"),"A",2).equals("预计产出 4 件（仅 1 次有数量）"));
+        String validPlans=map.put(Production.SAVED,"{");
+        try{
+            Production.confirmed(prefs,0,"B","B",12);
+            throw new AssertionError("corrupt queue went unnoticed");
+        }catch(org.json.JSONException expected){
+            check(map.get(Production.SAVED).equals("{"));
+            check(Production.counts(prefs).getJSONObject("0").getLong("B")==1);
+            check(Production.quantities(prefs).getJSONObject("0").getJSONObject("B").getLong("units")==12);
+        }
+        map.put(Production.SAVED,validPlans);
         Production.clear(prefs);check(Production.counts(prefs).length()==0 && map.containsKey(Production.SAVED));
+        check(Production.quantities(prefs).length()==0);
         System.out.println("PASS "+checks+" checks");
     }
 }

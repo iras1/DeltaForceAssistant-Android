@@ -16,6 +16,7 @@ public final class RootScreenService extends RootService {
 
     @Override public void onDestroy() {
         if (screen != null) {
+            screen.endLogs();
             screen.closeScreen();
             screen = null;
         }

@@ -1,5 +1,7 @@
 package local.delta.collector;
 import android.view.Surface;
+import android.os.ParcelFileDescriptor;
+import android.graphics.Bitmap;
 interface IScreen {
     void destroy() = 16777114;
     String launch(in Surface target, String packageName) = 1;
@@ -17,4 +19,10 @@ interface IScreen {
     String[] launchForDebug(in Surface target, String packageName) = 13;
     String gameProbe() = 14;
     int configureHelpers(int requested) = 15;
+    String launchNative(String component) = 16;
+    Bitmap nativeFrame(out long[] stamp) = 17;
+    String nativeGesture(long sequence,int x,int y,int ex,int ey,int duration) = 18;
+    void cancelNative() = 19;
+    ParcelFileDescriptor beginDiagnosticLog(IBinder owner,long notBefore) = 20;
+    void endDiagnosticLog(IBinder owner) = 21;
 }

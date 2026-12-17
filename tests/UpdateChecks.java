@@ -8,6 +8,10 @@ public final class UpdateChecks {
         test(UpdatePolicy.code("TeqinchuAssistant-1.0.1-2-arm64-v8a.apk","v1.0.1")==2);
         test(UpdatePolicy.code("TeqinchuAssistant-1.0.2-3-arm64-v8a.apk","v1.0.2")==3);
         test(UpdatePolicy.code("TeqinchuAssistant-1.0.3-4-arm64-v8a.apk","v1.0.3")==4);
+        test(UpdatePolicy.code("TeqinchuAssistant-1.0.4-5-arm64-v8a.apk","v1.0.4")==5);
+        test(UpdatePolicy.code("TeqinchuAssistant-1.0.5-6-arm64-v8a.apk","v1.0.5")==6);
+        test(UpdatePolicy.code("TeqinchuAssistant-1.0.6-7-arm64-v8a.apk","v1.0.6")==7);
+        test(UpdatePolicy.code("TeqinchuAssistant-1.0.8-8-arm64-v8a.apk","v1.0.8")==8);
         test(UpdatePolicy.code(name,tag)==56);
         test(UpdatePolicy.code(name,"v0.19.14")==0);
         for(String bad:new String[]{"0","056","2147483648","-1","99999999999","56x"})

@@ -60,8 +60,8 @@ final class TimingDialog {
         ui.gap(box,16);
         ui.divide(box,0);
         ui.gap(box,10);
-        ui.strong(box,"收菜后关闭游戏",16,ui.ink);
-        Switch enable=ui.toggle(box,"自动关闭并释放虚拟屏",timing.autoClose);
+        ui.strong(box,"收菜完成后",16,ui.ink);
+        Switch enable=ui.toggle(box,"自动关闭游戏",timing.autoClose);
         LinearLayout close=ui.row(box);
         ui.label(close,"收菜完成",14,ui.ink);
         EditText wait=field(close,timing.closeSeconds);
@@ -71,7 +71,9 @@ final class TimingDialog {
         TextView hint=ui.label(box,"",13,ui.muted);
         Runnable update=()->{
             close.setVisibility(enable.isChecked()?View.VISIBLE:View.GONE);
-            hint.setText(enable.isChecked()?"填 0 立即关闭。若下一轮即将开始，将保留游戏。":"不自动关闭游戏，保留虚拟屏。");
+            hint.setText(enable.isChecked()
+                ?"虚拟屏　关闭游戏并释放虚拟屏。\n原生屏　只关闭游戏。\n填 0 立即关闭。若下一轮即将开始，将保留游戏。"
+                :"虚拟屏　保留游戏和虚拟屏。\n原生屏　保留游戏，可能继续占用手机前台。");
         };
         enable.setOnCheckedChangeListener((v,on)->update.run());
         update.run();

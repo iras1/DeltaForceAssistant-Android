@@ -146,11 +146,6 @@ final class GameFrames implements AutoCloseable {
         });
     }
 
-    /** Returns a borrowed bitmap, reused by later reads. Call from the activity thread. */
-    Bitmap current() {
-        return closed ? null : call(this::readCurrent);
-    }
-
     /** Returns a separate bitmap owned by the caller. */
     Bitmap snapshot() {return snapshot(null);}
     Bitmap snapshot(long[] stamp) {

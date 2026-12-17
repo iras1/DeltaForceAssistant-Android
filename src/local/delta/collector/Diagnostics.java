@@ -10,27 +10,90 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Opt-in, app-only flight recorder. Never pass untrusted strings to event(). */
+/** A single, explicitly consented reproduction. The UI and control-service logs stay local. */
 public final class Diagnostics extends Application {
-    // v1.0.2 only asked for text logs. Screenshots require a new opt-in.
-    private static final String KEY="debugWithIncidentV1";
-    private static IncidentArchive archive;
-    static volatile long incidentTime;
-    static volatile boolean imageAvailable, saving, incidentFailed;
-    private static final String EXPORT_PREFIX="diagnostic-export-";
+    enum Notice { NONE, INVITE, SAVED, CLEAN, STORAGE }
     private static final Handler main=new Handler(Looper.getMainLooper());
-    private static final ThreadPoolExecutor io=new ThreadPoolExecutor(1,1,15,TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(512),r->new Thread(r,"diagnostic-writer"));
-    static { io.allowCoreThreadTimeOut(true); }
-    private static final AtomicInteger dropped=new AtomicInteger();
-    private static volatile boolean active;
-    private static volatile boolean writeFailed;
-    private static volatile long lastMain;
+    private static final ExecutorService io=Executors.newSingleThreadExecutor(r->new Thread(r,"diagnostic-writer"));
+    private static final AtomicInteger queued=new AtomicInteger(),dropped=new AtomicInteger();
+    private static volatile boolean active,saving,writeFailed;
     private static volatile int generation;
-    private static DebugStore store;
+    private static volatile SessionFiles session;
+    private static volatile DebugFrames frames;
+    private static volatile DiagnosticStreams streams;
+    private static SharedPreferences prefs;
     private static Diagnostics app;
+    private static volatile long lastMain;
     private static WeakReference<Main> screen=new WeakReference<>(null);
+    private static final ThreadLocal<String> workerId=new ThreadLocal<>();
+    private static volatile String taskId="-";
+    private static boolean justStarted;
     private static Timer pulse;
+    private static volatile Notice pending=Notice.NONE;
+    static boolean enabled(){return active;}
+    static boolean saving(){return saving;}
+    static int recording(){return active?generation:-1;}
+    static boolean armed(){return prefs!=null && "armed".equals(prefs.getString("phase",""));}
+    static boolean started(){boolean result=justStarted;justStarted=false;return result;}
+    static Notice notice(){return pending;}
+    static void acknowledge(Notice what){
+        if(pending!=what)return;
+        pending=Notice.NONE;
+        prefs.edit().remove("notice").apply();
+    }
+    private static void post(Notice kind){
+        pending=kind;
+        prefs.edit().putString("notice",kind.name()).apply();
+        notifyLogs();
+    }
+    static boolean arm(){
+        if(active || saving || armed())return false;
+        String id=UUID.randomUUID().toString().replace("-","");
+        boolean saved=prefs.edit().putString("phase","armed").putString("session",id).remove("notice").commit();
+        if(saved)pending=Notice.NONE;else cancelArm();
+        return saved;
+    }
+    static void cancelArm(){
+        if(armed())prefs.edit().remove("phase").remove("session").commit();
+    }
+    static void beginTask(String id){
+        taskId=id;
+        DebugFrames f=frames;
+        if(active && f!=null)f.begin(id);
+        event("task.begin");
+        if(active)android.util.Log.i("DeltaDiag","round.begin");
+    }
+    static void endTask(String id){
+        if(!taskId.equals(id))return;
+        taskId="-";
+        DebugFrames f=frames;
+        if(active && f!=null)f.clear();
+    }
+    static void frame(String pkg,android.graphics.Bitmap image,long[] stamp,boolean primary){
+        DebugFrames f=frames;
+        String id=workerId.get();
+        if(!active || f==null || id==null || stamp==null)return;
+        f.remember(id,pkg,image,stamp[0],primary);
+        if(active)event("recognizer.frame="+stamp[0]+" ageMs="+(SystemClock.elapsedRealtime()-stamp[1])
+                +" size="+image.getWidth()+"x"+image.getHeight()+" native="+primary);
+    }
+    static void input(int x,int y,int ex,int ey,int duration){
+        DebugFrames f=frames;
+        if(active && f!=null)f.beforeInput(workerId.get(),x,y,ex,ey,duration);
+    }
+    static void connected(IScreen remote,boolean root){
+        DiagnosticStreams current=streams;
+        if(active && current!=null)current.bind(remote,root);
+    }
+    static void disconnected(IScreen remote){
+        DiagnosticStreams current=streams;
+        if(active && current!=null)current.unbind(remote);
+    }
+    static void attachWorker(String id){workerId.set(id);}
+    static void detachWorker(){workerId.remove();}
+    static void attach(Main activity){screen=new WeakReference<>(activity);event("activity.create");}
+    static void detach(Main activity){if(screen.get()==activity)screen.clear();event("activity.destroy");}
+
     private static final java.util.concurrent.atomic.AtomicBoolean probing=new java.util.concurrent.atomic.AtomicBoolean();
     private static long nextProbe;
     private static WeakReference<GameFrames> sampled=new WeakReference<>(null);
@@ -55,64 +118,60 @@ public final class Diagnostics extends Application {
         },"game-diagnostics").start();
         if(first)main.postDelayed(()->{if(active && token==generation)probe(screen.get());},3500);
     }
-    private static Thread.UncaughtExceptionHandler original,hook;
+    @Override protected void attachBaseContext(Context base){
+        super.attachBaseContext(base);
+        if(!base.getPackageName().equals(Application.getProcessName()))return;
+        app=this;
+        // Earlier versions did not ask to record logcat, or to keep verified native game frames.
+        prefs=getSharedPreferences("diagnostic_session_v110",MODE_PRIVATE);
+        try{pending=Notice.valueOf(prefs.getString("notice","NONE"));}catch(RuntimeException invalid){pending=Notice.NONE;}
+        String phase=prefs.getString("phase","");
+        if("armed".equals(phase) || "recording".equals(phase) || "sealing".equals(phase)){
+            try{
+                session=new SessionFiles(getNoBackupFilesDir(),prefs.getString("session",""));
+                if("armed".equals(phase)){
+                    if(!prefs.edit().putString("phase","recording").commit())throw new IOException("session state");
+                    active=justStarted=true;generation++;
+                    frames=new DebugFrames();
+                    write(line("record.start diagnostic=5 stage=attachBaseContext sdk="+Build.VERSION.SDK_INT
+                            +" process="+android.os.Process.myPid()+" android="+Build.VERSION.RELEASE
+                            +" device="+Build.MANUFACTURER+"/"+Build.MODEL));
+                    android.util.Log.i("DeltaDiag","application.attach");
+                    streams=new DiagnosticStreams(session);
+                }else saving=true;
+            }catch(IOException | RuntimeException e){
+                active=justStarted=saving=false;
+                prefs.edit().remove("phase").remove("session").apply();
+                post(Notice.STORAGE);
+            }
+        }
+        Thread.UncaughtExceptionHandler original=Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread,failure)->{
+            try{
+                // No screenshot, Binder, ZIP work or waiting for the UI on a crashing thread.
+                if(active && session!=null)session.events.add(line("CRASH tid="+thread.getId()+" "+DebugStore.trace(failure)));
+                else if(!saving && !armed())prefs.edit().putString("notice",Notice.INVITE.name()).commit();
+            }catch(Throwable ignored){}
+            finally{if(original!=null)original.uncaughtException(thread,failure);}
+        });
+    }
     @Override public void onCreate(){
         super.onCreate();
-        if(!getPackageName().equals(Application.getProcessName()))return;
-        app=this;
-        store=new DebugStore(getNoBackupFilesDir(),2*1024*1024);
-        archive=new IncidentArchive(getNoBackupFilesDir());
-        io.execute(()->{
-            try{
-                archive.discardPending();
-                incidentTime=archive.latest.lastModified();
-                imageAvailable=archive.hasImage();
-                File[] abandoned=getCacheDir().listFiles((dir,n)->n.startsWith(EXPORT_PREFIX) && n.endsWith(".zip"));
-                if(abandoned!=null)for(File old:abandoned)old.delete();
-            }catch(IOException|RuntimeException e){incidentFailed=true;}
-            notifyLogs();
-        });
-        if(getSharedPreferences("diagnostics",0).getBoolean(KEY,false))set(true);
-    }
-    static boolean enabled(){return active;}
-    static boolean failed(){return writeFailed;}
-    static boolean hasRecords(){return active || saving || incidentTime>0 || store.exists();}
-    static void attach(Main activity){screen=new WeakReference<>(activity);event("activity.create");}
-    static void detach(Main activity){if(screen.get()==activity)screen.clear();event("activity.destroy");}
-    static void set(boolean on){
-        if(active==on)return;
-        app.getSharedPreferences("diagnostics",0).edit().putBoolean(KEY,on).apply();
-        if(!on){
-            event("record.stop");
-            active=false;
-            generation++;
-            pulse.cancel();
-            if(Thread.getDefaultUncaughtExceptionHandler()==hook)Thread.setDefaultUncaughtExceptionHandler(original);
-            return;
+        if(app!=this)return;
+        if(saving){
+            SessionFiles old=session;
+            io.execute(()->{
+                write(line("record.recover interrupted=true"));
+                seal(old,null,"-","上次调试进程已退出，已恢复结束前写入的记录。","",false);
+            });
+        }else if(active){
+            android.util.Log.i("DeltaDiag","application.create");
+            event("application.create");
+            startPulse();
         }
-        writeFailed=false;
-        final int token=++generation;
-        active=true;
-        original=Thread.getDefaultUncaughtExceptionHandler();
-        Thread.UncaughtExceptionHandler next=original;
-        hook=(t,error)->{
-            try{
-                if(active && token==generation){
-                    String report=line("CRASH tid="+t.getId()+" "+DebugStore.trace(error));
-                    if(Thread.currentThread().getName().equals("diagnostic-writer"))write(report);
-                    else{
-                        Future<?> saved=io.submit(()->write(report));
-                        saved.get(700,TimeUnit.MILLISECONDS);
-                    }
-                }
-            }catch(Throwable ignored){}
-            finally{if(next!=null)next.uncaughtException(t,error);}
-        };
-        Thread.setDefaultUncaughtExceptionHandler(hook);
-        sampled.clear();
-        event("record.start diagnostic=4 sdk="+Build.VERSION.SDK_INT+" Android="+Build.VERSION.RELEASE
-                +" device="+Build.MANUFACTURER+"/"+Build.MODEL+" abi="+Build.SUPPORTED_ABIS[0]
-                +" pid="+android.os.Process.myPid());
+    }
+    private static void startPulse(){
+        final int token=generation;
         try{
             android.content.pm.PackageInfo p=app.getPackageManager().getPackageInfo(app.getPackageName(),0);
             event("app="+p.packageName+" version="+p.versionName+" code="+p.getLongVersionCode());
@@ -161,16 +220,28 @@ public final class Diagnostics extends Application {
     }
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(active)event("memory.trim "+level);}
     private static String line(String data){
-        return java.time.Instant.now()+" +"+SystemClock.elapsedRealtime()+"ms t"+android.os.Process.myTid()+" "+data;
+        String id=workerId.get();
+        return line(id==null?taskId:id,data);
+    }
+    private static String line(String id,String data){
+        return java.time.Instant.now()+" +"+SystemClock.elapsedRealtime()+"ms t"+android.os.Process.myTid()
+                +" task="+id+" "+data.replace("\n","\n  ");
     }
     private static void write(String data){
-        try{store.add(data);}
+        try{session.events.add(data);}
         catch(IOException|RuntimeException e){writeFailed=true;}
     }
     static void event(String data){
         if(!active)return;
-        String record=line(data);
-        try{io.execute(()->write(record));}catch(RejectedExecutionException e){dropped.incrementAndGet();}
+        final SessionFiles target=session;
+        final int token=generation;
+        if(queued.incrementAndGet()>2048){queued.decrementAndGet();dropped.incrementAndGet();return;}
+        final String record=line(data);
+        if(data.matches("activity\\.(?:create|resume|pause|destroy)"))android.util.Log.i("DeltaDiag",data);
+        synchronized(Diagnostics.class){
+            if(!active || token!=generation || target!=session){queued.decrementAndGet();return;}
+            io.execute(()->{try{write(record);}finally{queued.decrementAndGet();}});
+        }
     }
     static void error(String stage,Throwable e){
         if(!active)return;
@@ -179,6 +250,8 @@ public final class Diagnostics extends Application {
     }
     static void step(String stage,String raw){
         if(!active)return;
+        DebugFrames current=frames;
+        if(stage.equals("task.log") && current!=null)current.progress(raw);
         StringBuilder path=new StringBuilder();
         for(StackTraceElement s:new Throwable().getStackTrace()){
             String c=s.getClassName();
@@ -209,86 +282,111 @@ public final class Diagnostics extends Application {
     static void release(android.graphics.Bitmap bitmap){
         if(bitmap!=null && !bitmap.isRecycled())bitmap.recycle();
     }
-    // Ownership of the detached game bitmap is transferred here, never the main display.
-    static void incident(String reason,String steps,String context,android.graphics.Bitmap frame,GameFrames renderer){
-        if(!active){release(frame);return;}
-        CompletableFuture<android.graphics.Bitmap> capture=frame==null && renderer!=null?
-                renderer.incidentFrame():CompletableFuture.completedFuture(frame);
-        String time=java.time.Instant.now().toString();
-        String message=DebugStore.safeRun(reason);
-        String recent=DebugStore.safeRun(steps);
-        event("incident "+time+" "+DebugStore.codes(reason)+" "+context.replace('\n',' '));
-        saving=true;
+    /** A retry, an unknown frame or a user stop is not a terminal error. */
+    static void observation(String id,IncidentPolicy.Kind kind,String details,android.graphics.Bitmap frame){
+        release(frame);
+        if(!active)return;
+        event("observation type="+kind+" "+details);
+    }
+    static void failure(String reason,String steps,String context){
+        if(saving || armed())return;
+        if(!active){
+            if(pending==Notice.NONE)post(Notice.INVITE);
+            return;
+        }
+        String safe=DebugStore.safeRun(reason).trim();
+        event("ERROR session.terminal "+safe);
+        finish(Notice.SAVED,"问题 "+safe+"\n"+context,DebugStore.safeRun(steps));
+    }
+    static void complete(){if(active)finish(Notice.CLEAN,"","");}
+    static void disable(){if(active)finish(Notice.NONE,"","");}
+    private static synchronized void finish(Notice kind,String reason,String steps){
+        if(!active || saving)return;
+        String id=taskId;
+        boolean failed=kind==Notice.SAVED;
+        android.util.Log.i("DeltaDiag",failed?"round.error":kind==Notice.CLEAN?"round.completed":"capture.end");
+        event("record.stop result="+kind+" task="+id);
+        saving=true;active=false;generation++;
+        if(pulse!=null){pulse.cancel();pulse=null;}
+        SessionFiles files=session;
+        DiagnosticStreams cats=streams;streams=null;
+        DebugFrames pictures=frames;frames=null;
+        if(pictures!=null)pictures.freeze();
+        SharedPreferences.Editor state=prefs.edit();
+        if(failed)state.putString("phase","sealing");
+        else state.remove("phase").remove("session");
+        state.apply();
         notifyLogs();
-        try{io.execute(()->{
-            android.graphics.Bitmap owned=null;
-            try{
-                try{owned=capture.get(2,TimeUnit.SECONDS);}
-                catch(Exception unavailable){capture.thenAccept(Diagnostics::release);}
-                byte[] snapshot=store.snapshot();
-                String detail=device()+"异常时间 "+time+"\n"+context+"\n原因 "+message;
-                boolean image=owned!=null && !owned.isRecycled();
+        io.execute(()->{
+            try{if(cats!=null)cats.close();}
+            catch(RuntimeException e){write(line(id,"logcat.close failed "+e.getClass().getSimpleName()));}
+            if(failed){
+                seal(files,pictures,id,reason,steps,true);
+            }else{
+                if(pictures!=null)pictures.clear();
+                files.discard(false);
+                main.post(()->{
+                    saving=false;
+                    if(kind==Notice.CLEAN && pending==Notice.NONE)post(Notice.CLEAN);
+                    else notifyLogs();
+                });
+            }
+        });
+    }
+    private static void seal(SessionFiles files,DebugFrames pictures,String id,String reason,String steps,boolean fresh){
+        Notice result=Notice.SAVED;
+        String before=prefs.getString("ready","");
+        try{
+            String header="记录编号 "+files.id+"\n任务编号 "+id+"\n"+reason+
+                    "\n\n主程序和控制服务的日志按当前进程过滤，敏感字段会隐藏。"+
+                    "\n请按帧号和时间核对 frames/index.txt。图片可能含游戏账号信息，建议仅私发群主。\n";
+            String info=device()+"会话 "+files.id+"\n部分写入失败 "+writeFailed+
+                    "\n启动和操作事件见 diagnostic.log。服务未连接时仅有连接状态。\n";
+            if(fresh || !files.ready.isFile()){
                 try{
-                    FeedbackReport report=new FeedbackReport(image?owned:null,detail+(image?"已抓取虚拟屏画面":"无有效虚拟屏画面"),recent);
-                    archive.save(out->report.write(out,snapshot));
-                }catch(IOException|RuntimeException badImage){
-                    if(!image)throw badImage;
-                    image=false;
-                    FeedbackReport report=new FeedbackReport(null,detail+"画面写入失败，已保留日志",recent);
-                    archive.save(out->report.write(out,snapshot));
+                    files.seal(info,header,steps,id,pictures==null?
+                            zip->SessionFiles.text(zip,"frames/index.txt","进程中断，没有保存内存中的画面。\n"):
+                            pictures::append);
+                }catch(IOException|RuntimeException|OutOfMemoryError imageFailure){
+                    files.seal(info,header+"\n图片保存失败，已保留日志。\n",steps,id,null);
                 }
-                imageAvailable=image;
-                incidentTime=archive.latest.lastModified();
-                incidentFailed=false;
-                write(line("incident.saved image="+image));
-            }catch(IOException|RuntimeException e){
-                incidentFailed=true;imageAvailable=false;incidentTime=0;
-                try{archive.clear();}catch(IOException ignored){}
-                write(line("ERROR incident.write "+DebugStore.trace(e)));
-            }finally{release(owned);saving=false;notifyLogs();}
-        });}catch(RejectedExecutionException full){
-            capture.thenAccept(Diagnostics::release);saving=false;incidentFailed=true;imageAvailable=false;incidentTime=0;
-            dropped.incrementAndGet();notifyLogs();
+            }
+            if(!prefs.edit().putString("ready",files.id).putString("notice",Notice.SAVED.name())
+                    .remove("phase").remove("session").commit())throw new IOException("session commit");
+            files.discard(true);
+            if(!before.equals(files.id) && before.matches("[a-f0-9]{32}")){
+                try{new SessionFiles(app.getNoBackupFilesDir(),before).discard(false);}
+                catch(IOException|RuntimeException ignored){}
+            }
+        }catch(IOException | RuntimeException | OutOfMemoryError error){
+            result=Notice.STORAGE;
+            // Keep this session for retry on the next launch. Never offer an older ZIP as this report.
+            prefs.edit().putString("phase","sealing").putString("notice",result.name()).commit();
+        }finally{
+            if(pictures!=null)pictures.clear();
+            final Notice show=result;
+            main.post(()->{saving=false;pending=show;notifyLogs();});
         }
     }
-    static void clear(Done done){
-        try{io.execute(()->{
-            try{
-                archive.clear();incidentTime=0;imageAvailable=false;incidentFailed=false;
-                store.clear();writeFailed=false;dropped.set(0);
-                if(active)write(line("record.cleared recording=true"));
-                main.post(()->done.finish("已清空本机调试记录和异常画面"));
-            }catch(Exception e){main.post(()->done.finish("清空失败，请检查存储空间"));}
-            notifyLogs();
-        });}catch(RejectedExecutionException busy){done.finish("记录繁忙，请稍后重试");}
+    static String readyId(){
+        return prefs==null?"":prefs.getString("ready","");
     }
-    static void export(Uri uri,Done done){
-        try{io.execute(()->{
-            File temp=null;
+    static boolean hasReport(){
+        String key=readyId();
+        return key.matches("[a-f0-9]{32}") && new File(app.getNoBackupFilesDir(),"feedback-"+key+"/report.zip").isFile();
+    }
+    static void retryExport(){if(hasReport() && !active && !saving)post(Notice.SAVED);else notifyLogs();}
+    static void export(String id,Uri uri,Done done){
+        io.execute(()->{
             try{
-                byte[] bytes=store.snapshot();
-                if(bytes.length==0 && incidentTime==0){
-                    main.post(()->done.finish("暂无调试记录，请先开启调试模式并复现问题"));return;
+                if(!id.equals(readyId()) || !hasReport())throw new IOException();
+                File file=new File(app.getNoBackupFilesDir(),"feedback-"+id+"/report.zip");
+                try(OutputStream out=app.getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null)throw new IOException();
+                    java.nio.file.Files.copy(file.toPath(),out);
                 }
-                temp=File.createTempFile(EXPORT_PREFIX,".zip",app.getCacheDir());
-                try(OutputStream out=new FileOutputStream(temp)){
-                    archive.bundle(out,bytes,device()+(incidentFailed?"本次异常保存失败\n":""),!incidentFailed && incidentTime>0);
-                }
-                final File ready=temp;
-                new Thread(()->{
-                    try{
-                        try(OutputStream out=app.getContentResolver().openOutputStream(uri,"wt")){
-                            if(out==null)throw new IOException();
-                            java.nio.file.Files.copy(ready.toPath(),out);
-                        }
-                        main.post(()->done.finish("调试 ZIP 已导出，分享前请核对画面和日志"));
-                    }catch(Exception e){main.post(()->done.finish("导出失败，请重新选择保存位置"));}
-                    finally{ready.delete();}
-                },"diagnostic-export").start();
-            }catch(Exception e){
-                if(temp!=null)temp.delete();
-                main.post(()->done.finish("打包失败，请检查存储空间"));
-            }
-        });}catch(RejectedExecutionException busy){done.finish("记录繁忙，请稍后重试");}
+                main.post(()->done.finish(null));
+            }catch(Exception e){main.post(()->done.finish("导出失败，请重新选择保存位置"));}
+        });
     }
 }

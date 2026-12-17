@@ -5,6 +5,8 @@ import android.content.ComponentName;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.os.Build;
+import android.os.IBinder;
+import android.os.ParcelFileDescriptor;
 import android.view.Surface;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -21,6 +23,39 @@ public class ScreenService extends IScreen.Stub {
     private final DisplaySession session = new DisplaySession();
     private Surface surface;
     private ComponentName activeComponent;
+    private final long created=ScopedLogcat.startup();
+    private volatile ScopedLogcat.Remote diagnostics;
+
+    @Override public synchronized ParcelFileDescriptor beginDiagnosticLog(IBinder owner,long notBefore){
+        if(!ownClient() || owner==null)throw new SecurityException("Only the assistant can read its service logs");
+        endLogs();
+        ParcelFileDescriptor[] endpoints=null;
+        try{
+            endpoints=ParcelFileDescriptor.createPipe();
+            ScopedLogcat.Remote next=new ScopedLogcat.Remote(owner,endpoints[1],Math.max(created,notBefore));
+            owner.linkToDeath(next,0);
+            diagnostics=next;
+            next.capture.start();
+            android.util.Log.i("DeltaDiag","service.connect");
+            return endpoints[0];
+        }catch(Exception e){
+            endLogs();
+            if(endpoints!=null)for(ParcelFileDescriptor fd:endpoints)try{fd.close();}catch(java.io.IOException ignored){}
+            return null;
+        }
+    }
+    @Override public synchronized void endDiagnosticLog(IBinder owner){
+        if(!ownClient())throw new SecurityException("Controller required");
+        if(diagnostics!=null && diagnostics.owner.equals(owner))endLogs();
+    }
+    synchronized void endLogs(){
+        ScopedLogcat.Remote prior=diagnostics;
+        diagnostics=null;
+        if(prior!=null){
+            android.util.Log.i("DeltaDiag","service.disconnect");
+            prior.capture.stop();
+        }
+    }
 
     public ScreenService(Context context) { this.context = context; }
 
@@ -30,7 +65,15 @@ public class ScreenService extends IScreen.Stub {
         if (context instanceof RootScreenService && code >= FIRST_CALL_TRANSACTION
                 && code <= LAST_CALL_TRANSACTION && !ownClient())
             throw new SecurityException("Caller is not the controller");
-        return super.onTransact(code, data, reply, flags);
+        ScopedLogcat.Remote log=diagnostics;
+        boolean report=log!=null && !log.ended && code>=1 && code<=19 && (code<7 || code>12);
+        long since=report?android.os.SystemClock.elapsedRealtime():0;
+        boolean ok=false;
+        try{ok=super.onTransact(code,data,reply,flags);return ok;}
+        finally{
+            if(report)android.util.Log.i("DeltaDiag","binder code="+code+" ok="+ok+
+                    " ms="+(android.os.SystemClock.elapsedRealtime()-since));
+        }
     }
 
     private static ComponentName parseComponent(String value) {
@@ -43,7 +86,7 @@ public class ScreenService extends IScreen.Stub {
         return component;
     }
 
-    private static String command(String... args) throws Exception {
+    static String command(String... args) throws Exception {
         Process p = new ProcessBuilder(args).redirectErrorStream(true).start();
         StringBuilder output = new StringBuilder();
         try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
@@ -56,6 +99,46 @@ public class ScreenService extends IScreen.Stub {
         return message;
     }
 
+    private static boolean otherDisplay(String pkg,boolean nativeMode)throws Exception{
+        String state=command("/system/bin/dumpsys","-t","2","activity","activities");
+        for(String block:state.split("(?m)^Display #")){
+            if(!block.matches("(?s)^[0-9]+ .*") || block.startsWith("0 ")==nativeMode)continue;
+            for(String line:block.split("\n"))if(line.contains("* Hist") && line.contains(" "+pkg+"/"))return true;
+        }
+        return false;
+    }
+    private volatile NativeScreen foreground;
+    @Override public void cancelNative(){
+        NativeScreen n=foreground;
+        if(n!=null)n.cancel();
+    }
+    @Override public synchronized String launchNative(String value){
+        try{
+            ComponentName game=parseComponent(value);
+            String pkg=game.getPackageName();
+            if(pkg.equals("local.delta.collector") || pkg.equals("com.android.shell"))return "请选择游戏";
+            closeScreen();
+            if(otherDisplay(pkg,true))return "请先关闭其他屏幕上的游戏";
+            String windows=command("/system/bin/dumpsys","-t","2","window","displays");
+            boolean focused=false;
+            for(String block:windows.split("Display: mDisplayId=")){
+                if(!block.startsWith("0 ") && block.contains(" "+pkg+"/"))return "请先关闭其他屏幕上的游戏";
+                if(block.startsWith("0 "))for(String line:block.split("\n"))
+                    if(line.contains("mCurrentFocus=") && line.contains(" "+pkg+"/"))focused=true;
+            }
+            if(!focused)command("/system/bin/am","start","--user","current","--display","0",
+                "-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-n",game.flattenToString());
+            activeComponent=game;
+            foreground=new NativeScreen(game);
+            return "";
+        }catch(Exception e){return "无法启动原生屏，请检查授权和游戏入口";}
+    }
+    @Override public synchronized android.graphics.Bitmap nativeFrame(long[] stamp){
+        return foreground==null?null:foreground.frame(stamp);
+    }
+    @Override public synchronized String nativeGesture(long token,int x,int y,int ex,int ey,int ms){
+        return foreground==null?"原生屏已关闭":foreground.gesture(token,x,y,ex,ey,ms);
+    }
     @Override public synchronized String launch(Surface target, String pkg) {
         return launchInternal(target,pkg,null);
     }
@@ -109,6 +192,9 @@ public class ScreenService extends IScreen.Stub {
         surface = target;
         try {
             ComponentName component = parseComponent(pkg);
+            if(otherDisplay(component.getPackageName(),false)){
+                closeScreen();return "请先关闭主屏上的游戏，再打开虚拟屏";
+            }
             Context shell = context.createPackageContext("com.android.shell", 0);
             DisplayManager dm = shell.getSystemService(DisplayManager.class);
             ScreenCompat.Result<VirtualDisplay> created = ScreenCompat.create(Build.VERSION.SDK_INT, (flags, matchRefresh) -> {
@@ -190,6 +276,7 @@ public class ScreenService extends IScreen.Stub {
     }
 
     @Override public synchronized void closeScreen() {
+        cancelNative();foreground=null;
         session.stop();
         activeComponent = null;
         if (display != null) { display.release(); display = null; }
@@ -208,7 +295,7 @@ public class ScreenService extends IScreen.Stub {
         if ("local.delta.collector".equals(packageName) || "com.android.shell".equals(packageName)) {
             return "无效启动入口：请选择要结束的游戏";
         }
-        if (display != null && !component.equals(activeComponent)) {
+        if (activeComponent != null && !component.equals(activeComponent)) {
             return "无效启动入口：当前虚拟屏的游戏与所选入口不一致";
         }
 
@@ -311,5 +398,5 @@ public class ScreenService extends IScreen.Stub {
     }
     @Override public byte[] takeGestureRecord(){return ownClient()?GestureUnlock.take():null;}
     @Override public void cancelGestureRecord(){ if(ownClient())GestureUnlock.cancel(); }
-    @Override public void destroy() { closeScreen(); System.exit(0); }
+    @Override public void destroy() { endLogs(); closeScreen(); System.exit(0); }
 }

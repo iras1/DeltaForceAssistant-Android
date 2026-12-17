@@ -7,6 +7,7 @@ import java.util.*;
 /** One queue per station per custom strategy. Zero total means unlimited, zero left means done. */
 final class Production {
     static final String SAVED="manufacturingPresets", ACTIVE="manufacturingPreset", OUTPUT="productionCounts";
+    private static final String QUANTITIES="productionQuantities";
     static final String NONE="不进行制造", TOP="最高时薪";
 
     static final class Entry {
@@ -56,7 +57,7 @@ final class Production {
     static boolean enabled(JSONObject plan){return plan!=null && plan.optBoolean("batchMode");}
 
     // Keep progress and counts in one preferences transaction at the confirmed countdown.
-    static synchronized void confirmed(SharedPreferences prefs,int dept,String item,String expected) throws JSONException {
+    static synchronized void confirmed(SharedPreferences prefs,int dept,String item,String expected,int quantity) throws JSONException {
         SharedPreferences.Editor edit=prefs.edit();
         JSONObject totals=counts(prefs);
         String id=String.valueOf(dept);
@@ -64,22 +65,47 @@ final class Production {
         if(station==null){station=new JSONObject();totals.put(id,station);}
         station.put(item,station.optLong(item)+1);
         edit.putString(OUTPUT,totals.toString());
-        JSONObject plans=new JSONObject(prefs.getString(SAVED,"{}"));
-        JSONObject plan=plans.optJSONObject(prefs.getString(ACTIVE,""));
-        if(enabled(plan)){
-            Queue q=Queue.read(plan,dept);
-            if(q.current()!=null && expected.equals(q.recipe())){
-                q.advance();
-                plan.put("batch"+dept,q.encode());
-                edit.putString(SAVED,plans.toString()).putString("recipe"+dept,q.recipe());
-            }
+        // Old versions stored only starts. Never multiply past starts by today's batch size.
+        if(quantity>0){
+            JSONObject units=quantities(prefs);
+            JSONObject byItem=units.optJSONObject(id);
+            if(byItem==null){byItem=new JSONObject();units.put(id,byItem);}
+            JSONObject tally=byItem.optJSONObject(item);
+            if(tally==null){tally=new JSONObject();byItem.put(item,tally);}
+            tally.put("units",tally.optLong("units")+quantity);
+            tally.put("batches",tally.optLong("batches")+1);
+            edit.putString(QUANTITIES,units.toString());
         }
-        edit.apply();
+        try{
+            JSONObject plans=new JSONObject(prefs.getString(SAVED,"{}"));
+            JSONObject plan=plans.optJSONObject(prefs.getString(ACTIVE,""));
+            if(enabled(plan)){
+                Queue q=Queue.read(plan,dept);
+                if(q.current()!=null && expected.equals(q.recipe())){
+                    q.advance();
+                    plan.put("batch"+dept,q.encode());
+                    edit.putString(SAVED,plans.toString()).putString("recipe"+dept,q.recipe());
+                }
+            }
+        }finally{
+            // A damaged queue must not erase a confirmed start. Let the caller report the error.
+            edit.apply();
+        }
     }
 
     static JSONObject counts(SharedPreferences prefs){
         try{return new JSONObject(prefs.getString(OUTPUT,"{}"));}
         catch(JSONException e){throw new IllegalStateException("无法读取产出日志",e);}
     }
-    static synchronized void clear(SharedPreferences prefs){prefs.edit().remove(OUTPUT).apply();}
+    static JSONObject quantities(SharedPreferences prefs){
+        try{return new JSONObject(prefs.getString(QUANTITIES,"{}"));}
+        catch(JSONException e){throw new IllegalStateException("无法读取产出数量",e);}
+    }
+    static String estimate(JSONObject station,String item,long starts){
+        JSONObject tally=station==null?null:station.optJSONObject(item);
+        if(tally==null || tally.optLong("batches")<=0)return "";
+        long known=tally.optLong("batches");
+        return "预计产出 "+tally.optLong("units")+" 件"+(known<starts?"（仅 "+known+" 次有数量）":"");
+    }
+    static synchronized void clear(SharedPreferences prefs){prefs.edit().remove(OUTPUT).remove(QUANTITIES).apply();}
 }

@@ -1,0 +1,27 @@
+param(
+    [Parameter(Mandatory)][string]$Jdk,
+    [Parameter(Mandatory)][string]$Platform
+)
+# Offline controller replay. The doubles inside collector/ must never go into the application.
+$ErrorActionPreference = 'Stop'
+$src = Join-Path $PSScriptRoot '../src/local/delta/collector'
+$dest = Join-Path $env:TEMP ('df-collector-test-' + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $dest | Out-Null
+$files = @(
+    'CollectTask','FlowRecovery','GameArea','HudFrame','ImageSearch',
+    'DebugStore','IncidentPolicy','TaskTrace','StationBudget','StationLevel',
+    'StationStatus','RecipeAccess','RecipeNames','ExactRecipe','RecipeView','MarketGate','ProfitPlan'
+) | ForEach-Object { Join-Path $src "$_.java" }
+$fixtures = Get-ChildItem -LiteralPath "$PSScriptRoot/collector" -Filter '*.java' -File
+& "$Jdk/bin/javac.exe" --release 8 -encoding UTF-8 -cp "$Platform/android.jar" -d $dest $files $fixtures.FullName
+if ($LASTEXITCODE) { throw 'Collector checks failed to compile' }
+$cp = $dest + [IO.Path]::PathSeparator + "$Platform/android.jar"
+& "$Jdk/bin/java.exe" '-Dfile.encoding=UTF-8' -cp $cp local.delta.collector.CollectorChecks
+if ($LASTEXITCODE) { throw 'Collector checks failed' }
+$catalog = Get-Content -LiteralPath "$PSScriptRoot/../assets/recipes.json" -Raw -Encoding utf8 | ConvertFrom-Json
+$rows = foreach($station in 'tech','work','medical','armor'){
+    foreach($item in $catalog.$station){ "$station`t$item" }
+}
+[IO.File]::WriteAllLines("$dest/catalog.tsv",[string[]]$rows,[Text.UTF8Encoding]::new($false))
+& "$Jdk/bin/java.exe" '-Dfile.encoding=UTF-8' -cp $cp local.delta.collector.NameChecks "$dest/catalog.tsv"
+if ($LASTEXITCODE) { throw 'Name checks failed' }

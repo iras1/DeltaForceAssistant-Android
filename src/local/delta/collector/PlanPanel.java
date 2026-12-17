@@ -46,7 +46,8 @@ final class PlanPanel extends Panel {
         if(plan.mode!=TaskPlan.TIMER){
             ui.gap(settings,16);
             ui.label(settings,plan.mode==TaskPlan.ONCE?"点击开始后立即执行一轮，完成后停止。":
-                    "按最早完工时间上线",14,ui.muted);
+                    "按最早完工时间上线。",14,ui.muted);
+            if(plan.mode==TaskPlan.AUTO)exclusionSettings();
             ui.gap(settings,10);
             validatePlan();
             return;
@@ -81,6 +82,88 @@ final class PlanPanel extends Panel {
             ui.action(ui.row(settings),"＋  添加时刻",()->pickTime(-1)).setTextColor(ui.accent);
         }
         validatePlan();
+    }
+    private void exclusionSettings(){
+        ui.gap(settings,12);
+        ui.divide(settings,0);
+        ui.gap(settings,6);
+        Switch toggle=ui.toggle(settings,"防顶号 · 排除上线时段",plan.exclude);
+        toggle.setTextSize(16);
+        toggle.setTypeface(null,1);
+        TextView help=ui.label(settings,"在其他设备玩游戏时，避免助手上号把你挤下线。排除时段内不自动上号，首轮和后续巡检都顺延到时段结束。",13,ui.muted);
+        help.setLineSpacing(d(3),1);
+        LinearLayout rows=ui.column();
+        settings.addView(rows,-1,-2);
+        rows.setVisibility(plan.exclude?View.VISIBLE:View.GONE);
+        toggle.setOnCheckedChangeListener((button,on)->{
+            plan.exclude=on;
+            rows.setVisibility(on?View.VISIBLE:View.GONE);
+            validatePlan();
+        });
+        ui.gap(rows,10);
+        for(String range:plan.exclusions){
+            LinearLayout slot=ui.row(rows);
+            boolean valid=range.matches("[0-9]{2}:[0-9]{2}-[0-9]{2}:[0-9]{2}");
+            String label=valid?range.substring(0,5)+"   至   "+(range.substring(0,5).compareTo(range.substring(6))>0?"次日 ":"")+range.substring(6):"无效时段";
+            Button edit=ui.action(slot,label,()->pickRange(range));
+            edit.setContentDescription("修改排除时段 "+label);
+            edit.setTextColor(ui.accent);
+            iconButton(slot,"trash","删除时段 "+label,ui.danger,()->{plan.exclusions.remove(range);render();});
+        }
+        Button add=ui.action(ui.row(rows),"＋  添加排除时段",()->pickRange(null));
+        add.setTextColor(ui.accent);ui.press(add,ui.tint,12);
+        ui.gap(rows,5);
+        TextView rule=ui.label(rows,"按手机时间每天生效，可跨午夜。重叠时段会合并，已开始的一轮会正常结束。",12,ui.muted);
+        rule.setLineSpacing(d(3),1);
+    }
+    private void pickRange(String old){
+        Wheels p=new Wheels(ui,old==null?"添加排除时段":"修改排除时段");
+        int start=java.time.LocalTime.now().getHour()*60,end=(start+120)%1440;
+        if(old!=null && new DailyExclusions(java.util.Collections.singleton(old)).error.isEmpty()){
+            start=DailyExclusions.minute(old,0);end=DailyExclusions.minute(old,6);
+        }else if(old==null){
+            for(int k=0;k<24 && plan.exclusions.contains(TaskPlan.clock(start)+"-"+TaskPlan.clock(end));k++){
+                start=end;end=(start+120)%1440;
+            }
+        }
+        TextView from=ui.flex(p.controls,"开始时间",14,ui.accent);
+        TextView to=ui.flex(p.controls,"结束时间",14,ui.accent);
+        from.setGravity(Gravity.CENTER);to.setGravity(Gravity.CENTER);
+        NumberPicker h1=p.wheel(0,23,start/60,null);
+        ui.strong(p.wheels,"∶",20,ui.ink);
+        NumberPicker m1=p.wheel(0,59,start%60,null);
+        ui.strong(p.wheels,"  —  ",16,ui.muted);
+        NumberPicker h2=p.wheel(0,23,end/60,null);
+        ui.strong(p.wheels,"∶",20,ui.ink);
+        NumberPicker m2=p.wheel(0,59,end%60,null);
+        TextView preview=ui.label(p.content,"",13,ui.muted);
+        preview.setGravity(Gravity.CENTER);preview.setPadding(0,d(3),0,d(8));
+        class Range {
+            int a(){return h1.getValue()*60+m1.getValue();}
+            int b(){return h2.getValue()*60+m2.getValue();}
+            String value(){return TaskPlan.clock(a())+"-"+TaskPlan.clock(b());}
+            boolean refresh(){
+                int begin=a(),end=b();
+                boolean duplicate=!value().equals(old) && plan.exclusions.contains(value());
+                boolean ok=begin!=end && !duplicate;
+                to.setText(begin>end?"结束时间（次日）":"结束时间");
+                preview.setTextColor(ok?ui.muted:ui.danger);
+                preview.setText(begin==end?"开始和结束时间不能相同":duplicate?"该排除时段已存在":
+                        "每天 "+TaskPlan.clock(begin)+" 至 "+(begin>end?"次日 ":"")+TaskPlan.clock(end)+" 不自动上号");
+                return ok;
+            }
+        }
+        Range range=new Range();
+        for(NumberPicker wheel:new NumberPicker[]{h1,m1,h2,m2})
+            wheel.setOnValueChangedListener((picker,previous,value)->range.refresh());
+        range.refresh();
+        p.actions(()->{
+            if(!range.refresh())return;
+            if(old!=null)plan.exclusions.remove(old);
+            plan.exclusions.add(range.value());
+            p.dialog.dismiss();render();
+            if(old==null)scroll.post(()->scroll.fullScroll(View.FOCUS_DOWN));
+        });
     }
     private void validatePlan(){
         if(plan.mode==TaskPlan.TIMER)for(int i=0;i<days.length;i++)

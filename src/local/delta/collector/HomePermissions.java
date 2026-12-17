@@ -1,21 +1,17 @@
 package local.delta.collector;
 
 import android.Manifest;
-import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.AlarmManager;
 import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
-import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.content.pm.ServiceInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
-import android.view.accessibility.AccessibilityManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -34,7 +30,7 @@ final class HomePermissions {
     private TextView result;
     private String status="";
     private Button toggle;
-    private TextView overlay, battery, accessibility, notifications, alarms;
+    private TextView overlay, battery, notifications, alarms;
 
     HomePermissions(Main app, Console desk) {
         this.app = app;
@@ -58,16 +54,13 @@ final class HomePermissions {
         android.widget.Switch automatic=desk.toggle(details,"授权后自动配置其他权限",
                 desk.prefs.getBoolean(HelperSetup.ENABLED,true));
         automatic.setOnCheckedChangeListener((view,on)->desk.prefs.edit().putBoolean(HelperSetup.ENABLED,on).apply());
-        desk.label(details,"授权或首次加载时，尝试配置悬浮窗、电池优化、通知和精确闹钟。无障碍需手动开启。",12,desk.muted);
+        desk.label(details,"授权或首次加载时，尝试配置悬浮窗、电池优化、通知和精确闹钟。",12,desk.muted);
         result=desk.label(details,"",12,desk.accent);
         showResult();
         desk.gap(details,5);
         overlay = setting(details, "悬浮窗设置",
                 () -> openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri())));
         battery = setting(details, "电池设置", this::showBatterySettings);
-        accessibility = setting(details, "无障碍设置",
-                () -> openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        desk.label(details, "用于唤醒测试和收菜后自动锁屏，不读取窗口内容。", 13, desk.muted);
         notifications = setting(details, "通知权限", this::showNotificationSettings);
         if (Build.VERSION.SDK_INT >= 31) {
             alarms = setting(details, "闹钟设置",
@@ -84,7 +77,6 @@ final class HomePermissions {
         AlarmManager alarmManager = app.getSystemService(AlarmManager.class);
         desk.update(overlay, "悬浮窗 · " + (Settings.canDrawOverlays(app) ? "已授权" : "未授权"));
         desk.update(battery, "电池优化 · " + (power.isIgnoringBatteryOptimizations(app.getPackageName()) ? "已豁免" : "未豁免"));
-        desk.update(accessibility, "巡检无障碍 · " + (accessibilityEnabled() ? "已开启" : "未开启"));
         desk.update(notifications, "本机通知 · " + (notificationManager.areNotificationsEnabled() ? "已开启" : "未开启"));
         desk.update(alarms, "精确闹钟 · " + (Build.VERSION.SDK_INT < 31 ? "系统允许"
                 : alarmManager.canScheduleExactAlarms() ? "已授权" : "未授权"));
@@ -183,16 +175,7 @@ final class HomePermissions {
         app.getPreferences(0).edit().remove(SAMPLE_TREE).apply();
     }
 
-    private boolean accessibilityEnabled() {
-        AccessibilityManager manager = app.getSystemService(AccessibilityManager.class);
-        ComponentName expected = new ComponentName(app, PatrolAccessibility.class);
-        for (AccessibilityServiceInfo enabled : manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)) {
-            ServiceInfo service = enabled.getResolveInfo().serviceInfo;
-            if (expected.equals(new ComponentName(service.packageName, service.name))) return true;
-        }
-        return false;
-    }
-
+    void openAppDetails(){openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,packageUri()));}
     private void showBatterySettings() {
         PowerManager power = app.getSystemService(PowerManager.class);
         if (!power.isIgnoringBatteryOptimizations(app.getPackageName())) {

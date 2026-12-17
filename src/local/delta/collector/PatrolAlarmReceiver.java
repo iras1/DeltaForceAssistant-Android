@@ -31,13 +31,18 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
             this.wallTimer = wallTimer;
         }
 
+        DailyExclusions exclusions(Context context){
+            if(test || flowTest)return DailyExclusions.OFF;
+            return TaskPlan.autoSchedule(context.getSharedPreferences(Main.class.getSimpleName(),Context.MODE_PRIVATE));
+        }
         boolean due() { return remaining() == 0; }
         long remaining() { return Math.max(0, wallTimer ? wall - System.currentTimeMillis() : elapsed - SystemClock.elapsedRealtime()); }
     }
 
-    static Pass create(Context context, String entry, long delay, boolean test, boolean flowTest, boolean wallTimer) {
+    static Pass createAt(Context context, String entry, long when, boolean test, boolean flowTest, boolean wallTimer) {
+        long delay=Math.max(0,when-System.currentTimeMillis());
         Pass pass = new Pass(java.util.UUID.randomUUID().toString(), entry,
-                SystemClock.elapsedRealtime() + delay, System.currentTimeMillis() + delay, test, flowTest, wallTimer);
+                SystemClock.elapsedRealtime() + delay, when, test, flowTest, wallTimer);
         context.getSharedPreferences(RECORD, Context.MODE_PRIVATE).edit()
                 .putString(TOKEN, pass.token).putString("entry", pass.entry)
                 .putLong("elapsed", pass.elapsed).putLong("wall", pass.wall)
@@ -123,6 +128,15 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
         if(!pass.due()){arm(context,pass);return;}
         android.util.Log.i("DeltaTask","系统已投递巡检闹钟");
         if (!Main.deliverPatrolAlarm(pass)) {
+            // A late alarm can arrive during a blocked window while the activity is gone.
+            // Replace its token before waking the phone or offering an unlock notification.
+            long now=System.currentTimeMillis();
+            long allowed=pass.exclusions(context).next(now);
+            if(allowed>now){
+                cancel(context);
+                if(allowed!=Long.MAX_VALUE)arm(context,createAt(context,pass.entry,allowed,false,false,true));
+                return;
+            }
             boolean firstDelivery = wakeOnce(context, pass);
             PatrolWake.notifyDue(context, pass);
             if (firstDelivery) PatrolWake.openIfLocked(context, pass);
