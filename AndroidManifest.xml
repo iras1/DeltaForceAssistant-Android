@@ -16,6 +16,7 @@
         <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true"/>
         <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="local.delta.collector.shizuku" android:exported="true" android:multiprocess="false" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
         <service android:name=".PatrolService" android:exported="false"/>
+        <!-- DisplayPrimer 跨进程启动时由 INJECT_EVENTS 权限限制调用方。 -->
         <activity android:name=".DisplayPrimer" android:exported="true" android:permission="android.permission.INJECT_EVENTS"
             android:taskAffinity="local.delta.collector.primer" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:screenOrientation="landscape"/>
