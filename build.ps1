@@ -1,4 +1,5 @@
 #requires -Version 7.2
+# 构建环境和离线依赖配置见 docs/BUILD.md。
 # Produces a zipaligned, unsigned APK only. No device or keystore access.
 param(
     [Parameter(Mandatory)][string]$Jdk,
