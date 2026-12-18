@@ -65,7 +65,7 @@ class LineReader {
         }
         if(p.equals("SHEET")){
             if(y==54)return "【补齐清单】";
-            if(x==522){
+            if(x==523){
                 m.quotes++;
                 if(s.equals("quoteChanging"))return m.quotes%2==0?"90":"100";
                 return s.equals("badQuote")?"100?":"100";
@@ -309,6 +309,11 @@ public class CollectorChecks{
         Bitmap.off=0;Bitmap.selected=201;Bitmap.two=Bitmap.dual=false;Bitmap.split=true;
         RecipeView.Scratch scratch=new RecipeView.Scratch();
         Bitmap image=new Bitmap("START");
+        for(Bitmap.dimRails=1;Bitmap.dimRails<=3;Bitmap.dimRails++){
+            boolean found=new RecipeView(image,0,(key,x,y,w,h,dx)->"",scratch).selected()!=null;
+            if(found!=(Bitmap.dimRails!=3))throw new AssertionError("dim side rails "+Bitmap.dimRails);
+        }
+        Bitmap.dimRails=0;
         Bitmap.softBottom=true;
         RecipeView view=new RecipeView(image,0,(key,x,y,w,h,dx)->"",scratch);
         RecipeView.Box row=view.selected(),title=view.title();

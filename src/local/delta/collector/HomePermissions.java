@@ -30,7 +30,7 @@ final class HomePermissions {
     private TextView result;
     private String status="";
     private Button toggle;
-    private TextView overlay, battery, notifications, alarms;
+    private TextView overlay, battery, notifications, alarms, accessibility;
 
     HomePermissions(Main app, Console desk) {
         this.app = app;
@@ -68,10 +68,13 @@ final class HomePermissions {
         } else {
             alarms = desk.label(details, "精确闹钟 · 系统允许", 14, desk.muted);
         }
+        accessibility=setting(details,"去设置",()->openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        desk.label(details,"无障碍辅助可选。息屏后任务常延迟时，可手动开启「特勤处助手 · 唤醒辅助」。原生屏任务可使用悬浮窗显示停止按钮。",12,desk.muted);
     }
 
     void refresh() {
         if (!expanded || overlay == null) return;
+        desk.update(accessibility,"无障碍辅助 · "+(WakeSupport.connected?"已连接":"未连接"));
         PowerManager power = app.getSystemService(PowerManager.class);
         NotificationManager notificationManager = app.getSystemService(NotificationManager.class);
         AlarmManager alarmManager = app.getSystemService(AlarmManager.class);

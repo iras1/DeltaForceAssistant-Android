@@ -549,7 +549,7 @@ final class CollectTask {
             }
         }
         if(right-left<5 || bottom-top<8)return "";
-        return readRegion("sheet.price",dx+left-3,dy+top-3,right-left+7,bottom-top+7,0).replace(",","").replace("，","");
+        return readRegion("sheet.price",dx+left-2,dy+top-2,right-left+5,bottom-top+5,0).replace(",","").replace("，","");
     }
     private String refill(int dept,boolean ranked)throws Exception{
         if(guard.sent(Send.BUY))return "本轮已尝试补齐，已跳过补料";

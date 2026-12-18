@@ -232,6 +232,29 @@ final class GameFrames implements AutoCloseable {
         return new Surface(source);
     }
 
+    private volatile boolean opening,hasPicture;
+    private long lastProbe,firstPicture;
+    void startProbe(){hasPicture=false;firstPicture=0;opening=true;}
+    void stopProbe(){opening=false;}
+    boolean hasPicture(){return hasPicture;}
+    private void probePicture(){
+        if(!opening || received-lastProbe<500)return;
+        lastProbe=received;
+        Bitmap b=readCurrent();
+        if(b==null)return;
+        if(!picture(b))firstPicture=0;
+        else if(firstPicture==0 || received-firstPicture>2500)firstPicture=received;
+        else if(received-firstPicture>=800){hasPicture=true;opening=false;}
+    }
+    static boolean picture(Bitmap b){
+        int visible=0,total=0;
+        for(int y=10;y<b.getHeight();y+=20)for(int x=10;x<b.getWidth();x+=20){
+            int c=b.getPixel(x,y);
+            if(((c>>16)&255)>20 || ((c>>8)&255)>20 || (c&255)>20)visible++;
+            total++;
+        }
+        return VirtualStart.content(visible,total);
+    }
     private void onFrame(SurfaceTexture sender) {
         if (source != sender) return;
         try {
@@ -247,6 +270,7 @@ final class GameFrames implements AutoCloseable {
             }
             return;
         }
+        if(opening)try{probePicture();}catch(RuntimeException unavailable){firstPicture=0;}
         if(Diagnostics.enabled() && (lastStats==0 || received-lastStats>=5000)){
             try{sample();}catch(RuntimeException error){Diagnostics.error("frame.sample",error);}
         }

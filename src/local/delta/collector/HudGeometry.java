@@ -110,7 +110,11 @@ final class HudGeometry {
                     i+=297;
                     r+=2*g(p[i])-g(p[i-2])-g(p[i+2]);
                 }
-                if(l<650 || r<650)continue;
+                if(l<650 || r<650){
+                    if(Math.max(l,r)<650)continue;
+                    int weak=x+(l<650?0:297);
+                    if(!dimSide(p,w,weak,38+dy,39))continue;
+                }
                 if(scores[dx]>0 && Math.abs(shifts[dx]-dy)>6)return MISSING;
                 if(l+r>scores[dx]){scores[dx]=l+r;shifts[dx]=dy;}
             }
@@ -143,11 +147,41 @@ final class HudGeometry {
             }
             if(left && right)vertical++;
         }
-        return horizontal>=48 && vertical>=16;
+        if(horizontal<48)return false;
+        if(vertical>=16)return true;
+        int l=0,r=0;
+        for(int y=10;y<=54;y+=2){
+            boolean a=false,b=false;
+            for(int k=1;k<=7;k++){
+                a|=modeGreen(p[y*w+k]);b|=modeGreen(p[y*w+w-1-k]);
+            }
+            if(a)l++;
+            if(b)r++;
+        }
+        return l>=16 && r<16 && dimSide(p,w,w-5,10,45)
+            || r>=16 && l<16 && dimSide(p,w,4,10,45);
     }
     private static boolean modeGreen(int p){
         int v=g(p);
         return v>88 && v-(p>>>16&255)>29 && v-(p&255)>7;
+    }
+
+    // Require a continuous, green-tinted ridge above both adjacent backgrounds.
+    // Never use this as the sole evidence for a button.
+    private static boolean dimSide(int[] p,int w,int x,int top,int height){
+        if(x<4 || x+4>=w)return false;
+        int required=Math.max(8,(height+1)/2);
+        for(int dx=-2;dx<=2;dx++){
+            int run=0;
+            for(int y=top;y<top+height;y++){
+                int i=y*w+x,c=p[i+dx],v=g(c);
+                if(v-Math.max(g(p[i-4]),g(p[i+4]))>=12
+                        && v-(c>>>16&255)>=18 && v-(c&255)>=5){
+                    if(++run>=required)return true;
+                }else run=0;
+            }
+        }
+        return false;
     }
 
     // The quote button has a green 269 px bottom rule and two upright edges.
@@ -157,6 +191,7 @@ final class HudGeometry {
         int mid=(image.getWidth()+1)/2,w=500;
         int[] p=pixels(image,mid-250,516,w,132);
         int[] hit=null;
+        int baseX=-1,baseY=-1;
         for(int y=61;y<=125;y++){
             int start=-1;
             for(int x=0;x<=w;x++){
@@ -168,7 +203,10 @@ final class HudGeometry {
                 int length=x-start,left=start;
                 start=-1;
                 if(left<2 || x>w-2 || length<260 || length>276)continue;
-                int edges=0;
+                int cx=mid-250+left+length/2,cy=516+y-24;
+                if(baseX>=0 && (Math.abs(baseX-cx)>3 || Math.abs(baseY-cy)>3))return null;
+                if(baseX<0){baseX=cx;baseY=cy;}
+                int edges=0,aRows=0,bRows=0;
                 // Some skins only draw short corners near the lower edge.
                 for(int row=y-19;row<y-2;row++){
                     boolean a=false,b=false;
@@ -177,9 +215,11 @@ final class HudGeometry {
                         a|=green(p[i+left]);b|=green(p[i+x-1]);
                     }
                     if(a && b)edges++;
+                    if(a)aRows++;
+                    if(b)bRows++;
                 }
-                if(edges<8)continue;
-                int cx=mid-250+left+length/2,cy=516+y-24;
+                if(edges<8 && !(aRows>=8 && bRows<8 && dimSide(p,w,x-1,y-19,17)
+                        || bRows>=8 && aRows<8 && dimSide(p,w,left,y-19,17)))continue;
                 if(hit!=null && (Math.abs(hit[0]-cx)>3 || Math.abs(hit[1]-cy)>3))return null;
                 hit=new int[]{cx,cy};
             }

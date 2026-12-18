@@ -218,7 +218,7 @@ final class HomePanel {
         showChoice(rootState,rootAuthorize,choice.rootState,choice.rootAction,selectable);
         permissions.refresh();
 
-        ComponentName component=ComponentName.unflattenFromString(app.entry==null?"":app.entry);
+        ComponentName component=ComponentName.unflattenFromString(AppProfile.base(app.entry==null?"":app.entry));
         String pkg=component==null?"":component.getPackageName();
         String name=desk.prefs.getString("entryLabel","");
         desk.update(application,component==null?"尚未选择应用":name.isEmpty()?pkg:name);
@@ -234,3 +234,4 @@ final class HomePanel {
         select.setAlpha(canChange?1f:.5f);
     }
 }
+

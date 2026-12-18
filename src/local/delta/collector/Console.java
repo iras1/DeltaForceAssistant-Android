@@ -296,30 +296,31 @@ final class Console extends Ui {
         ((ScrollView)overlay.getParent()).post(()->((ScrollView)overlay.getParent()).scrollTo(0,scrollY));
     }
     void displayChoices(LinearLayout parent){
-        String[] labels={"虚拟屏运行 · 可后台运行","原生屏运行 · 占用手机前台"};
-        LinearLayout group=segmentGroup(parent);
-        Button[] options=new Button[2];
-        for(int i=0;i<options.length;i++){
+        String[] labels={"虚拟屏运行","原生屏运行（beta）"};
+        LinearLayout group=row(parent);
+        for(int i=0;i<labels.length;i++){
             final boolean nativeScreen=i==1;
-            Button b=options[i]=action(group,labels[i],()->{
+            Button b=action(group,labels[i],()->{
                 if(nativeScreen!=app.nativeMode() && app.changeMode(nativeScreen))tab(active);
             });
             boolean selected=app.nativeMode()==nativeScreen;
-            segment(b,selected);
+            press(b,selected?accent:soft,12);
+            b.setTextColor(selected?onAccent:ink);
+            b.setSelected(selected);
             b.setTextSize(13);
+            b.setTypeface(null,selected?Typeface.BOLD:Typeface.NORMAL);
             b.setSingleLine(false);
+            b.setMaxLines(2);
             b.setGravity(Gravity.CENTER);
             b.setContentDescription(labels[i]);
             b.setMinHeight(d(42));
             b.setPadding(d(3),d(7),d(3),d(7));
-            b.getLayoutParams().height=-2;
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,i==0?0.84f:1.32f);
+            params.setMarginEnd(d(6));b.setLayoutParams(params);
         }
-        group.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
-            if(r-l==or-ol || r<=l)return;
-            boolean wrap=false;
-            for(int i=0;i<2;i++)wrap|=options[i].getPaint().measureText(labels[i])>options[i].getWidth()-d(8);
-            for(int i=0;i<2;i++)update(options[i],wrap?labels[i].replace(" · ","\n"):labels[i]);
-        });
+        TextView description=flex(group,app.nativeMode()?"占用手机前台":"可实现后台运行",12,muted);
+        description.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        description.setTextAlignment(View.TEXT_ALIGNMENT_GRAVITY);
     }
     private void chooseTheme(){
         Dialog dialog=new Dialog(app);
@@ -751,6 +752,10 @@ final class Console extends Ui {
         if(Diagnostics.enabled() && app.taskActive())Diagnostics.event("run "+DebugStore.safeRun(s).trim());
         if(!app.taskActive())return;
         appendLog(s);
+    }
+    void serviceAdvice(String message){
+        if(app.taskActive())log(message);
+        else{appendLog(message);runLog.save();}
     }
     void pushFailed(int generation){
         Diagnostics.event("notification.failed");

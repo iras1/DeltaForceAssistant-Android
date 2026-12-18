@@ -241,6 +241,7 @@ final class GuideDialog extends Dialog {
         PackageManager pm=app.getPackageManager();
         try{
             Intent query=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            if(!AppProfile.suffix(app.entry).isEmpty())return "已保留之前选择的分身，请在首页核对。";
             ComponentName saved=ComponentName.unflattenFromString(app.entry);
             GuidePolicy.Candidates games=new GuidePolicy.Candidates();
             for(ResolveInfo result:pm.queryIntentActivities(query,0)){
@@ -268,3 +269,4 @@ final class GuideDialog extends Dialog {
         }
     }
 }
+

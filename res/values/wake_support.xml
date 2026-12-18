@@ -1,0 +1,3 @@
+<resources>
+    <string name="wake_support_description">可选的后台唤醒辅助，供息屏后定时任务无法按时运行的设备尝试。此版本不读取界面或录制操作，可随时关闭。</string>
+</resources>

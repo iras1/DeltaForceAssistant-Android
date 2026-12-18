@@ -23,6 +23,60 @@ public class ScreenService extends IScreen.Stub {
     private final DisplaySession session = new DisplaySession();
     private Surface surface;
     private ComponentName activeComponent;
+    private String activeEntry="",activeUser="";
+    private static String currentUser()throws Exception{
+        String id=command("/system/bin/am","get-current-user");
+        if(!id.matches("[0-9]+"))throw new IllegalStateException("无法确认当前用户");
+        return id;
+    }
+    private static java.util.Set<String> profiles(String current)throws Exception{
+        return AppProfile.clones(command("/system/bin/dumpsys","-t","3","user"),current);
+    }
+    private static java.util.Set<String> launchers(String user)throws Exception{
+        java.util.Set<String> installed=new java.util.HashSet<>(),out=new java.util.LinkedHashSet<>();
+        for(String line:command("/system/bin/pm","list","packages","--user",user).split("\\R"))
+            if(line.startsWith("package:"))installed.add(line.substring(8).trim());
+        String list=command("/system/bin/cmd","package","query-activities","--components","--user",user,
+                "-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER");
+        for(String line:list.split("\\R")){
+            ComponentName c=ComponentName.unflattenFromString(line.trim());
+            if(c!=null && installed.contains(c.getPackageName()))out.add(c.flattenToString());
+        }
+        return out;
+    }
+    @Override public String[] cloneLaunchers(){
+        if(!ownClient())throw new SecurityException();
+        java.util.List<String> result=new java.util.ArrayList<>();
+        try{
+            for(String profile:profiles(currentUser()))
+                for(String launcher:launchers(AppProfile.user(profile)))result.add(launcher+profile);
+        }catch(Exception unavailable){return null;}
+        return result.toArray(new String[0]);
+    }
+    private static String targetUser(String entry)throws Exception{
+        String current=currentUser(),suffix=AppProfile.suffix(entry);
+        if(suffix.isEmpty())return current;
+        if(!profiles(current).contains(suffix))throw new IllegalArgumentException("分身已失效，请重新选择本机应用");
+        String user=AppProfile.user(suffix);
+        if(!launchers(user).contains(AppProfile.base(entry)))throw new IllegalArgumentException("分身入口不可用，请重新选择本机应用");
+        return user;
+    }
+    private static boolean matchesDisplay(String id,String user,String pkg)throws Exception{
+        String state=command("/system/bin/dumpsys","-t","2","activity","activities");
+        for(String block:state.split("(?m)^Display #")){
+            if(!block.startsWith(id+" "))continue;
+            for(String line:block.split("\n"))if(line.contains("* Hist") && line.contains(" "+pkg+"/"))
+                return AppProfile.window(line,user,pkg);
+        }
+        return false;
+    }
+    private static void verifyLaunch(String id,String user,String pkg)throws Exception{
+        for(int i=0;i<6;i++){
+            if(matchesDisplay(id,user,pkg))return;
+            Thread.sleep(220);
+        }
+        throw new IllegalArgumentException("无法确认所选游戏实例，请检查分身和系统弹窗");
+    }
     private final long created=ScopedLogcat.startup();
     private volatile ScopedLogcat.Remote diagnostics;
 
@@ -57,7 +111,17 @@ public class ScreenService extends IScreen.Stub {
         }
     }
 
-    public ScreenService(Context context) { this.context = context; }
+    private final PatrolTimer patrolTimer;
+    public ScreenService(Context context) { this.context = context; patrolTimer=new PatrolTimer(context); }
+    @Override public boolean scheduleWake(IBinder owner,String token,long elapsed,long wall){
+        if(!ownClient())throw new SecurityException();
+        return patrolTimer.arm(owner,token,elapsed,wall);
+    }
+    @Override public void cancelWake(String token){
+        if(!ownClient())throw new SecurityException();
+        patrolTimer.cancel(token);
+    }
+    void shutdownTimer(){patrolTimer.cancel(null);}
 
     // Only the owning application may use the privileged Root binder.
     @Override public boolean onTransact(int code, android.os.Parcel data, android.os.Parcel reply,
@@ -77,7 +141,7 @@ public class ScreenService extends IScreen.Stub {
     }
 
     private static ComponentName parseComponent(String value) {
-        ComponentName component = value == null ? null : ComponentName.unflattenFromString(value);
+        ComponentName component = value == null ? null : ComponentName.unflattenFromString(AppProfile.base(value));
         if (component == null
                 || !PACKAGE_NAME.matcher(component.getPackageName()).matches()
                 || !CLASS_NAME.matcher(component.getClassName()).matches()) {
@@ -101,11 +165,10 @@ public class ScreenService extends IScreen.Stub {
 
     private static boolean otherDisplay(String pkg,boolean nativeMode)throws Exception{
         String state=command("/system/bin/dumpsys","-t","2","activity","activities");
-        for(String block:state.split("(?m)^Display #")){
-            if(!block.matches("(?s)^[0-9]+ .*") || block.startsWith("0 ")==nativeMode)continue;
-            for(String line:block.split("\n"))if(line.contains("* Hist") && line.contains(" "+pkg+"/"))return true;
-        }
-        return false;
+        int status=DisplayOccupancy.state(state,pkg,nativeMode);
+        if(status!=DisplayOccupancy.HISTORY || nativeMode)return status!=DisplayOccupancy.CLEAR;
+        String windows=command("/system/bin/dumpsys","-t","2","window","displays");
+        return windows.contains(" "+pkg+"/") || DisplayOccupancy.processExists(command("/system/bin/ps","-A","-o","NAME"),pkg);
     }
     private volatile NativeScreen foreground;
     @Override public void cancelNative(){
@@ -116,6 +179,7 @@ public class ScreenService extends IScreen.Stub {
         try{
             ComponentName game=parseComponent(value);
             String pkg=game.getPackageName();
+            String user=targetUser(value);
             if(pkg.equals("local.delta.collector") || pkg.equals("com.android.shell"))return "请选择游戏";
             closeScreen();
             if(otherDisplay(pkg,true))return "请先关闭其他屏幕上的游戏";
@@ -124,14 +188,16 @@ public class ScreenService extends IScreen.Stub {
             for(String block:windows.split("Display: mDisplayId=")){
                 if(!block.startsWith("0 ") && block.contains(" "+pkg+"/"))return "请先关闭其他屏幕上的游戏";
                 if(block.startsWith("0 "))for(String line:block.split("\n"))
-                    if(line.contains("mCurrentFocus=") && line.contains(" "+pkg+"/"))focused=true;
+                    if(line.contains("mCurrentFocus=") && AppProfile.window(line,user,pkg))focused=true;
             }
-            if(!focused)command("/system/bin/am","start","--user","current","--display","0",
+            if(!focused)command("/system/bin/am","start","--user",user,"--display","0",
                 "-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-n",game.flattenToString());
-            activeComponent=game;
-            foreground=new NativeScreen(game);
+            verifyLaunch("0",user,pkg);
+            activeComponent=game;activeUser=user;activeEntry=value;
+            foreground=new NativeScreen(game,user,android.os.Binder.getCallingUid());
             return "";
-        }catch(Exception e){return "无法启动原生屏，请检查授权和游戏入口";}
+        }catch(IllegalArgumentException e){return e.getMessage();}
+        catch(Exception e){return "无法启动原生屏，请检查授权和游戏入口";}
     }
     @Override public synchronized android.graphics.Bitmap nativeFrame(long[] stamp){
         return foreground==null?null:foreground.frame(stamp);
@@ -192,8 +258,9 @@ public class ScreenService extends IScreen.Stub {
         surface = target;
         try {
             ComponentName component = parseComponent(pkg);
+            String user=targetUser(pkg);
             if(otherDisplay(component.getPackageName(),false)){
-                closeScreen();return "请先关闭主屏上的游戏，再打开虚拟屏";
+                closeScreen();return "请先关闭主屏上的游戏，再打开虚拟屏。若已退出，请在系统应用管理中强行停止游戏后重试。";
             }
             Context shell = context.createPackageContext("com.android.shell", 0);
             DisplayManager dm = shell.getSystemService(DisplayManager.class);
@@ -233,13 +300,16 @@ public class ScreenService extends IScreen.Stub {
             String focus=prepareFocus(screen);
             android.util.Log.i("DeltaControl","display focus "+focus);
             if(trace!=null)trace.append("\n  display.primer=").append(focus);
-            String output=command("/system/bin/am","start","--user","current","--display",id,"-a","android.intent.action.MAIN",
+            String output=command("/system/bin/am","start","--user",user,"--display",id,"-a","android.intent.action.MAIN",
                     "-c","android.intent.category.LAUNCHER","-n",component.flattenToString());
-            activeComponent = component;
+            verifyLaunch(id,user,component.getPackageName());
+            activeComponent = component;activeUser=user;activeEntry=pkg;
+            startupUntil=android.os.SystemClock.elapsedRealtime()+165000;
             if(trace!=null)trace.append("\n  am.start warning=").append(output.contains("Warning:"))
                     .append(" existingTask=").append(output.contains("current task") || output.contains("delivered to"));
             return ScreenCompat.SUCCESS + mode;
         } catch (Exception e) {
+            if(e instanceof IllegalArgumentException){closeScreen();return e.getMessage();}
             String stage = display == null ? "创建虚拟屏失败" : "虚拟屏已创建，启动游戏失败";
             if(trace!=null)trace.append("\n  ").append(stage).append(' ').append(DebugStore.trace(e));
             closeScreen();
@@ -248,10 +318,12 @@ public class ScreenService extends IScreen.Stub {
     }
 
     @Override public synchronized String gesture(int x, int y, int endX, int endY, int ms) {
+        startupUntil=0;
         try {
             if (display == null) return "虚拟屏已关闭";
             if (Math.min(x,endX)<0 || Math.max(x,endX)>=1280 || Math.min(y,endY)<0 || Math.max(y,endY)>=720) return "坐标越界";
             String id = Integer.toString(display.getDisplay().getDisplayId());
+            if(activeComponent==null || (!AppProfile.suffix(activeEntry).isEmpty() && !matchesDisplay(id,activeUser,activeComponent.getPackageName())))return "无法核对当前分身，已停止操作";
             if (ms == 0) command("/system/bin/input","-d",id,"tap",""+x,""+y);
             else command("/system/bin/input","-d",id,"swipe",""+x,""+y,""+endX,""+endY,""+Math.min(2000,Math.max(1,ms)));
             return "";
@@ -275,10 +347,39 @@ public class ScreenService extends IScreen.Stub {
         }
     }
 
+    private long startupUntil;
+    @Override public synchronized String closeStalledLaunch(String entry){
+        String skip=VirtualStart.SKIPPED;
+        try{
+            if(!ownClient() || display==null || activeComponent==null || !activeEntry.equals(entry)
+                    || !activeUser.equals(targetUser(entry)) || !GuidePolicy.GAME.equals(activeComponent.getPackageName())
+                    || android.os.SystemClock.elapsedRealtime()>startupUntil)return skip;
+            startupUntil=0;
+            String id=Integer.toString(display.getDisplay().getDisplayId());
+            if(!matchesDisplay(id,activeUser,GuidePolicy.GAME) || otherDisplay(GuidePolicy.GAME,false))return skip;
+            String focus=null;
+            for(String block:command("/system/bin/dumpsys","-t","2","window","displays").split("Display: mDisplayId=")){
+                if(!block.startsWith(id+" "))continue;
+                for(String line:block.split("\n"))if(line.contains("mCurrentFocus=Window{")
+                        && AppProfile.window(line,activeUser,GuidePolicy.GAME)
+                        && (line.trim().endsWith("/com.epicgames.ue4.GameActivity}")
+                        || line.trim().endsWith("/com.epicgames.ue4.SplashActivity}")))focus=line.trim().substring("mCurrentFocus=".length());
+            }
+            if(focus==null)return skip;
+            String windows=command("/system/bin/dumpsys","-t","2","window","windows");
+            for(String win:windows.split("(?m)^\\s*Window #\\d+ ")){
+                if(win.startsWith(focus+":") && win.contains("mAttrs=") && !win.contains("SECURE")){
+                    return closeScreenAndStopGame(entry);
+                }
+            }
+            return skip;
+        }catch(Exception unavailable){return skip;}
+    }
     @Override public synchronized void closeScreen() {
+        startupUntil=0;
         cancelNative();foreground=null;
         session.stop();
-        activeComponent = null;
+        activeComponent = null;activeEntry="";activeUser="";
         if (display != null) { display.release(); display = null; }
         if (surface != null) { surface.release(); surface = null; }
     }
@@ -295,13 +396,15 @@ public class ScreenService extends IScreen.Stub {
         if ("local.delta.collector".equals(packageName) || "com.android.shell".equals(packageName)) {
             return "无效启动入口：请选择要结束的游戏";
         }
-        if (activeComponent != null && !component.equals(activeComponent)) {
+        if (activeComponent != null && !value.equals(activeEntry)) {
             return "无效启动入口：当前虚拟屏的游戏与所选入口不一致";
         }
 
         try {
+            String user=targetUser(value);
+            if(activeComponent!=null && !activeUser.equals(user))return "用户已切换，未结束游戏";
             String launchers = command("/system/bin/cmd", "package", "query-activities",
-                    "--components", "--user", "current", "-a", "android.intent.action.MAIN",
+                    "--components", "--user", user, "-a", "android.intent.action.MAIN",
                     "-c", "android.intent.category.LAUNCHER", "-p", packageName);
             boolean isLauncher = Arrays.stream(launchers.split("\\R"))
                     .map(String::trim)
@@ -309,7 +412,7 @@ public class ScreenService extends IScreen.Stub {
                     .anyMatch(component::equals);
             if (!isLauncher) return "当前用户下找不到所选游戏的桌面入口";
 
-            command("/system/bin/am", "force-stop", "--user", "current", packageName);
+            command("/system/bin/am", "force-stop", "--user", user, packageName);
             return "";
         } catch (Exception e) {
             return "结束游戏失败：" + e;
@@ -398,5 +501,6 @@ public class ScreenService extends IScreen.Stub {
     }
     @Override public byte[] takeGestureRecord(){return ownClient()?GestureUnlock.take():null;}
     @Override public void cancelGestureRecord(){ if(ownClient())GestureUnlock.cancel(); }
-    @Override public void destroy() { endLogs(); closeScreen(); System.exit(0); }
+    @Override public void destroy() { shutdownTimer(); endLogs(); closeScreen(); System.exit(0); }
 }
+

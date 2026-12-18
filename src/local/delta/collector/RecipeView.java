@@ -96,21 +96,31 @@ final class RecipeView {
         }
         return best;
     }
-    private boolean rail(int center,int y){
-        for(int x=center-px(8);x<=center+px(8);x++)if(bright(at(x,y),148))return true;
-        return false;
+    private int rail(int center,int y){
+        int score=0,gap=Math.max(1,px(3));
+        for(int x=center-px(8);x<=center+px(8);x++){
+            int c=at(x,y);
+            if(bright(c,148))return 2;
+            if(x>=gap && x+gap<width && bright(c,88)
+                    && (c>>8&255)>=18+Math.max(at(x-gap,y)>>8&255,at(x+gap,y)>>8&255))score=1;
+        }
+        return score;
     }
     private boolean highlighted(Box line){
         int y=line.y(),a=y-px(45),b=y+px(45);
         int upper=rule(a),lower=rule(b);
         if(upper<2 && lower<2)return false;
         if(upper==0 && a>px(133) || lower==0 && b<px(687))return false;
-        int paired=0,visible=0;
+        int paired=0,visible=0,left=0,right=0;
         for(int j=Math.max(px(132),a+px(5));j<Math.min(px(689),b-px(5));j+=2){
             visible++;
-            if(rail(px(12),j) && rail(px(428),j))paired++;
+            int l=rail(px(12),j),r=rail(px(428),j);
+            if(l==2 && r==2)paired++;
+            if(l==2 && r>0)left++;
+            if(r==2 && l>0)right++;
         }
-        return visible>=px(18) && paired*5>=visible*4;
+        if(visible<px(18))return false;
+        return paired*5>=visible*4 || upper==2 && lower==2 && Math.max(left,right)*5>=visible*4;
     }
     Box selected(){
         Box found=null;

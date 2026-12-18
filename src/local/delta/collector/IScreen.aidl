@@ -25,4 +25,9 @@ interface IScreen {
     void cancelNative() = 19;
     ParcelFileDescriptor beginDiagnosticLog(IBinder owner,long notBefore) = 20;
     void endDiagnosticLog(IBinder owner) = 21;
+    boolean scheduleWake(IBinder owner, String token, long elapsed, long wall) = 22;
+    void cancelWake(String token) = 23;
+    String[] cloneLaunchers() = 24;
+    String closeStalledLaunch(String entry) = 25;
 }
+

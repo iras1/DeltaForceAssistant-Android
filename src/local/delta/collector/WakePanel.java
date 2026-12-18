@@ -68,7 +68,7 @@ final class WakePanel extends Panel {
         }
         ui.gap(content,15);ui.divide(content,0);ui.gap(content,12);
         ui.strong(content,"测试",16,ui.ink);
-        note("先锁屏，约 0.5 秒后唤醒并检查解锁结果。测试不会启动游戏。");
+        note("可选 0.5 秒快速测试或 15 秒息屏测试。助手会锁屏、唤醒并检查解锁结果，不会启动游戏。");
         String result=prefs.getString("wakeResult","");
         if(!result.isEmpty())note(result);
         ui.gap(footer,12);

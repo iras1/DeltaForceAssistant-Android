@@ -7,6 +7,7 @@ import java.util.regex.Pattern;
 
 /** Check the foreground input stack without depending on vendor or window names. */
 final class NativeLayers {
+    static final String STOP_TITLE="DeltaNativeStop";
     private static final String CONFIG="displayId=0, inputConfig=";
     private static final Pattern REGION=Pattern.compile(
             "touchableRegion=\\[([0-9]+),([0-9]+)\\]\\[([0-9]+),([0-9]+)\\](?:, |$)");
@@ -16,9 +17,12 @@ final class NativeLayers {
     }
 
     // False means covered. A missing/focusable target or a changed focus is fatal.
-    // Only a narrow trusted system edge can coexist with the game. Reject a tap
+    // Only a narrow system edge or the controller's own stop button may coexist. Reject a tap
     // or swipe whose bounding rectangle could reach any such touchable region.
     static boolean clear(String input,String name,int w,int h,int rotation,int[] path)throws IOException{
+        return clear(input,name,w,h,rotation,path,-1);
+    }
+    static boolean clear(String input,String name,int w,int h,int rotation,int[] path,int controllerUid)throws IOException{
         if(!input.contains("FocusedDisplayId: 0") || !input.contains("displayId=0, name='"+name+"'"))
             throw new IOException("主屏输入焦点已变化");
         ArrayList<String> regions=new ArrayList<>();
@@ -40,7 +44,14 @@ final class NativeLayers {
                 return true;
             }
             if(!flags.contains("NOT_FOCUSABLE"))throw new IOException("存在其他可聚焦窗口");
-            if(!flags.contains("TRUSTED_OVERLAY")){blocked=true;continue;}
+            if(!flags.contains("TRUSTED_OVERLAY")){
+                // Verify UID, title and the same narrow edge/path exclusion used for system UI.
+                if(controllerUid>=10000 && line.contains(" ownerUid="+controllerUid+",")
+                        && line.contains(" "+STOP_TITLE+",") && !flags.contains("NOT_TOUCHABLE"))
+                    regions.add(line);
+                else blocked=true;
+                continue;
+            }
             if(flags.contains("NOT_TOUCHABLE") || flags.contains("SPY") || line.contains("touchableRegion=<empty>"))continue;
             regions.add(line);
         }

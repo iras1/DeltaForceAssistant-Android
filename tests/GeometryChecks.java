@@ -200,6 +200,34 @@ public final class GeometryChecks {
         expect(!frame(0,0,true).overview());
         b.eraseColor(Color.BLACK);arrow(0);arrow(70);expect(HudGeometry.back(b)<0);
         b.eraseColor(Color.BLACK);action(0);action(70);expect(HudGeometry.action(b)<0);
+        int dim=Color.rgb(18,47,37),bg=Color.rgb(25,31,38);
+        for(boolean mirror:new boolean[]{false,true}){
+            b.eraseColor(bg);
+            for(int x=507;x<=773;x++)b.setPixel(x,607,Color.GREEN);
+            for(int y=587;y<607;y++){
+                b.setPixel(507,y,mirror?Color.GREEN:dim);
+                b.setPixel(773,y,mirror?dim:Color.GREEN);
+            }
+            int[] offer=HudGeometry.quote(b);
+            expect(offer!=null && offer[0]==640 && offer[1]==583);
+            for(int y=587;y<607;y++)b.setPixel(mirror?773:507,y,bg);
+            expect(HudGeometry.quote(b)==null);
+            for(int y=587;y<607;y++)b.setPixel(mirror?773:507,y,dim);
+            for(int x=507;x<=773;x++)b.setPixel(x,629,Color.GREEN);
+            expect(HudGeometry.quote(b)==null);
+            b.eraseColor(bg);action(40);
+            for(int y=634;y<=690;y++)b.setPixel((mirror?1263:966)-40,y,dim);
+            expect(HudGeometry.action(b)==40);
+            b.eraseColor(bg);
+            for(int x=491;x<=789;x++){b.setPixel(x,332,Color.GREEN);b.setPixel(x,388,Color.GREEN);}
+            for(int y=333;y<388;y++){
+                b.setPixel(491,y,mirror?Color.GREEN:dim);
+                b.setPixel(789,y,mirror?dim:Color.GREEN);
+            }
+            expect(HudGeometry.modeOutline(b,640,360));
+            for(int y=333;y<388;y++)b.setPixel(mirror?491:789,y,dim);
+            expect(!HudGeometry.modeOutline(b,640,360));
+        }
         b.eraseColor(Color.BLACK);
         expect(letters("工作台 制药台",70,"","").heading().isEmpty());
         expect(letters("工作台 工作台",70,"","").listInset()<0);
