@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="#下载安装"><strong>下载安装</strong></a>　·　<a href="#第一次使用">第一次使用</a>　·　<a href="docs/USAGE.md">使用手册</a>　·　<a href="docs/PRIVACY.md">权限与隐私</a>　·　<a href="#升级和反馈">反馈问题</a>
+  <a href="#下载安装"><strong>下载安装</strong></a>　·　<a href="#项目定位与功能边界">功能边界</a>　·　<a href="#第一次使用">第一次使用</a>　·　<a href="docs/USAGE.md">使用手册</a>　·　<a href="docs/PRIVACY.md">权限与隐私</a>　·　<a href="#升级和反馈">反馈问题</a>
 </p>
 
 打开任务台，就能看到哪一站可以领取、哪一站还在制造。给每站选好下一件要做的物品，助手会在手机上读取游戏画面，按你的计划领取和续产。
