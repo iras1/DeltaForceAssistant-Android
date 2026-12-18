@@ -1,3 +1,4 @@
+// 主界面入口。启动方式和配置变更由 AndroidManifest.xml 中的 .Main 声明。
 package local.delta.collector;
 
 import android.app.*;
