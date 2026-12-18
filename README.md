@@ -34,6 +34,19 @@
 - 🔔 **满仓保护与异常提醒**
   - 仓库空间不足时，助手会停止任务。开启通知后，遇到异常还能及时收到提醒。
 
+## 项目定位与功能边界
+
+特勤处助手是面向普通玩家的免费开源项目，专注于减少个人单账号在特勤处制造、领取和续产时的重复操作。
+
+为维护游戏环境和经济系统，也为了项目的长期发展，以下功能不在支持范围内：
+
+- 自动切换账号、轮流托管多个账号
+- 多实例并行运行、工作室批量管理
+- 自动售卖物资、倒卖子弹等市场交易自动化
+- 自动对局及其他影响竞技公平的功能
+
+现有的自动补料仅用于当前制造任务。请勿将助手用于工作室运营、批量刷取游戏资源或其他商业牟利活动。项目不接受上述功能的开发请求或合并申请。
+
 ## 下载安装
 
 需要 **Android 11 或更高版本的 ARM64 手机**，并在本机安装游戏。控制服务需使用 **Shizuku 或 Root**，任选其一。未安装 Shizuku 时，可在首页「权限管理」直接点「安装」，无需另行下载。授权后助手能读取画面并模拟操作，请先阅读[权限与隐私说明](docs/PRIVACY.md)。
@@ -78,11 +91,16 @@ AEC0E10785A494076B2DFCB2A20D9EEB5135E784D166E74BDCD151A6088FE954
 
 ## 💙 致谢
 
+### 特别感谢
+
+特别感谢《明日方舟》的 [**MaaAssistantArknights**](https://github.com/MaaAssistantArknights/MaaAssistantArknights) 和《明日方舟：终末地》的 [**MaaEnd**](https://github.com/MaaEnd/MaaEnd) 项目及其贡献者。
+
+从任务台的界面布局到日常任务的配置与执行，特勤处助手在开发过程中多次参考了这两个项目的设计思路。安卓端的虚拟屏管理和保活设计也参考了 MaaEnd 所用的 MaaFwApp 实现，详见[第三方来源与修改说明](assets/THIRD-PARTY.md)。
+
 ### 开源项目与数据源
 
 - [**PaddleOCR**](https://github.com/PaddlePaddle/PaddleOCR) — 提供 PP-OCRv6 文字识别模型。
 - [**MaaDeltaForce**](https://github.com/quensol/MaaDeltaForce) — 启发了我开发手机版的想法，也为制造配方和收益计算提供了参考。
-- [**MaaEnd**](https://github.com/MaaEnd/MaaEnd) — 界面设计与功能思路的灵感来源。
 - [**MAA-Meow**](https://github.com/Aliothmoon/MAA-Meow) — 唤醒解锁功能的[上游来源](https://github.com/Aliothmoon/MaaFwApp/commit/ae7bee7bff3f39ddc31f035e3798b325dd179b86)。感谢最初实现这套功能的开发者。
 - [**moligod.com**](https://moligod.com/crafting) — 提供《三角洲行动》特勤处制造行情数据。
 
