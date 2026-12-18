@@ -1,4 +1,5 @@
 #requires -Version 7.2
+# 依赖版本及文件哈希见同目录的 dependencies.json。
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Cache,[switch]$Offline)
 $ErrorActionPreference='Stop'
