@@ -1,5 +1,5 @@
 package android.graphics;
-public final class Bitmap {
+public class Bitmap {
     public static int off,selected;public static boolean two,dual,split,softBottom,softTop;
     public final String page;private boolean recycled;
     public enum Config{ARGB_8888}

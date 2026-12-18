@@ -164,6 +164,9 @@ final class CollectTask {
     private String waitReason="";
     // A transient frame is not a reason to change course. Only navigate on two distinct frames.
     private void await(Target target,String step,long timeout,FrameCondition condition)throws Exception{
+        await(target,step,timeout,condition,null);
+    }
+    private void await(Target target,String step,long timeout,FrameCondition condition,FrameCondition priceChange)throws Exception{
         long start=SystemClock.elapsedRealtime();
         expected=step;observed="等待新画面";checkpoint();
         Diagnostics.step("wait.begin",step);
@@ -185,7 +188,11 @@ final class CollectTask {
                 return;
             }
             boolean expired=now-start>=timeout;
-            if(now>=nextProbe || expired){
+            if(priceChange!=null && priceChange.matches()){
+                // A verified re-quote is part of the pending order, never a dismissible notice.
+                previous=null;
+                if(expired)throw new IOException("等待补齐结果超时 · "+waitReason+" · 已避免重复操作");
+            }else if(now>=nextProbe || expired){
                 Scene current=scene();
                 Action action=FlowRecovery.decide(current,target,currentDept,guard.pending,expired);
                 boolean stable=current.same(previous) && previousId!=stamp[0];
@@ -568,10 +575,28 @@ final class CollectTask {
         host.progress("已确认补齐金额 "+price+" · 正在补齐材料");
         begin(Send.BUY);
         tap(quote.cx,quote.cy);
-        await(Target.BUY,"补齐结果",TRANSACTION_MS,()->stationPage(dept) && map.command()==Command.START && sameRecipe());
+        PriceChange changes=new PriceChange(stamp[0],lastAction,TRANSACTION_MS);
+        await(Target.BUY,"补齐结果",TRANSACTION_MS,
+                ()->stationPage(dept) && map.command()==Command.START && sameRecipe(),
+                ()->handlePriceChange(changes,dept,ranked));
         confirm(Send.BUY);
         host.progress("材料已补齐");
         return "";
+    }
+    private boolean handlePriceChange(PriceChange changes,int dept,boolean ranked)throws Exception{
+        if(guard.pending!=Send.BUY || readOnly)return false;
+        PriceChange.Offer offer=PriceChange.read(frame,map.close,this::readRegion);
+        boolean send=changes.ready(offer,stamp[0],stamp[1],SystemClock.elapsedRealtime());
+        if(offer==null)return false;
+        observed="价格变动提醒";
+        waitReason=changes.confirmedBefore()?"变价确认后尚未核实补齐结果":"价格变动提醒尚未稳定";
+        if(!send)return true;
+        host.checkTaskCancellation();
+        if(ranked && !host.market.usable(prices))throw new IOException("行情已变化，未确认变价，请核对已购材料");
+        // The budget is checked once, on the original full shopping list.
+        tap(offer.x,offer.y);
+        host.progress("价格变动 · 已确认购买，等待补齐结果");
+        return true;
     }
     private final class StableQuote implements FrameCondition {
         private String previous="";

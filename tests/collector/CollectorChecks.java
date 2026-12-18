@@ -31,6 +31,7 @@ class EventNotice {
     EventNotice(Object unused){}
     ImageSearch.Hit find(Bitmap b){
         switch(b.page){
+            case "REQUOTE":return new ImageSearch.Hit(1216,85,960);
             case "CONFIRM":case "OTHER_MODE":case "NO_BORDER":return new ImageSearch.Hit(1077,98,949);
             case "SHEET":case "BLANK_SHEET":return new ImageSearch.Hit(1103-Bitmap.off,129,912);
             case "AD":return new ImageSearch.Hit(800+Bitmap.off,471,990);
@@ -324,6 +325,7 @@ public class CollectorChecks{
     public static void main(String[] args)throws Exception{
         separatedSuffix();
         ColdStartChecks.run();
+        PriceChangeChecks.run();
         String[] cases={
             "empty","scroll","rewind","preselected","delayed","noBorder","noArrow",
             "available","queue","exact","viaMode","viaLobby","reconnect","variant",

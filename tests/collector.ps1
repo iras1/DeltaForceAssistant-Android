@@ -8,7 +8,7 @@ $src = Join-Path $PSScriptRoot '../src/local/delta/collector'
 $dest = Join-Path $env:TEMP ('df-collector-test-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $dest | Out-Null
 $files = @(
-    'CollectTask','FlowRecovery','GameArea','HudFrame','ImageSearch',
+    'CollectTask','PriceChange','FlowRecovery','GameArea','HudFrame','ImageSearch',
     'DebugStore','IncidentPolicy','TaskTrace','StationBudget','StationLevel',
     'StationStatus','RecipeAccess','RecipeNames','ExactRecipe','RecipeView','MarketGate','ProfitPlan'
 ) | ForEach-Object { Join-Path $src "$_.java" }
