@@ -1,5 +1,5 @@
 name: 使用建议
-description: 描述使用场景和期望的改进
+description: 请先阅读项目定位与功能边界，再描述使用场景和期望的改进
 title: "[建议] "
 body:
   - type: markdown
