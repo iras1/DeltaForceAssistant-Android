@@ -2,6 +2,7 @@
 * -text
 *.md text eol=lf
 *.yml text eol=lf
+# 资源按原始字节校验，包括 Markdown 和许可证文本。
 assets/** -text
 *.onnx binary
 *.png binary
