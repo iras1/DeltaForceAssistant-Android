@@ -1,4 +1,5 @@
 <resources>
+    <!-- 浅色主题自行指定背景和强调色，避免系统强制反色。 -->
     <style name="StationLight" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:colorAccent">#285AD9</item>
         <item name="android:windowBackground">#F3F5FA</item>
