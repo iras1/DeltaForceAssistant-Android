@@ -62,6 +62,7 @@ screen.png
 /真机采集/
 Thumbs.db
 .DS_Store
+# 仅保留应用和文档所需的图片。
 !res/drawable-nodpi/station_star.png
 !res/mipmap-*/ic_station.png
 !res/mipmap-*/ic_station_foreground.png
