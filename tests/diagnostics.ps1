@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][string]$Jdk
 )
+# 离线诊断测试仅需 JDK，控制流程回放另见 collector.ps1。
 # All inputs are synthetic. This suite needs neither adb nor user files.
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot '../src/local/delta/collector'
