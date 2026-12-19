@@ -9,7 +9,7 @@ final class PriceChange {
         Offer(int x,int y){this.x=x;this.y=y;}
     }
 
-    private final long until;
+    private long until;
     private long lastFrame,lastTap,firstSeen,previousCapture;
     private Offer candidate;
     private boolean sent;
@@ -22,18 +22,20 @@ final class PriceChange {
     boolean ready(Offer offer,long frame,long captured,long now){
         if(frame<=lastFrame)return false;
         lastFrame=frame;
-        if(offer==null || captured<=lastTap || now<captured || now-captured>1500 || now>=until){
+        if(offer==null || captured<=lastTap || now<captured || now-captured>3000 || now>=until){
             candidate=null;
             return false;
         }
         if(captured<=previousCapture)return false;
-        boolean gap=captured-previousCapture>2200;
+        boolean gap=captured-previousCapture>3000;
         previousCapture=captured;
         if(candidate==null || gap || Math.abs(offer.x-candidate.x)>3 || Math.abs(offer.y-candidate.y)>3){
             candidate=offer;firstSeen=captured;
             return false;
         }
         if(captured-firstSeen<400 || sent && captured-lastTap<1600)return false;
+        // Longer initial loading must not extend the repeat window for a stuck warning.
+        if(!sent)until=Math.min(until,now+30_000);
         sent=true;lastTap=now;candidate=null;
         return true;
     }

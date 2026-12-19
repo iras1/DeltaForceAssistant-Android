@@ -32,11 +32,11 @@ final class PasswordEditor {
         return !conflict && field!=null && done!=null && field.getWindowId()==done.getWindowId();
     }
     boolean fill(UiAutomation ui,int id,byte[] data)throws Exception{
-        long until=SystemClock.elapsedRealtime()+3500;
+        long until=SystemClock.elapsedRealtime()+10_000;
         do{
             SystemClock.sleep(140);
             if(!locate(ui,id))continue;
-            if(!field.refresh() || !field.isFocused() || !field.isPassword())return false;
+            if(!field.refresh() || !field.isFocused() || !field.isPassword())continue;
             if(!field.isShowingHintText() && field.getText()!=null && field.getText().length()!=0)return false;
             CharBuffer chars=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data));
             Bundle b=new Bundle();
@@ -45,11 +45,16 @@ final class PasswordEditor {
                 if(size==0)return false;
                 b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,chars);
                 if(!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b))return false;
-                SystemClock.sleep(350);
-                if(!field.refresh() || !field.isPassword() || !field.isFocused() || field.isShowingHintText()
-                    || field.getText()==null || field.getText().length()!=size || !done.refresh()
-                    || !done.isEnabled() || !done.isVisibleToUser())return false;
-                return done.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                // Poll the result only. Never submit a second write or button action.
+                long verifyUntil=SystemClock.elapsedRealtime()+5000;
+                do{
+                    SystemClock.sleep(140);
+                    if(!field.refresh() || !field.isPassword() || !field.isFocused() || field.isShowingHintText()
+                        || field.getText()==null || field.getText().length()!=size || !done.refresh()
+                        || !done.isEnabled() || !done.isVisibleToUser())continue;
+                    return done.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                }while(SystemClock.elapsedRealtime()<verifyUntil);
+                return false;
             }finally{
                 b.clear();
                 if(chars.hasArray())Arrays.fill(chars.array(),(char)0);

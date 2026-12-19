@@ -53,7 +53,7 @@ final class CollectTask {
     private String lastOperation="无";
     // Inset from the detected action's left border, in design coordinates.
     private static final int ACTION_LEFT_INSIDE=966+38;
-    private static final long PAGE_MS=15_000, TRANSACTION_MS=30_000;
+    private static final long PAGE_MS=15_000, TRANSACTION_MS=30_000, PAYMENT_MS=60_000;
     private static final java.util.regex.Pattern CLOCK=java.util.regex.Pattern.compile(
             "(\\d{1,3})[:：]([0-5]\\d)[:：]([0-5]\\d)");
     private interface FrameCondition {
@@ -267,7 +267,7 @@ final class CollectTask {
                 host.progress("等待"+step+" · 已等待 "+(now-start)/1000+" 秒，正在重新识别");
                 nextReport=now+5000;
             }
-            interval=now-start<2000?200:450;
+            interval=payment!=null && payment.confirmed && !payment.verified && now-payment.submitted<2000?120:(now-start<2000?200:450);
         }
     }
     private boolean stationPage(int dept)throws Exception{
@@ -660,11 +660,11 @@ final class CollectTask {
         begin(Send.BUY);
         tap(quote.cx,quote.cy);
         host.paymentPrivacy(true);payment=new PendingPayment();
-        payment.rows=originalRows;payment.price=price;payment.until=lastAction+TRANSACTION_MS;
+        payment.rows=originalRows;payment.price=price;payment.until=lastAction+PAYMENT_MS;
         payment.submitted(PendingPayment.Entry.LIST,stamp[0],lastAction);
-        PriceChange changes=new PriceChange(stamp[0],lastAction,TRANSACTION_MS);
+        PriceChange changes=new PriceChange(stamp[0],lastAction,PAYMENT_MS);
         try{
-            await(Target.BUY,"补齐结果",TRANSACTION_MS,
+            await(Target.BUY,"补齐结果",PAYMENT_MS,
                 ()->payment.fresh(stamp[0],stamp[1]) && stationPage(dept) && map.command()==Command.START && sameRecipe(),
                 ()->handlePriceChange(changes,dept,ranked));
             confirm(Send.BUY);
@@ -708,10 +708,10 @@ final class CollectTask {
         if(hit==null){p.previous=null;return false;}
         observed="二级密码安全验证";
         long now=SystemClock.elapsedRealtime();
-        if(now>=until || now-stamp[1]>1500 || stamp[1]>now){p.previous=null;return true;}
+        if(now>=until || now-stamp[1]>3000 || stamp[1]>now){p.previous=null;return true;}
         if(p.verification && !hit.masked(frame,p.length)){p.previous=null;return true;}
         boolean stable=hit.same(p.previous) && stamp[0]>p.previousId && stamp[1]>p.previousTime
-                && stamp[1]-p.previousTime<=1600;
+                && stamp[1]-p.previousTime<=3000;
         p.previous=hit;p.previousId=stamp[0];p.previousTime=stamp[1];
         if(!stable)return true;
         p.previous=null;
@@ -737,8 +737,8 @@ final class CollectTask {
         long now=SystemClock.elapsedRealtime();
         if(!p.confirmed || p.uncertain || p.continued || now>=p.until
                 || !p.fresh(stamp[0],stamp[1]) || stamp[0]<=p.checkedId || stamp[1]<=p.lastCheck
-                || now<stamp[1] || now-stamp[1]>1500)return;
-        if(stamp[1]-p.lastCheck>1500)p.missingSince=0;
+                || now<stamp[1] || now-stamp[1]>3000)return;
+        if(stamp[1]-p.lastCheck>3000)p.missingSince=0;
         p.checkedId=stamp[0];p.lastCheck=stamp[1];
         if(p.verified && PaymentDialog.read(frame,this::readRegion)!=null){
             p.uncertain();
@@ -750,7 +750,7 @@ final class CollectTask {
                     || ranked && !host.market.usable(prices))
                 throw new IOException("验证后清单或报价已变化，请核对材料，未继续付款");
             // The exact original total is still reserved. Never reset or extend the budget.
-            if(SystemClock.elapsedRealtime()>=p.until || SystemClock.elapsedRealtime()-stamp[1]>1500)return;
+            if(SystemClock.elapsedRealtime()>=p.until || SystemClock.elapsedRealtime()-stamp[1]>3000)return;
             p.continued=true;
             tap(p.reopened.cx,p.reopened.cy);
             p.frame=stamp[0];p.submitted=lastAction;
@@ -761,14 +761,23 @@ final class CollectTask {
         String notice=readRegion("verify.notice",x,167,420,30,0);
         String purchase=readRegion("verify.purchase",x,195,420,30,0);
         if(purchase.contains("购买成功") || notice.contains("购买成功")){p.uncertain();return;}
-        if(notice.contains("验证失败") || notice.contains("密码错误")){p.uncertain();return;}
-        if(notice.contains("二级密码验证成功"))p.verified=true;
+        // The verification toast rests at y=210, then rises through y=182.
+        // Treat a purchase receipt or failure in either band as a veto.
+        if(notice.contains("验证失败") || notice.contains("密码错误")
+                || purchase.contains("验证失败") || purchase.contains("密码错误")){
+            p.uncertain();
+            throw new IOException("二级密码验证失败，请核对游戏账号和密码，未再次尝试");
+        }
+        if(!p.verified && (notice.contains("二级密码验证成功") || purchase.contains("二级密码验证成功"))){
+            p.verified=true;
+            host.progress("已识别二级密码验证成功提示，正在核对材料");
+        }
         if(!p.verified || !stationPage(dept) || map.command()!=Command.REFILL || !sameRecipe(false)){
             p.missingSince=0;return;
         }
         if(p.missingSince==0)p.missingSince=stamp[1];
         if(stamp[1]-p.missingSince<2200 || SystemClock.elapsedRealtime()>=p.until
-                || SystemClock.elapsedRealtime()-stamp[1]>1500)return;
+                || SystemClock.elapsedRealtime()-stamp[1]>3000)return;
         p.reopened=new StableQuote();
         anchoredTap(1110,662+map.actionOffset(),map.right(),true);
         p.frame=stamp[0];p.submitted=lastAction;
@@ -779,7 +788,7 @@ final class CollectTask {
         if(guard.pending!=Send.BUY || readOnly)return false;
         if(payment.observeOnly()){
             continueVerifiedOrder(dept,ranked);
-            waitReason="付款结果待核验，已避免重复操作";
+            waitReason="付款结果待核验";
             return true;
         }
         PriceChange.Offer offer=PriceChange.read(frame,map.close,this::readRegion);

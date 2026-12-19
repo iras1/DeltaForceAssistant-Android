@@ -455,10 +455,13 @@ public class ScreenService extends IScreen.Stub {
     }
     @Override public synchronized boolean fillGameEditor(boolean primary,byte[] value){
         if(value==null)return false;
-        try(SystemPicker picker=new SystemPicker()){
+        try{
             if(!ownClient() || value.length==0 || (primary?foreground==null:display==null))return false;
             long identity=android.os.Binder.clearCallingIdentity();
-            try{return picker.fillEditor(primary?0:display.getDisplay().getDisplayId(),value);}
+            // Disconnect under the same service identity that registered UiAutomation.
+            try(SystemPicker picker=new SystemPicker()){
+                return picker.fillEditor(primary?0:display.getDisplay().getDisplayId(),value);
+            }
             finally{android.os.Binder.restoreCallingIdentity(identity);}
         }catch(Exception unavailable){return false;}
         finally{java.util.Arrays.fill(value,(byte)0);}

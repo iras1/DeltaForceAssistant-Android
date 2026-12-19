@@ -259,10 +259,8 @@ final class Console extends Ui {
         action(first,"流程测试",()->{dialog.dismiss();chooseFlowTest();});
         action(first,"重置配方排除记录",()->{dialog.dismiss();resetRecipeExclusions();});
         LinearLayout second=new LinearLayout(app);panel.addView(second);
-        action(second,"调试日志",()->{dialog.dismiss();app.feedback.show();});
+        action(second,"二级密码",()->{dialog.dismiss();GameSecret.show(Console.this);});
         action(second,"登号时间",()->{dialog.dismiss();scheduleSettings();});
-        LinearLayout gameRow=new LinearLayout(app);panel.addView(gameRow);
-        action(gameRow,"游戏二级密码",()->{dialog.dismiss();GameSecret.show(app);});
         LinearLayout stopRow=new LinearLayout(app);panel.addView(stopRow);
         action(stopRow,app.nativeMode()?"关闭原生屏游戏":"关闭虚拟屏并停止游戏",()->{dialog.dismiss();app.closeGameNow();}).setTextColor(danger);
         Switch mute=toggle(panel,"静音",prefs.getBoolean(RoundAudio.KEY,true));
@@ -472,6 +470,7 @@ final class Console extends Ui {
             option("sliders","制造策略","四站配方、队列模式与补料预算",()->{tab(1);showSection(1);});
             option("clock","登号时间","上线时间与收菜后的游戏关闭时间",()->scheduleSettings());
             group("工具与通知");
+            option("lock","二级密码","补齐材料时自动填写游戏二级密码",()->GameSecret.show(Console.this));
             option("play","流程测试","模拟一遍到达上号时间后软件自动上号的完整流程，到特勤处界面结束。",this::chooseFlowTest);
 
             option("bell","消息推送",prefs.getString("hook","").isEmpty()?"本机异常通知 · Webhook 未设置":"Webhook 已设置 · 收菜完成、任务异常与满仓",this::alerts);

@@ -1,6 +1,9 @@
 package local.delta.collector;
 
 import android.content.SharedPreferences;
+import android.widget.*;
+import android.view.*;
+import android.text.method.PasswordTransformationMethod;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -50,7 +53,8 @@ final class GameSecret {
         if(!p.edit().clear().commit())throw new java.io.IOException();
     }
 
-    static void show(android.app.Activity app){
+    static void show(Ui ui){
+        Main app=ui.app;
         SharedPreferences p=app.getSharedPreferences("secondary_game",0);
         android.widget.EditText field=new android.widget.EditText(app);
         field.setSingleLine(true);
@@ -59,32 +63,59 @@ final class GameSecret {
         field.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         field.setImportantForContentCapture(android.view.View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
         field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        field.setHint(p.contains("sealed")?"已保存，输入新密码可替换":"请输入游戏二级密码");
-        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(app)
-            .setTitle("游戏二级密码")
-            .setMessage("仅在本机加密保存。补齐材料时遇到二级密码验证，助手会自动填写并确认一次。请确保当前游戏账号与密码匹配。")
-            .setView(field).setPositiveButton("保存",null).setNegativeButton("取消",null)
-            .setNeutralButton("清除",null).create();
-        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        boolean enabled=p.contains("sealed");
+        FeedbackCard card=new FeedbackCard(ui,"lock","设置二级密码",
+                "密码仅在本机加密保存\nBeta版，如无法使用请反馈并等待更新",false);
+        android.app.Dialog dialog=card.dialog;
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        ui.gap(card.body,18);
+        LinearLayout pill=ui.row(card.body);
+        pill.setBackground(ui.shape(ui.soft,100));
+        pill.setPadding(ui.d(18),ui.d(2),ui.d(2),ui.d(2));
+        field.setBackground(null);
+        field.setPadding(0,ui.d(8),0,ui.d(8));
+        field.setMinHeight(ui.d(48));
+        field.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+        field.setHint("输入密码");
+        field.setHintTextColor(ui.muted);
+        field.setTextColor(ui.ink);
+        field.setTextSize(14);
+        field.setLongClickable(true);
+        field.setTransformationMethod(PasswordTransformationMethod.getInstance());
+        pill.addView(field,new LinearLayout.LayoutParams(0,-2,1));
+        ImageButton eye=new ImageButton(app);
+        eye.setImageDrawable(ui.icon("eye_off",21,ui.muted));
+        eye.setContentDescription("显示密码");
+        eye.setScaleType(ImageView.ScaleType.CENTER);
+        eye.setPadding(0,0,0,0);
+        ui.press(eye,ui.soft,24);
+        pill.addView(eye,ui.d(48),ui.d(48));
+        eye.setOnClickListener(v->{
+            int start=field.getSelectionStart(),end=field.getSelectionEnd();
+            boolean show=field.getTransformationMethod() instanceof PasswordTransformationMethod;
+            field.setTransformationMethod(show?null:PasswordTransformationMethod.getInstance());
+            if(start>=0 && end>=0)field.setSelection(start,end);
+            eye.setImageDrawable(ui.icon(show?"eye":"eye_off",21,show?ui.accent:ui.muted));
+            eye.setContentDescription(show?"隐藏密码":"显示密码");
+        });
         dialog.setOnDismissListener(d->field.getText().clear());
-        dialog.show();
-        dialog.getButton(-1).setOnClickListener(v->{
-            if(field.length()==0){field.setError("请输入密码");return;}
+        card.saveAction(()->{
             char[] chars=new char[field.length()];
+            boolean disable=chars.length==0;
             try{
-                field.getText().getChars(0,chars.length,chars,0);
-                store(p,SecretEncoding.encode(chars));
+                if(disable){
+                    if(enabled)clear(p);
+                }else{
+                    field.getText().getChars(0,chars.length,chars,0);
+                    store(p,SecretEncoding.encode(chars));
+                }
                 dialog.dismiss();
-                android.widget.Toast.makeText(app,"已加密保存",0).show();
-            }catch(Exception e){field.setError("保存失败，请重新输入");}
-            finally{Arrays.fill(chars,(char)0);field.getText().clear();}
+                android.widget.Toast.makeText(app,disable?"已关闭二级密码自动填写":"已保存并开启自动填写",0).show();
+            }catch(Exception e){
+                field.setError(disable?"清除未完成，请重试":"保存失败，请重试");
+            }finally{Arrays.fill(chars,(char)0);}
         });
-        dialog.getButton(-3).setOnClickListener(v->{
-            try{
-                clear(p);
-                dialog.dismiss();
-                android.widget.Toast.makeText(app,"已清除游戏二级密码",0).show();
-            }catch(Exception e){field.setError("清除未完成，请重试");}
-        });
+        card.show();
     }
 }

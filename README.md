@@ -8,9 +8,9 @@
   <a href="#下载安装"><strong>下载安装</strong></a>　·　<a href="#项目定位与功能边界">功能边界</a>　·　<a href="#第一次使用">第一次使用</a>　·　<a href="docs/USAGE.md">使用手册</a>　·　<a href="docs/PRIVACY.md">权限与隐私</a>　·　<a href="#升级和反馈">反馈问题</a>
 </p>
 
-1.1.20 优化了游戏静音。上号时自动为游戏静音，结束后恢复。可在「任务台 → 更多选项」关闭。
+上号时自动为游戏静音，结束后恢复。可在「任务台 → 更多选项」关闭。
 
-如游戏在补齐材料时要求二级密码，可在「更多选项 → 游戏二级密码」中保存、更换或清除。密码使用 Android Keystore 在本机加密保存。助手在识别到付款验证弹窗后自动填写。验证通过不代表已购买，请以游戏内材料和余额为准。
+如游戏在补齐材料时要求二级密码，可在更多选项或设置中打开「二级密码」。输入后点「保存」即可设置或更换，清空后点「保存」即可清除。密码使用 Android Keystore 在本机加密保存。助手在识别到付款验证弹窗后自动填写。验证通过不代表已购买，请以游戏内材料和余额为准。
 
 感谢 [XiaoTI](https://github.com/yuctrlv/XiaoTI) 带来的单应用静音思路，以及 [VolumeManager](https://github.com/yume-chan/VolumeManager)、[Amply](https://github.com/AgentKosticka/Amply) 和 [Mika](https://github.com/wangzan101/Mika) 分享的音频控制经验。
 

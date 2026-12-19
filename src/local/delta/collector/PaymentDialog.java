@@ -52,21 +52,43 @@ final class PaymentDialog {
         private final int[] pixels=new int[W*H];
         Rows(Bitmap b){b.getPixels(pixels,0,W,b.getWidth()/2-W/2,138,W,H);}
         boolean matches(Bitmap b){
-            int[] row=new int[W];
+            Rows current=new Rows(b);
+            int[] next=current.pixels;
+            // Align the whole list, never individual glyphs. Sample brightness away from the edges.
+            long sum=0;int samples=0;
+            for(int i=0;i<pixels.length;i+=37){
+                sum+=((next[i]>>8)&255)-((pixels[i]>>8)&255);samples++;
+            }
+            int light=Math.max(-48,Math.min(48,Math.round(sum/(float)samples)));
+            int shift=0,best=Integer.MAX_VALUE;
+            for(int dy=-2;dy<=2;dy++)for(int dx=-2;dx<=2;dx++){
+                int delta=dy*W+dx,score=Math.abs(dx)+Math.abs(dy);
+                for(int y=2;y<H-2;y++)for(int x=2+y%7;x<W-2;x+=7){
+                    int i=y*W+x;
+                    score+=Math.abs((next[i+delta]>>8&255)-(pixels[i]>>8&255)-light);
+                }
+                if(score<best){shift=delta;best=score;}
+            }
             int detail=0,amount=0;
-            for(int y=0;y<H;y++){
-                b.getPixels(row,0,W,b.getWidth()/2-W/2,138+y,W,1);
-                for(int x=0;x<W;x++){
-                    int a=pixels[y*W+x],c=row[x];
-                    if(Math.abs((a&255)-(c&255))>28 || Math.abs((a>>8&255)-(c>>8&255))>28
-                            || Math.abs((a>>16&255)-(c>>16&255))>28)return false;
-                    if(y<114 && (c>>8&255)>95){
+            boolean[] above=new boolean[W];
+            for(int y=2;y<H-2;y++){
+                boolean left=false;
+                for(int x=2;x<W-2;x++){
+                    int i=y*W+x,a=pixels[i],c=next[i+shift];
+                    boolean changed=diff(a,c,light) || diff(a>>8,c>>8,light) || diff(a>>16,c>>16,light);
+                    // Ignore isolated speckles, retain even small connected strokes.
+                    if(changed && (left || above[x]))return false;
+                    above[x]=left=changed;
+                    if(y<114 && (a>>8&255)>95){
                         if(x>100 && x<500)detail++;
                         if(x>875)amount++;
                     }
                 }
             }
             return detail>80 && amount>24;
+        }
+        private static boolean diff(int a,int c,int light){
+            return Math.abs(Math.min(255,Math.max(0,(a&255)+light))-(c&255))>40;
         }
     }
     boolean masked(Bitmap b,int length){

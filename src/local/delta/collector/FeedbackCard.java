@@ -62,7 +62,7 @@ final class FeedbackCard {
         button(row,left,first,leftPrimary,stack);
         if(right!=null)button(row,right,second,!leftPrimary,stack);
     }
-    private void button(LinearLayout row,String label,Runnable action,boolean primary,boolean stack){
+    private Button button(LinearLayout row,String label,Runnable action,boolean primary,boolean stack){
         Button b=ui.action(row,label,()->{
             if(!dialog.isShowing())return;
             dialog.dismiss();
@@ -77,6 +77,12 @@ final class FeedbackCard {
         b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         b.setTextColor(primary?ui.onAccent:ui.accent);
         ui.press(b,primary?ui.accent:ui.tint,13);
+        return b;
+    }
+    void saveAction(Runnable save){
+        ui.gap(body,17);
+        Button button=button(ui.row(body),"保存",null,true,false);
+        button.setOnClickListener(v->save.run());
     }
     private int width(){
         int w=app.getWindowManager().getCurrentWindowMetrics().getBounds().width();

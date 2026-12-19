@@ -36,7 +36,12 @@ final class HomePanel {
     }
 
     void show(LinearLayout parent){
-        LinearLayout header=desk.pageTitle(parent,"特勤处助手");
+        // Use the installed variant label so every Beta build identifies itself.
+        String label=app.getApplicationInfo().loadLabel(app.getPackageManager()).toString();
+        LinearLayout header=desk.pageTitle(parent,label);
+        TextView appTitle=(TextView)header.getChildAt(0);
+        appTitle.setMaxLines(1);
+        appTitle.setAutoSizeTextTypeUniformWithConfiguration(15,26,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         try{
             String version=app.getPackageManager().getPackageInfo(app.getPackageName(),0).versionName;
             TextView versionLabel=desk.label(header,"v"+version,13,desk.muted);
