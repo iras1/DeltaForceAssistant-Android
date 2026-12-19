@@ -211,7 +211,9 @@ public final class PlanChecks {
                     }
                 });
         checkExclusions(prefs);
-        check(!new LoginTiming(prefs).late && new LoginTiming(prefs).seconds==30);
+        check(!new LoginTiming(prefs).late && new LoginTiming(prefs).seconds==10);
+        fields.put("lead",30);
+        check(new LoginTiming(prefs).seconds==30);
         fields.put("lead",150);
         fields.put("loginLate",true);
         check(new LoginTiming(prefs).late && new LoginTiming(prefs).seconds==150);

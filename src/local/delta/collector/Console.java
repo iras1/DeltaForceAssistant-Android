@@ -261,9 +261,15 @@ final class Console extends Ui {
         LinearLayout second=new LinearLayout(app);panel.addView(second);
         action(second,"调试日志",()->{dialog.dismiss();app.feedback.show();});
         action(second,"登号时间",()->{dialog.dismiss();scheduleSettings();});
+        LinearLayout gameRow=new LinearLayout(app);panel.addView(gameRow);
+        action(gameRow,"游戏二级密码",()->{dialog.dismiss();GameSecret.show(app);});
         LinearLayout stopRow=new LinearLayout(app);panel.addView(stopRow);
         action(stopRow,app.nativeMode()?"关闭原生屏游戏":"关闭虚拟屏并停止游戏",()->{dialog.dismiss();app.closeGameNow();}).setTextColor(danger);
         Switch mute=toggle(panel,"静音",prefs.getBoolean(RoundAudio.KEY,true));
+        SpannableString caption=new SpannableString("静音　上号时自动为游戏静音，结束后恢复");
+        caption.setSpan(new android.text.style.RelativeSizeSpan(12f/14f),3,caption.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        caption.setSpan(new android.text.style.ForegroundColorSpan(muted),3,caption.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        mute.setText(caption);
         mute.setOnCheckedChangeListener((v,on)->{
             prefs.edit().putBoolean(RoundAudio.KEY,on).apply();
             app.refreshGameAudio();
@@ -478,7 +484,7 @@ final class Console extends Ui {
                     android.content.ClipboardManager clipboard=app.getSystemService(android.content.ClipboardManager.class);
                     if(clipboard==null)throw new IllegalStateException();
                     clipboard.setPrimaryClip(ClipData.newPlainText("QQ群号",qqGroup));
-                    if(android.os.Build.VERSION.SDK_INT<33)Toast.makeText(app,"群号已复制",Toast.LENGTH_SHORT).show();
+                    Toast.makeText(app,"已复制到剪贴板",Toast.LENGTH_SHORT).show();
                 }catch(RuntimeException unavailable){
                     Toast.makeText(app,"无法复制，请手动输入群号 "+qqGroup,Toast.LENGTH_LONG).show();
                 }

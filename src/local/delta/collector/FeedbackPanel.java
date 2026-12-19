@@ -201,6 +201,7 @@ final class FeedbackPanel {
             ClipboardManager manager=app.getSystemService(ClipboardManager.class);
             manager.setPrimaryClip(ClipData.newPlainText("QQ群号",GROUP));
             copied=true;
+            Toast.makeText(app,"已复制到剪贴板",Toast.LENGTH_SHORT).show();
         }catch(RuntimeException ignored){}
         Intent qq=app.getPackageManager().getLaunchIntentForPackage("com.tencent.mobileqq");
         FeedbackCard card=new FeedbackCard(ui,"copy",copied?"已复制群号"+GROUP:"群号 "+GROUP,

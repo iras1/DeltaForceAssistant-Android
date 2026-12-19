@@ -4,6 +4,7 @@ import android.os.ParcelFileDescriptor;
 import android.graphics.Bitmap;
 import local.delta.collector.IPicker;
 interface IScreen {
+    boolean fillGameEditor(boolean primary,in byte[] value) = 33;
     int gameAudio(IBinder owner,boolean enable) = 32;
     String launchPicker(in Surface target,String component,int ordinal,int expected,IPicker callback) = 29;
     void destroy() = 16777114;

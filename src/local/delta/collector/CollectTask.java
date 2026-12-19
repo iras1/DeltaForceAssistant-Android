@@ -188,6 +188,13 @@ final class CollectTask {
             checkWarehouse();
             long now=SystemClock.elapsedRealtime();
             waitReason="";
+            if(target==Target.BUY && payment!=null && payment.fresh(stamp[0],stamp[1])
+                    && verifyPayment(start+timeout)){
+                previous=null;
+                if(SystemClock.elapsedRealtime()>=start+timeout)
+                    throw new IOException("二级密码验证超时，请核对付款结果，未重复购买");
+                continue;
+            }
             boolean expectsSheet=target==Target.SHEET || target==Target.QUOTE;
             if((map.close==ImageSearch.Hit.NONE || expectsSheet) && condition.matches()){
                 accepted(step);
@@ -204,7 +211,7 @@ final class CollectTask {
                 catch(FrameChanged changed){
                     // The original order is already pending. Only observe its result
                     // within the existing deadline; never navigate or resend the quote.
-                    priceChange=()->true;
+                    payment.uncertain();
                     pendingQuote=true;
                     waitReason="画面已变化，等待核实补齐结果";
                 }
@@ -444,7 +451,7 @@ final class CollectTask {
         if(frame!=source)Diagnostics.release(frame);
         Bitmap previous=source;
         source=next;frame=null;map=null;
-        trace.track(host.nativeMode()?null:source,stamp[1],Diagnostics.enabled()?context():"");
+        trace.track(host.nativeMode() || payment!=null?null:source,stamp[1],Diagnostics.enabled()?context():"");
         trace.release(previous);
         area=measured;
         frame=host.nativeMode()?source:area.normalized(source);
@@ -649,18 +656,132 @@ final class CollectTask {
             return "报价 "+price+" 超过本站剩余预算 "+budget.left(dept);
         }
         host.progress("已确认补齐金额 "+price+" · 正在补齐材料");
+        PaymentDialog.Rows originalRows=new PaymentDialog.Rows(frame);
         begin(Send.BUY);
         tap(quote.cx,quote.cy);
+        host.paymentPrivacy(true);payment=new PendingPayment();
+        payment.rows=originalRows;payment.price=price;payment.until=lastAction+TRANSACTION_MS;
+        payment.submitted(PendingPayment.Entry.LIST,stamp[0],lastAction);
         PriceChange changes=new PriceChange(stamp[0],lastAction,TRANSACTION_MS);
-        await(Target.BUY,"补齐结果",TRANSACTION_MS,
-                ()->stationPage(dept) && map.command()==Command.START && sameRecipe(),
+        try{
+            await(Target.BUY,"补齐结果",TRANSACTION_MS,
+                ()->payment.fresh(stamp[0],stamp[1]) && stationPage(dept) && map.command()==Command.START && sameRecipe(),
                 ()->handlePriceChange(changes,dept,ranked));
-        confirm(Send.BUY);
+            confirm(Send.BUY);
+        }finally{payment=null;host.paymentPrivacy(false);}
         host.progress("材料已补齐");
         return "";
     }
+    // One order, one deadline. Only a verified result can release an uncertain payment.
+    static final class PendingPayment {
+        enum Entry { LIST, REQUOTE }
+        Entry entry=Entry.LIST;
+        private long frame,submitted;
+        private PaymentDialog previous;
+        private long previousId,previousTime;
+        private int length;
+        private boolean confirmed,verified,continued;
+        private long until,missingSince,lastCheck,checkedId;
+        private String price;
+        private PaymentDialog.Rows rows;
+        private StableQuote reopened;
+        private boolean verification,uncertain;
+        void submitted(Entry source,long id,long time){
+            if(observeOnly())throw new IllegalStateException();
+            entry=source;frame=id;submitted=time;
+        }
+        boolean fresh(long id,long time){return id>frame && time>submitted;}
+        boolean reserveVerification(){
+            if(observeOnly())return false;
+            verification=true;
+            return true;
+        }
+        void uncertain(){uncertain=true;}
+        boolean observeOnly(){return verification || uncertain;}
+    }
+    PendingPayment payment;
+
+    private boolean verifyPayment(long until)throws Exception{
+        PendingPayment p=payment;
+        if(p.uncertain || p.confirmed || guard.pending!=Send.BUY || readOnly)return false;
+        PaymentDialog hit=PaymentDialog.read(frame,this::readRegion);
+        if(hit==null){p.previous=null;return false;}
+        observed="二级密码安全验证";
+        long now=SystemClock.elapsedRealtime();
+        if(now>=until || now-stamp[1]>1500 || stamp[1]>now){p.previous=null;return true;}
+        if(p.verification && !hit.masked(frame,p.length)){p.previous=null;return true;}
+        boolean stable=hit.same(p.previous) && stamp[0]>p.previousId && stamp[1]>p.previousTime
+                && stamp[1]-p.previousTime<=1600;
+        p.previous=hit;p.previousId=stamp[0];p.previousTime=stamp[1];
+        if(!stable)return true;
+        p.previous=null;
+        if(!p.verification){
+            if(!host.hasGameSecret())throw new IOException("请在更多选项中设置游戏二级密码，核对本次补齐结果");
+            if(!p.reserveVerification())return true;
+            host.progress("正在核对游戏二级密码验证");
+            tap(hit.x-344,hit.y-240);
+            p.length=host.fillGameEditor();
+            if(p.length<=0)throw new IOException("未能确认二级密码输入，请手动核对，未重复操作");
+            p.frame=stamp[0];p.submitted=SystemClock.elapsedRealtime();
+        }else{
+            p.confirmed=true;
+            tap(hit.x,hit.y);
+            p.frame=stamp[0];p.submitted=lastAction;
+            host.progress("二级密码已确认一次，正在核对补齐结果");
+        }
+        return true;
+    }
+
+    private void continueVerifiedOrder(int dept,boolean ranked)throws Exception{
+        PendingPayment p=payment;
+        long now=SystemClock.elapsedRealtime();
+        if(!p.confirmed || p.uncertain || p.continued || now>=p.until
+                || !p.fresh(stamp[0],stamp[1]) || stamp[0]<=p.checkedId || stamp[1]<=p.lastCheck
+                || now<stamp[1] || now-stamp[1]>1500)return;
+        if(stamp[1]-p.lastCheck>1500)p.missingSince=0;
+        p.checkedId=stamp[0];p.lastCheck=stamp[1];
+        if(p.verified && PaymentDialog.read(frame,this::readRegion)!=null){
+            p.uncertain();
+            throw new IOException("再次出现二级密码验证，请核对材料，未重复操作");
+        }
+        if(p.reopened!=null){
+            if(!p.reopened.matches())return;
+            if(!p.price.equals(p.reopened.previous) || !p.rows.matches(frame)
+                    || ranked && !host.market.usable(prices))
+                throw new IOException("验证后清单或报价已变化，请核对材料，未继续付款");
+            // The exact original total is still reserved. Never reset or extend the budget.
+            if(SystemClock.elapsedRealtime()>=p.until || SystemClock.elapsedRealtime()-stamp[1]>1500)return;
+            p.continued=true;
+            tap(p.reopened.cx,p.reopened.cy);
+            p.frame=stamp[0];p.submitted=lastAction;
+            host.progress("验证后已核对原清单，等待补齐结果");
+            return;
+        }
+        int x=430+middle();
+        String notice=readRegion("verify.notice",x,167,420,30,0);
+        String purchase=readRegion("verify.purchase",x,195,420,30,0);
+        if(purchase.contains("购买成功") || notice.contains("购买成功")){p.uncertain();return;}
+        if(notice.contains("验证失败") || notice.contains("密码错误")){p.uncertain();return;}
+        if(notice.contains("二级密码验证成功"))p.verified=true;
+        if(!p.verified || !stationPage(dept) || map.command()!=Command.REFILL || !sameRecipe(false)){
+            p.missingSince=0;return;
+        }
+        if(p.missingSince==0)p.missingSince=stamp[1];
+        if(stamp[1]-p.missingSince<2200 || SystemClock.elapsedRealtime()>=p.until
+                || SystemClock.elapsedRealtime()-stamp[1]>1500)return;
+        p.reopened=new StableQuote();
+        anchoredTap(1110,662+map.actionOffset(),map.right(),true);
+        p.frame=stamp[0];p.submitted=lastAction;
+        host.progress("二级密码验证成功，仍缺材料，正在重新核对清单");
+    }
+
     private boolean handlePriceChange(PriceChange changes,int dept,boolean ranked)throws Exception{
         if(guard.pending!=Send.BUY || readOnly)return false;
+        if(payment.observeOnly()){
+            continueVerifiedOrder(dept,ranked);
+            waitReason="付款结果待核验，已避免重复操作";
+            return true;
+        }
         PriceChange.Offer offer=PriceChange.read(frame,map.close,this::readRegion);
         boolean send=changes.ready(offer,stamp[0],stamp[1],SystemClock.elapsedRealtime());
         if(offer==null)return false;
@@ -671,6 +792,7 @@ final class CollectTask {
         if(ranked && !host.market.usable(prices))throw new IOException("行情已变化，未确认变价，请核对已购材料");
         // The budget is checked once, on the original full shopping list.
         tap(offer.x,offer.y);
+        payment.submitted(PendingPayment.Entry.REQUOTE,stamp[0],lastAction);
         host.progress("价格变动 · 已确认购买，等待补齐结果");
         return true;
     }

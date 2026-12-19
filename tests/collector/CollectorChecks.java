@@ -141,6 +141,9 @@ class LineReader {
 }
 class Main {
     int hiddenFrames,refused;boolean obscure,blocked;
+    void paymentPrivacy(boolean active){}
+    boolean hasGameSecret(){return false;}
+    int fillGameEditor(){throw new AssertionError("unexpected editor");}
     boolean nativeMode(){return false;}
     static final String[] DEPT=FlowRecovery.STATIONS;
     String activePackage="game";

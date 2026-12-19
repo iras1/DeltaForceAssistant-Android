@@ -35,7 +35,6 @@ final class GameAudio {
                 token.linkToDeath(listener,0);
                 owner=token;death=listener;players=source;gain=new GameGain(uid);
             }
-            if(gain.manual())return GameGain.WAIT;
             int result=gain.poll(players.read());
             failures=0;
             return result;
@@ -52,7 +51,7 @@ final class GameAudio {
         try{
             owner.unlinkToDeath(death,0);
         }catch(RuntimeException ignored){}
-        try{return gain.restore(players.read());}
+        try{return gain.restore(players::read);}
         catch(Exception | LinkageError unavailable){return -1;}
         finally{owner=null;death=null;players=null;gain=null;failures=0;}
     }
@@ -62,6 +61,7 @@ final class GameAudio {
         final Object audio;
         final Method read,client,id,state,muted,proxy,set;
         final int clientVolume,started;
+        final GameCurve curve;
         Players(int uid)throws Exception{
             this.uid=uid;
             IBinder binder=(IBinder)Class.forName("android.os.ServiceManager").getMethod("getService",String.class)
@@ -79,6 +79,7 @@ final class GameAudio {
             clientVolume=type.getField("MUTED_BY_CLIENT_VOLUME").getInt(null);
             proxy=type.getMethod("getPlayerProxy");
             set=proxy.getReturnType().getMethod("setVolume",float.class);
+            curve=GameCurve.available(proxy.getReturnType());
         }
         List<GameGain.Track> read()throws Exception{
             List<?> configs=(List<?>)read.invoke(audio);
@@ -91,11 +92,15 @@ final class GameAudio {
                 int player=(Integer)id.invoke(c);
                 if(player<=0)throw new SecurityException("anonymous player");
                 boolean playing=(Integer)state.invoke(c)==started;
+                int flags=(Integer)muted.invoke(c);
                 result.add(new GameGain.Track(){
                     public int uid(){return actual;}
                     public int id(){return player;}
                     public boolean started(){return playing;}
-                    public boolean silent()throws Exception{return ((Integer)muted.invoke(c)&clientVolume)!=0;}
+                    public boolean silent(){return (flags&clientVolume)!=0;}
+                    public boolean shaped(){return curve!=null && (flags&curve.mutedBit)!=0;}
+                    public boolean shape()throws Exception{return curve!=null && curve.attach(c,proxy.invoke(c));}
+                    public void removeShape()throws Exception{curve.remove(proxy.invoke(c));}
                     public void gain(float value)throws Exception{
                         Object target=proxy.invoke(c);
                         if(target==null)throw new SecurityException("no player proxy");

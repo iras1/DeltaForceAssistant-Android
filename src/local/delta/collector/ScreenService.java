@@ -453,6 +453,16 @@ public class ScreenService extends IScreen.Stub {
             return "";
         }catch(Exception error){return "系统未解除锁屏";}
     }
+    @Override public synchronized boolean fillGameEditor(boolean primary,byte[] value){
+        if(value==null)return false;
+        try(SystemPicker picker=new SystemPicker()){
+            if(!ownClient() || value.length==0 || (primary?foreground==null:display==null))return false;
+            long identity=android.os.Binder.clearCallingIdentity();
+            try{return picker.fillEditor(primary?0:display.getDisplay().getDisplayId(),value);}
+            finally{android.os.Binder.restoreCallingIdentity(identity);}
+        }catch(Exception unavailable){return false;}
+        finally{java.util.Arrays.fill(value,(byte)0);}
+    }
     private volatile boolean cancelledUnlock;
     private boolean ownClient() {
         try{return android.os.Binder.getCallingUid()==context.getPackageManager().getPackageUid("local.delta.collector",0);}

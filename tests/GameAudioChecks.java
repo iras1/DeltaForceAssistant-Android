@@ -21,22 +21,35 @@ public final class GameAudioChecks {
         AudioPlaybackConfiguration other=add(20000,3,1),secondary=add(clone,4,1);
         check(audio.tick(c,token,"0")==0 && secondary.writes==0 && other.writes==0);
         AudioPlaybackConfiguration main=add(game,5,1),silent=add(game,6,0);
-        check(audio.tick(c,token,"0")==2 && main.volume==0 && silent.writes==0);
+        check(audio.tick(c,token,"0")==GameGain.PENDING && main.volume==0 && silent.writes==0);
         check(audio.tick(c,token,"0")==1);
         AudioPlaybackConfiguration next=add(game,7,1);
-        check(audio.tick(c,token,"0")==1 && next.volume==0 && main.writes==1);
+        check(audio.tick(c,token,"0")==GameGain.PENDING && next.volume==0 && main.writes==1);
         check(audio.tick(c,token,"0")==1);
         main.volume=.35f;
-        check(audio.tick(c,token,"0")==1 && main.volume==.35f);
+        check(audio.tick(c,token,"0")==GameGain.PENDING && main.volume==0 && main.writes==2);
+        check(audio.tick(c,token,"0")==1);
+        main.volume=.35f;
+        check(audio.tick(c,token,"0")==-1 && main.writes==2);
         check(audio.stop(token)==1 && next.volume==1 && silent.volume==0 && main.volume==.35f);
         check(audio.stop(token)==0 && other.writes==0 && secondary.writes==0);
-        check(audio.tick(c,token,"999")==0 && secondary.volume==0);
+        check(audio.tick(c,token,"999")==GameGain.PENDING && secondary.volume==0);
         check(audio.tick(c,token,"999")==1 && main.volume==.35f);
         check(audio.stop(new Binder())==0 && secondary.volume==0);
         token.die();check(secondary.volume==1 && silent.writes==0);
         tracks.clear();token=new Binder();
+        AudioPlaybackConfiguration quiet=add(game,12,0);
+        check(audio.tick(c,token,"0")==2 && quiet.writes==0);
+        quiet.volume=1;
+        check(audio.tick(c,token,"0")==GameGain.PENDING && quiet.volume==0);
+        check(audio.tick(c,token,"0")==1);
+        AudioPlaybackConfiguration late=add(game,13,1);
+        quiet.volume=1;
+        check(audio.tick(c,token,"0")==GameGain.PENDING && late.volume==0 && quiet.volume==0);
+        check(audio.stop(token)==2 && late.volume==1 && quiet.volume==1);
+        tracks.clear();
         AudioPlaybackConfiguration bad=add(game,8,1);bad.ignore=true;
-        for(int i=0;i<3;i++)check(audio.tick(c,token,"0")==0);
+        for(int i=0;i<3;i++)check(audio.tick(c,token,"0")==GameGain.PENDING);
         check(audio.tick(c,token,"0")==-1);
         check(audio.stop(token)==0 && bad.writes==1);
         tracks.clear();AudioPlaybackConfiguration paused=add(game,9,1);paused.state=3;
@@ -49,14 +62,62 @@ public final class GameAudioChecks {
         check(audio.tick(c,token,"0")==-1);audio.stop(token);
         tracks.clear();c.pm.shared=true;
         check(audio.tick(c,token,"0")==-1);c.pm.shared=false;
+        // Mixed OpenSL/AAudio, a pre-existing system fade and a short empty read.
+        tracks.clear();
+        AudioPlaybackConfiguration music=add(game,14,.34f),voice=add(game,15,1),faded=add(game,16,1);
+        music.kind=1;faded.kind=1;faded.curveId=17;
+        check(audio.tick(c,token,"0")==GameGain.PENDING);
+        check(music.curveId!=0 && music.writes==0 && voice.volume==0 && voice.applies==0);
+        check(audio.tick(c,token,"0")==1);
+        tracks.remove(music);
+        check(audio.tick(c,token,"0")==1);
+        music.volume=.68f;tracks.add(music);
+        check(audio.tick(c,token,"0")==1 && music.applies==1);
+        music.failRemove=true;
+        check(audio.stop(token)==2 && music.removes==2 && music.curveId==0 && music.volume==.68f);
+        check(faded.curveId==17 && faded.removes==0 && faded.writes==0);
+        tracks.clear();
+        AudioPlaybackConfiguration ignored=add(game,17,1);
+        ignored.kind=1;ignored.skipCurve=true;
+        check(audio.tick(c,token,"0")==GameGain.PENDING && ignored.writes==0);
+        check(audio.tick(c,token,"0")==GameGain.PENDING && ignored.volume==0);
+        check(audio.tick(c,token,"0")==1);
+        check(audio.stop(token)==1 && ignored.volume==1 && ignored.removes==1);
+        tracks.clear();
+        AudioPlaybackConfiguration quick=add(game,18,.6f);quick.kind=1;
+        check(audio.tick(c,token,"0")==GameGain.PENDING && quick.curveId!=0);
+        token.die();check(quick.curveId==0 && quick.volume==.6f);
+        token=new Binder();
+        tracks.clear();
+        AudioPlaybackConfiguration transientTrack=add(game,19,1);
+        check(audio.tick(c,token,"0")==GameGain.PENDING);
+        IAudioService.missingReads=1;
+        check(audio.stop(token)==1 && transientTrack.volume==1);
+        check(audio.tick(c,token,"0")==GameGain.PENDING);
+        IAudioService.failedReads=1;
+        check(audio.stop(token)==1 && transientTrack.volume==1);
+        check(audio.tick(c,token,"0")==GameGain.PENDING);
+        transientTrack.volume=.41f;
+        check(audio.stop(token)==0 && transientTrack.volume==.41f);
+        check(audio.tick(c,token,"0")==GameGain.PENDING);
+        transientTrack.ignore=true;
+        check(audio.stop(token)==-1);
+        tracks.clear();
         Main app=new Main();RoundSound client=new RoundSound(app);
         try{
             IScreen s=new IScreen();
             client.start(s);app.timer.next();
-            check(app.binds==0 && app.timer.delayed!=null);
+            check(app.binds==0 && app.timer.delayed!=null && app.timer.delay==450);
+            AudioManager.AudioPlaybackCallback callback=app.manager.callback;
+            callback.onPlaybackConfigChanged(tracks);
+            check(app.timer.delay==35);
+            s.code=GameGain.PENDING;app.timer.delayed.run();app.timer.next();
+            check(app.timer.delay==140);
             s.code=1;app.timer.delayed.run();app.timer.next();
-            check(app.binds==0 && Toast.last.contains("单独"));
+            check(app.binds==0 && Toast.last.contains("单独") && app.timer.delay==1500);
             client.stop();app.timer.next();
+            callback.onPlaybackConfigChanged(tracks);
+            check(app.manager.callback==null);
             check(s.stops==1 && Toast.last.contains("解除") && app.timer.delayed==null);
             s.code=-1;client.start(s);client.stop();app.timer.next();
             check(app.binds==0);
@@ -64,6 +125,12 @@ public final class GameAudioChecks {
             client.start(s);check(app.binds==1);
             client.stop();check(app.unbinds==1);
             s.binder.alive=false;client.start(s);app.timer.next();check(app.binds==1);
+            check(app.manager.callback==null);
+            client.stop();
+            s.dead=true;client.start(s);app.timer.next();
+            check(app.manager.callback==null && app.timer.delayed==null);
+            s.dead=false;s.binder.alive=true;s.code=0;app.manager=null;
+            client.start(s);app.timer.next();check(app.timer.delay==450);
         }finally{client.destroy();}
         System.out.println("PASS "+checks+" game audio checks");
     }
@@ -96,21 +163,42 @@ class ServiceManager {public static IBinder getService(String name){return new B
 class IAudioService {
     static List<AudioPlaybackConfiguration> live=new ArrayList<>();
     public static class Stub {public static IAudioService asInterface(IBinder b){return new IAudioService();}}
-    public List<?> getActivePlaybackConfigurations(){return live;}
+    static int missingReads,failedReads;
+    public List<?> getActivePlaybackConfigurations(){
+        if(failedReads>0){failedReads--;throw new IllegalStateException();}
+        if(missingReads>0){missingReads--;return Collections.emptyList();}
+        return live;
+    }
 }
 class AudioPlaybackConfiguration {
     public static final int PLAYER_STATE_STARTED=2,MUTED_BY_CLIENT_VOLUME=16;
-    int state=2,id,uid,writes;float volume;
+    public static final int PLAYER_TYPE_AAUDIO=13,MUTED_BY_VOLUME_SHAPER=32;
+    int state=2,id,uid,writes,kind=13,curveId,applies,removes;
+    boolean skipCurve,failRemove;
+    public int getPlayerType(){return kind;}
+    public void applyVolumeShaper(VolumeShaper.Configuration config,VolumeShaper.Operation op){
+        if(op==VolumeShaper.Operation.PLAY){
+            applies++;
+            if(!skipCurve)curveId=config.id;
+        }else{
+            removes++;
+            if(failRemove){failRemove=false;throw new IllegalStateException();}
+            if(config.id==curveId)curveId=0;
+        }
+    }
+    float volume;
     boolean ignore,missing;
     public int getClientUid(){return uid;}
     public int getPlayerInterfaceId(){return id;}
     public int getPlayerState(){return state;}
-    public int getMutedBy(){return volume==0?16:0;}
+    public int getMutedBy(){return (volume==0?16:0)|(curveId==0?0:32);}
     public AudioPlaybackConfiguration getPlayerProxy(){return missing?null:this;}
     public void setVolume(float v){writes++;if(!ignore)volume=v;}
 }
 class Main extends Context {
     int binds,unbinds;
+    AudioManager manager=new AudioManager();
+    AudioManager getSystemService(Class<?> type){return manager;}
     final TimerQueue timer=new TimerQueue();
     boolean bindService(Intent i,ServiceConnection c,int flags){binds++;return true;}
     void unbindService(ServiceConnection c){unbinds++;}
@@ -119,9 +207,9 @@ class Main extends Context {
 }
 class TimerQueue {
     BlockingQueue<Runnable> q=new LinkedBlockingQueue<>();
-    Runnable delayed;
+    Runnable delayed;long delay;
     void post(Runnable r){q.add(r);}
-    void postDelayed(Runnable r,long t){delayed=r;}
+    void postDelayed(Runnable r,long t){delayed=r;delay=t;}
     void removeCallbacks(Runnable r){if(delayed==r)delayed=null;}
     void next()throws Exception{Runnable r=q.poll(3,TimeUnit.SECONDS);if(r==null)throw new AssertionError("no callback");r.run();}
 }
@@ -136,11 +224,41 @@ class Toast{
 }
 class DeadObjectException extends Exception {}
 class IScreen{
-    volatile int code,stops;
+    volatile int code,stops;boolean dead;
     Binder binder=new Binder();
     IBinder asBinder(){return binder;}
     int gameAudio(IBinder token,boolean enable)throws Exception{
+        if(dead && enable)throw new DeadObjectException();
         if(enable)return code;
         stops++;return code==1?1:0;
     }
+}
+class VolumeShaper {
+    static class Configuration {
+        int id;
+        public Configuration(int id){this.id=id;}
+        static class Builder {
+            int id;
+            public Builder setId(int i){id=i;return this;}
+            Builder setDuration(long ms){return this;}
+            Builder setCurve(float[] x,float[] y){return this;}
+            Configuration build(){return new Configuration(id);}
+        }
+    }
+    static class Operation {
+        static final Operation PLAY=new Operation();
+        public static class Builder {
+            public Builder(){}
+            public Builder terminate(){return this;}
+            public Operation build(){return new Operation();}
+        }
+    }
+}
+class AudioManager {
+    abstract static class AudioPlaybackCallback {
+        public abstract void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> items);
+    }
+    AudioPlaybackCallback callback;
+    void registerAudioPlaybackCallback(AudioPlaybackCallback c,TimerQueue timer){callback=c;}
+    void unregisterAudioPlaybackCallback(AudioPlaybackCallback c){if(c==callback)callback=null;}
 }

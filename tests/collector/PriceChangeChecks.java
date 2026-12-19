@@ -18,8 +18,23 @@ final class PriceChangeChecks {
             return 0xff1c2128;
         }
     }
+    private static final class Verification extends Bitmap {
+        final int length;
+        Verification(int length){super("VERIFY");this.length=length;}
+        @Override public int getPixel(int x,int y){
+            if(x>=781 && x<=821 && y>=566 && y<=584)return 0xff00dd99;
+            if(x>=340 && x<=595 && y>=370 && y<=380)return 0xffffc020;
+            if(x>=351 && x<351+length*12 && (x-351)%12<6 && y>=330 && y<=338)return 0xffeeeeee;
+            return 0xff202020;
+        }
+    }
     private static final class Text extends LineReader {
         @Override String read(Bitmap b,int x,int y,int w,int h){
+            Shop shop=(Shop)Main.active;
+            if(shop.confirmations>0 && x==430 && y==167 && b.page.equals("REFILL"))
+                return shop.kind.contains("Failed")?"二级密码验证失败":"二级密码验证成功";
+            if(shop.confirmations>0 && x==430 && y==195 && shop.kind.contains("Bought"))return "购买成功";
+            if(b instanceof Verification)return y==274?"当前账号已开启二级密码验证":y==559?"确定":"";
             if(!(b instanceof Dialog))return super.read(b,x,y,w,h);
             String kind=((Dialog)b).kind;
             if(y>=565 && y<605)throw new AssertionError("second budget OCR");
@@ -39,8 +54,45 @@ final class PriceChangeChecks {
             this.kind=kind;
             if(kind.equals("unlimited"))fields.put("budgetLimited",false);
         }
+        CollectTask task;
+        boolean reserved;
+        int editors,confirmations,fieldsTapped,waiting;
+        @Override boolean hasGameSecret(){return !kind.contains("Missing");}
+        @Override int fillGameEditor(){check(++editors==1 && fieldsTapped==1,kind);return 4;}
+        @Override boolean nativeMode(){return kind.endsWith("Native");}
         @Override Bitmap taskFrame(long[] stamp)throws Exception{
+            if(page.equals("VERIFY")){
+                stamp[0]=++frame;stamp[1]=SystemClock.now;
+                if(kind.contains("Frozen"))stamp[0]=99;
+                return new Verification(editors==0?0:kind.contains("Mismatch")?2:4);
+            }
+            if(page.equals("SHEET") && kind.contains("Resume")){
+                super.taskFrame(stamp);
+                return new Bitmap("SHEET"){
+                    @Override public int getPixel(int x,int y){
+                        if(y>=175 && y<204 && x>=1050 && x<1090)return 0xffffffff;
+                        if(x==220 && y==200 && paid==1 && kind.contains("Changed"))return 0xff000000;
+                        return super.getPixel(x,y);
+                    }
+                };
+            }
+            if(page.equals("REFILL") && confirmations>0){
+                if(kind.contains("Delayed") && ++waiting>=5)page="START";
+                Bitmap b=super.taskFrame(stamp);
+                if(kind.contains("Old"))stamp[1]-=3500;
+                return b;
+            }
             if(!page.equals("REQUOTE"))return super.taskFrame(stamp);
+            if(kind.startsWith("verify") && (kind.contains("List") || clicks.size()==1)){
+                CollectTask.PendingPayment order=task.payment;
+                check(order.entry.name().equals(clicks.isEmpty()?"LIST":"REQUOTE"),"entry");
+                check(order.reserveVerification()!=reserved,"one verification");
+                reserved=true;
+                if(kind.contains("Success") && dialogFrames>8){
+                    page="START";
+                    return super.taskFrame(stamp);
+                }
+            }
             if(++dialogFrames>120)throw new AssertionError("deadline extended");
             stamp[0]=kind.equals("frozen")?frame+1:++frame;
             stamp[1]=SystemClock.now-(kind.equals("old")?2500:0);
@@ -50,12 +102,18 @@ final class PriceChangeChecks {
             return new Dialog(kind);
         }
         @Override void taskTap(int x,int y)throws CollectTask.FrameChanged{
+            if(page.equals("VERIFY")){
+                if(x==457 && y==335){fieldsTapped++;return;}
+                check(x==801 && y==575 && ++confirmations==1 && editors==1,kind);
+                if(kind.contains("Resume"))page="REFILL";else if(kind.contains("Success"))page="START";
+                return;
+            }
             if(page.equals("REQUOTE")){
                 if(x!=640 || y!=585 || submitted<0 || SystemClock.now-submitted>=30000)
                     throw new AssertionError("unexpected payment "+kind);
-                clicks.add(SystemClock.now);
+                clicks.add(SystemClock.now);if(kind.startsWith("auth")){page="VERIFY";return;}
                 if(kind.equals("focus"))throw new CollectTask.FrameChanged();
-                if(kind.equals("stuck"))return;
+                if(kind.equals("stuck") || kind.startsWith("verify"))return;
                 if(kind.equals("again") && clicks.size()<3)return;
                 page=kind.equals("wrong")?"WRONGAFTER":"START";
                 return;
@@ -63,22 +121,38 @@ final class PriceChangeChecks {
             boolean pay=page.equals("SHEET");
             super.taskTap(x,y);
             if(kind.equals("before") && page.equals("SHEET"))page="REQUOTE";
-            if(pay){submitted=SystemClock.now;page="REQUOTE";}
+            if(pay && paid==2){
+                if(kind.contains("Again"))page="VERIFY";
+                return;
+            }
+            if(pay && !kind.startsWith("direct")){submitted=SystemClock.now;page=kind.startsWith("authList")?"VERIFY":"REQUOTE";}
         }
     }
     private static void replay(String kind,int dept)throws Exception{
         Bitmap.off=dept*32;
         Shop shop=new Shop(kind,dept);
-        String result=new CollectTask(shop,new Text(),new TaskTrace()).run(false,false);
+        shop.task=new CollectTask(shop,new Text(),new TaskTrace());
+        String result=shop.task.run(false,false);
         String label=kind+"/"+dept+" "+shop.clicks+" "+result;
-        boolean done=kind.matches("once|again|unlimited");
-        check(shop.paid==(kind.equals("before")?0:1) && shop.closed==0,label);
+        boolean done=kind.matches("once|again|unlimited|direct.*|verify.*Success.*|auth.*Success.*");
+        boolean resumed=kind.contains("ResumeSuccess") || kind.contains("ResumeAgain");
+        check(shop.paid==(kind.equals("before")?0:resumed?2:1) && shop.closed==0,label);
         check(shop.orders==(done?1:0) && Production.confirmed==shop.orders,label);
         // Existing recovery rescans a different recipe without claiming a successful fill.
         if(kind.equals("wrong"))check(!shop.steps.contains("材料已补齐") && shop.opens==1,label);
         else check(done!=result.startsWith("已暂停"),label);
         int n=shop.clicks.size();
-        if(kind.equals("stuck"))check(n>1 && n<=19 && result.contains("超时"),label);
+        if(kind.startsWith("auth")){
+            check(n==(kind.startsWith("authList")?0:1),label);
+            check(shop.editors==(kind.contains("Missing")||kind.contains("Frozen")?0:1),label);
+            check(shop.confirmations==(done||kind.contains("Stuck")||kind.contains("Resume")?1:0),label);
+        }
+        else if(kind.startsWith("verify")){
+            check(shop.reserved && n==(kind.contains("List")?0:1),label);
+            check(shop.task.payment==null && (done || result.contains("超时")),label);
+        }
+        else if(kind.startsWith("direct"))check(n==0,label);
+        else if(kind.equals("stuck"))check(n>1 && n<=19 && result.contains("超时"),label);
         else check(n==(kind.equals("again")?3:done || kind.matches("wrong|focus")?1:0),label);
         for(int i=1;i<n;i++)check(shop.clicks.get(i)-shop.clicks.get(i-1)>=1600,label);
     }
@@ -86,6 +160,17 @@ final class PriceChangeChecks {
         for(int dept=0;dept<4;dept++)for(String kind:new String[]{"once","again","unlimited","stuck",
                 "before","noRed","noTitle","badText","disabled","frozen","old","flash","interrupted","wrong","focus"})
             replay(kind,dept);
+        for(int dept=0;dept<4;dept++)for(String mode:new String[]{"","Native"})
+            for(String kind:new String[]{"direct","verifyList","verifyChange","verifyListSuccess","verifyChangeSuccess"})
+                replay(kind+mode,dept);
+        for(String mode:new String[]{"","Native"})for(String entry:new String[]{"List","Change"})
+            for(String outcome:new String[]{"Success","Missing","Frozen","Mismatch","Stuck","ResumeSuccess","ResumeChanged","ResumeOld","ResumeDelayedSuccess","ResumeFailed","ResumeAgain","ResumeBought"})
+                replay("auth"+entry+outcome+mode,0);
+        CollectTask.PendingPayment payment=new CollectTask.PendingPayment();
+        payment.submitted(CollectTask.PendingPayment.Entry.LIST,1,500);
+        check(!payment.fresh(1,600) && !payment.fresh(2,500) && payment.fresh(2,600),"fresh result");
+        payment.uncertain();
+        check(payment.observeOnly() && !payment.reserveVerification(),"unknown result");
         PriceChange gate=new PriceChange(1,1000,30000);
         PriceChange.Offer a=new PriceChange.Offer(640,585),b=new PriceChange.Offer(651,585);
         check(!gate.ready(a,2,1100,1100),"first");
@@ -97,6 +182,6 @@ final class PriceChangeChecks {
         check(!gate.ready(null,8,3950,3950) && !gate.ready(b,9,4100,4100),"disappeared");
         check(!gate.ready(b,10,30900,30900) && !gate.ready(b,11,31000,31000),"deadline");
         Bitmap.off=0;
-        System.out.println("PASS 60 price-change replays, "+count+" assertions");
+        System.out.println("PASS 60 price-change + 40 payment + 48 editor replays, "+count+" assertions");
     }
 }

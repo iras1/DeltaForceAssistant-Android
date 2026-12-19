@@ -1166,7 +1166,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                 throw new IOException("原生屏不可用，已停止。"+NativeScreen.reason(info[0]));
             }
             nativeToken=info[0];
-            Diagnostics.frame(activePackage,next,info,true);
+            if(privatePayment.get()==null)Diagnostics.frame(activePackage,next,info,true);
             return next;
         }
         long started=SystemClock.elapsedRealtime();
@@ -1178,7 +1178,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             Bitmap frame=waitForFrame(stamp,early);
             if(early && frame==null)throw new StartupGap();
             if(frame!=null){
-                Diagnostics.frame(activePackage,frame,stamp,false);
+                if(privatePayment.get()==null)Diagnostics.frame(activePackage,frame,stamp,false);
                 if(SystemClock.elapsedRealtime()-started>=2000)progress("已获取游戏画面 · 继续识别");
                 return frame;
             }
@@ -1215,6 +1215,31 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             Thread.sleep(200);
         }
         return null;
+    }
+    private final ThreadLocal<Boolean> privatePayment=new ThreadLocal<>();
+    void paymentPrivacy(boolean active){
+        if(active)privatePayment.set(true);else privatePayment.remove();
+    }
+    boolean hasGameSecret(){
+        return getSharedPreferences("secondary_game",0).contains("sealed");
+    }
+    int fillGameEditor()throws Exception{
+        TaskRun run=workerTask.get();
+        IScreen remote=service;
+        if(run==null || remote==null)return 0;
+        requireRoundService(run.roundService,remote);
+        byte[] data;
+        try{data=GameSecret.read(getSharedPreferences("secondary_game",0));}
+        catch(Exception invalid){return 0;}
+        try{
+            java.nio.CharBuffer decoded=java.nio.charset.StandardCharsets.UTF_8.decode(java.nio.ByteBuffer.wrap(data));
+            int size=decoded.remaining();
+            if(decoded.hasArray())java.util.Arrays.fill(decoded.array(),(char)0);
+            checkTaskCancellation();
+            boolean ok=remote.fillGameEditor(nativeMode(),data);
+            requireRoundService(run.roundService,remote);
+            return ok?size:0;
+        }finally{java.util.Arrays.fill(data,(byte)0);}
     }
     void taskTap(int x,int y) throws Exception {
         TaskRun run=workerTask.get();

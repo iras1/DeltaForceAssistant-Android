@@ -27,6 +27,10 @@ final class SystemPicker implements AutoCloseable {
         if(automation!=null)try{UiAutomation.class.getMethod("disconnect").invoke(automation);}catch(Exception ignored){}
         thread.quitSafely();
     }
+    boolean fillEditor(int display,byte[] value)throws Exception{
+        connect();
+        return new PasswordEditor().fill(automation,display,value);
+    }
     static Matcher focus(String id){
         try{
             String dump=ScreenService.command("/system/bin/dumpsys","-t","1","window","displays");

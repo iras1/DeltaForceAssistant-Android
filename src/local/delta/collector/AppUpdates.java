@@ -142,8 +142,10 @@ final class AppUpdates {
         catch(Exception e){copy(link);}
     }
     private void copy(String link){
-        app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("GitHub",link));
-        toast("已复制链接");
+        try{
+            app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("GitHub",link));
+        }catch(RuntimeException unavailable){toast("复制失败，请重试");return;}
+        toast("已复制到剪贴板");
     }
     private void show(Result r,boolean manual){
         pending=!visible() && (manual || r.code>0);

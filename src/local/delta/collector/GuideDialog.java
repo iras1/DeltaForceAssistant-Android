@@ -159,8 +159,7 @@ final class GuideDialog extends Dialog {
                 ClipboardManager clipboard=app.getSystemService(ClipboardManager.class);
                 if(clipboard==null)throw new IllegalStateException();
                 clipboard.setPrimaryClip(ClipData.newPlainText(label,value));
-                if(Build.VERSION.SDK_INT<33)
-                    Toast.makeText(app,label+"已复制",Toast.LENGTH_SHORT).show();
+                Toast.makeText(app,"已复制到剪贴板",Toast.LENGTH_SHORT).show();
             }catch(RuntimeException unavailable){
                 Toast.makeText(app,"复制失败，请手动输入",Toast.LENGTH_SHORT).show();
             }
