@@ -222,7 +222,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         if(entry.contains("|")){
             GameChoice old=GameChoice.parse(entry);
             android.content.SharedPreferences.Editor migration=getPreferences(0).edit()
-                    .putString("previousGameEntry",entry).putBoolean("visualPicker",true);
+                    .putString("previousGameEntry",entry);
             entry=AppProfile.base(entry);
             migration.putString("entry",entry).putInt("pickerCount",old.count>1?old.count:-1)
                     .putInt("pickerOrdinal",old.count>1?old.selected:0)
@@ -1796,7 +1796,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         });
     }
     private boolean usePicker(String name){
-        return GuidePolicy.GAME.equals(name)&&getPreferences(0).getBoolean("visualPicker",true);
+        return GuidePolicy.GAME.equals(name)&&getPreferences(0).getBoolean("visualPicker",false);
     }
     private String launchPicker(IScreen remote,String component,GameFrames frames)throws Exception{
         int index=getPreferences(0).getInt("pickerOrdinal",0);

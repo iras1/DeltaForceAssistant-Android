@@ -95,7 +95,7 @@ final class HomePanel {
         modeRow=desk.row(controller);
         TextView modeTitle=desk.strong(modeRow,"兼容模式",14,desk.ink);
         modeTitle.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1f));
-        compatibility=desk.toggle(modeRow,"",choice.getBoolean("visualPicker",true));
+        compatibility=desk.toggle(modeRow,"",choice.getBoolean("visualPicker",false));
         compatibility.setLayoutParams(new LinearLayout.LayoutParams(-2,desk.d(44)));
         compatibility.setContentDescription("兼容模式");
         modeRow.setOnClickListener(v->{if(compatibility.isEnabled())compatibility.toggle();});
@@ -223,7 +223,7 @@ final class HomePanel {
         String entry=app.entry==null?"":app.entry;
         boolean editable=app.canChangeEntry();
         boolean game=entry.startsWith(GuidePolicy.GAME+"/");
-        boolean byOrder=game && desk.prefs.getBoolean("visualPicker",true);
+        boolean byOrder=game && desk.prefs.getBoolean("visualPicker",false);
         modeRow.setVisibility(game?View.VISIBLE:View.GONE);
         compatibility.setEnabled(editable);
         updatingMode=true;
