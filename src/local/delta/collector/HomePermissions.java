@@ -25,65 +25,102 @@ final class HomePermissions {
 
     private final Main app;
     private final Console desk;
-    private boolean expanded=true;
+    private final PermissionOptions options;
+    private LinearLayout details;
+    private boolean expanded;
+    private static final boolean MI=AutoStartTargets.xiaomi(Build.MANUFACTURER,Build.BRAND);
+    private static final int EXTRA=HelperSetup.BACKGROUND|(MI?HelperSetup.VENDOR:0);
+    private int generation,verified,connectionId;
+    private IScreen checked;
     private boolean configuring;
+    private Button autoState,popupState;
     private TextView result;
     private String status="";
     private Button toggle;
-    private TextView overlay, battery, notifications, alarms, accessibility;
+    private Button overlay, battery, notifications, alarms, accessibility;
 
     HomePermissions(Main app, Console desk) {
         this.app = app;
         this.desk = desk;
+        options=new PermissionOptions(desk.prefs);
+    }
+
+    void showAccessibility(LinearLayout parent) {
+        accessibility=setting(parent,"无障碍辅助","自动亮屏不稳定时可尝试开启，此服务不读取屏幕内容，也不执行手势。",
+                ()->openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
     }
 
     void show(LinearLayout parent) {
         LinearLayout toggleRow = new LinearLayout(app);
         parent.addView(toggleRow, -1, -2);
-        LinearLayout details = desk.column();
+        details = desk.column();
+        expanded=options.expanded();
         toggle = desk.action(toggleRow, expandLabel(), () -> {
-            expanded = !expanded;
-            details.setVisibility(expanded ? View.VISIBLE : View.GONE);
-            styleToggle();
-            refresh();
+            options.setExpanded(!expanded);
+            renderExpansion();
         });
         styleToggle();
         parent.addView(details, -1, -2);
         details.setVisibility(expanded ? View.VISIBLE : View.GONE);
 
         android.widget.Switch automatic=desk.toggle(details,"授权后自动配置其他权限",
-                desk.prefs.getBoolean(HelperSetup.ENABLED,true));
-        automatic.setOnCheckedChangeListener((view,on)->desk.prefs.edit().putBoolean(HelperSetup.ENABLED,on).apply());
-        desk.label(details,"授权或首次加载时，尝试配置悬浮窗、电池优化、通知和精确闹钟。",12,desk.muted);
+                options.automatic());
+        automatic.setOnCheckedChangeListener((view,on)->{
+            options.setAutomatic(on);
+            if(app.service!=null)connected(app.service);
+            else {
+                status="";
+                showResult();
+                if(on)loadIfAuthorized();
+            }
+        });
+        hint(details,"开启后，助手会在获得 Shizuku 或 Root 授权并连接服务后，尝试配置下列权限和后台运行权限。无障碍辅助需手动开启。关闭开关不会撤销已有授权。");
         result=desk.label(details,"",12,desk.accent);
         showResult();
         desk.gap(details,5);
-        overlay = setting(details, "悬浮窗设置",
+        overlay = setting(details, "悬浮窗","在部分使用情况提供悬浮窗口",
                 () -> openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri())));
-        battery = setting(details, "电池设置", this::showBatterySettings);
-        notifications = setting(details, "通知权限", this::showNotificationSettings);
-        if (Build.VERSION.SDK_INT >= 31) {
-            alarms = setting(details, "闹钟设置",
-                    () -> openSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri())));
-        } else {
-            alarms = desk.label(details, "精确闹钟 · 系统允许", 14, desk.muted);
-        }
-        accessibility=setting(details,"去设置",()->openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        desk.label(details,"无障碍辅助可选。息屏后任务常延迟时，可手动开启「特勤处助手 · 唤醒辅助」。原生屏任务可使用悬浮窗显示停止按钮。",12,desk.muted);
+        battery = setting(details, "电池优化豁免","减少系统省电限制，降低助手在后台等待时被中断的可能。", this::showBatterySettings);
+        autoState=setting(details,"后台自启动","助手被系统回收后，允许定时任务再次启动助手。",this::autoStart);
+        if(MI)popupState=setting(details,"后台弹出界面","允许助手从后台打开界面，以便按时启动游戏。",this::backgroundWindow);
+        updateExtra();
+        notifications = setting(details, "本机通知","显示任务进度，方便从通知栏停止任务。", this::showNotificationSettings);
+        alarms=setting(details,"精确闹钟","让定时任务尽量准时唤醒手机，未开启时可能延迟。",
+                Build.VERSION.SDK_INT<31?null:()->openSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,packageUri())));
+        refresh();
+    }
+
+    void onAuthorization(boolean authorized){
+        if(!options.revealOnce(authorized))return;
+        if(details!=null)renderExpansion();
+        if(app.service==null && options.automatic())app.timer.post(this::loadIfAuthorized);
+    }
+
+    private void loadIfAuthorized(){
+        // Never prompt for the control permission on behalf of an optional switch.
+        if(app.isFinishing() || app.isDestroyed() || app.service!=null || !app.canStartTask())return;
+        if(options.shouldLoad(app.usingRoot()?app.rootVerified:app.shizukuGranted()))app.loadScreenService();
+    }
+
+    private void renderExpansion(){
+        expanded=options.expanded();
+        details.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        styleToggle();
+        refresh();
     }
 
     void refresh() {
+        if (accessibility != null) permission(accessibility,WakeSupport.connected);
         if (!expanded || overlay == null) return;
-        desk.update(accessibility,"无障碍辅助 · "+(WakeSupport.connected?"已连接":"未连接"));
+        updateExtra();
         PowerManager power = app.getSystemService(PowerManager.class);
         NotificationManager notificationManager = app.getSystemService(NotificationManager.class);
         AlarmManager alarmManager = app.getSystemService(AlarmManager.class);
-        desk.update(overlay, "悬浮窗 · " + (Settings.canDrawOverlays(app) ? "已授权" : "未授权"));
-        desk.update(battery, "电池优化 · " + (power.isIgnoringBatteryOptimizations(app.getPackageName()) ? "已豁免" : "未豁免"));
-        desk.update(notifications, "本机通知 · " + (notificationManager.areNotificationsEnabled() ? "已开启" : "未开启"));
-        desk.update(alarms, "精确闹钟 · " + (Build.VERSION.SDK_INT < 31 ? "系统允许"
-                : alarmManager.canScheduleExactAlarms() ? "已授权" : "未授权"));
-        if(!configuring && !status.isEmpty() && Settings.canDrawOverlays(app)
+        permission(overlay,Settings.canDrawOverlays(app));
+        permission(battery,power.isIgnoringBatteryOptimizations(app.getPackageName()));
+        permission(notifications,notificationManager.areNotificationsEnabled());
+        permission(alarms,Build.VERSION.SDK_INT<31 || alarmManager.canScheduleExactAlarms());
+        if(!configuring && !status.isEmpty() && (verified&EXTRA)==EXTRA && Settings.canDrawOverlays(app)
                 && power.isIgnoringBatteryOptimizations(app.getPackageName())
                 && notificationManager.areNotificationsEnabled()
                 && (Build.VERSION.SDK_INT < 31 || alarmManager.canScheduleExactAlarms())){
@@ -104,7 +141,7 @@ final class HomePermissions {
     }
 
     private String expandLabel() {
-        return (expanded ? "收起其他权限" : "展开其他权限")+"（未授权可能会影响到软件使用）";
+        return expanded ? "收起其他权限" : "展开其他权限（按需开启）";
     }
 
     private void showResult(){
@@ -123,28 +160,65 @@ final class HomePermissions {
             mask|=HelperSetup.ALARMS;
         return mask;
     }
-    void afterGrant(IScreen remote,boolean root,boolean explicit){
-        if(configuring || !desk.prefs.getBoolean(HelperSetup.ENABLED,true))return;
-        String key=HelperSetup.DONE+root;
-        if(!explicit && desk.prefs.getBoolean(key,false))return;
+    private void vendor(Button button,int bit){
+        if(button==null)return;
+        if(!MI || checked==null || app.service!=checked || (verified&(bit<<8))==0)
+            choice(button,"去设置",true);
+        else permission(button,(verified&bit)!=0);
+    }
+    private void updateExtra(){
+        vendor(autoState,HelperSetup.AUTO);
+        vendor(popupState,HelperSetup.POPUP);
+    }
+    void readStatus(IScreen remote){
+        if(remote!=null && !configuring)configure(remote,false);
+    }
+    void connected(IScreen remote){
+        onAuthorization(true);
+        int id=++connectionId;
+        boolean write=options.automatic();
+        configure(remote,write);
+        // Some ROMs restore their own policy after the AppOps call returns.
+        // Check again without re-applying a revoked permission.
+        if(write && MI){
+            Runnable verify=()->{
+                if(id==connectionId && !app.isDestroyed() && app.service==remote)readStatus(remote);
+            };
+            app.timer.postDelayed(verify,6000);
+            app.timer.postDelayed(verify,30000);
+        }
+    }
+    private void configure(IScreen remote,boolean write){
+        final int ticket=++generation;
+        if(write || checked!=remote)checked=null;
+        configuring=false;
         final int mask;
-        try{mask=missing();}
+        try{mask=EXTRA|(write?missing():HelperSetup.READ_ONLY);}
         catch(RuntimeException e){Diagnostics.error("setup.check",e);return;}
-        desk.prefs.edit().putBoolean(key,true).apply();
-        if(mask==0){refresh();return;}
         configuring=true;
-        status="正在配置其他权限…";showResult();
+        if(write || checked==null){
+            status=write?"正在配置其他权限…":"正在核对后台权限…";showResult();updateExtra();
+        }
         new Thread(()->{
+            int bits=0;
             try{
-                int attempted=remote.configureHelpers(mask);
-                if(Diagnostics.enabled())Diagnostics.event("setup.requested="+mask+" commandsOk="+attempted);
+                if(remote==app.service && (!write || options.automatic()))
+                    bits=remote.configureHelpers(mask);
+                if(Diagnostics.enabled())Diagnostics.event("setup.requested="+mask+" result="+bits);
             }catch(Exception e){Diagnostics.error("setup.request",e);}
+            int resultBits=bits;
             app.timer.postDelayed(()->{
+                if(ticket!=generation)return;
                 configuring=false;
                 if(app.isDestroyed() || app.service!=remote){status="";showResult();return;}
+                checked=remote;
+                verified=resultBits;
                 try{
-                    int remaining=missing();
-                    status=remaining==0?"":"部分权限仍需手动设置，请检查下方状态";
+                    int remaining=missing()|(EXTRA&~verified);
+                    if(!options.automatic())status="";
+                    else status=(verified&HelperSetup.BACKGROUND)!=HelperSetup.BACKGROUND
+                            ?"请在电池设置中核对助手是否允许后台运行"
+                            :remaining!=0?"部分权限仍需手动设置，请检查下方状态":"";
                     if(Diagnostics.enabled())Diagnostics.event("setup.remaining="+remaining);
                 }catch(RuntimeException e){status="请在下方核对授权结果";Diagnostics.error("setup.verify",e);}
                 showResult();refresh();
@@ -152,21 +226,44 @@ final class HomePermissions {
         },"assistant-permissions").start();
     }
 
-    private TextView setting(LinearLayout parent, String button, Runnable open) {
-        LinearLayout row = new LinearLayout(app);
-        android.content.res.Configuration screen=app.getResources().getConfiguration();
-        boolean stack=screen.screenWidthDp<64+224*screen.fontScale;
-        if(stack)row.setOrientation(LinearLayout.VERTICAL);
-        row.setGravity(stack?Gravity.END:Gravity.CENTER_VERTICAL);
-        parent.addView(row, -1, -2);
-        TextView state = desk.label(null, "", 14, desk.muted);
-        row.addView(state, new LinearLayout.LayoutParams(stack?-1:0, -2, stack?0:1));
-        Button entry=desk.compact(row, button, open);
-        entry.setMinimumHeight(desk.d(38));
-        entry.getLayoutParams().height=-2;
-        if(stack)row.setPadding(0,desk.d(6),0,desk.d(5));
+    private void permission(Button button,boolean granted){
+        render(button,granted?"":"授权",button!=alarms || Build.VERSION.SDK_INT>=31);
+    }
+    void choice(Button button,String action,boolean enabled){
+        render(button,action,enabled && !action.isEmpty());
+    }
+    private void render(Button button,String action,boolean clickable){
+        boolean granted=action.isEmpty();
+        renderStatus(button,granted?"已授权":action,granted,clickable);
+    }
+    void renderStatus(Button button,String text,boolean granted,boolean clickable){
+        if(!text.contentEquals(button.getText())){
+            desk.update(button,text);
+            desk.press(button,granted?android.graphics.Color.TRANSPARENT:desk.tint,12);
+            button.setTextColor(desk.accent);
+            button.setContentDescription(button.getTag()+"，"+text);
+        }
+        button.setEnabled(clickable);
+        button.setClickable(clickable);
+        button.setAlpha(granted || clickable?1f:.55f);
+    }
+    private void hint(LinearLayout parent,String text){
+        TextView note=desk.label(parent,text,12,desk.muted);
+        note.setPadding(0,0,0,desk.d(9));
+    }
+
+    Button setting(LinearLayout parent,String name,String purpose,Runnable open){
+        LinearLayout row=desk.row(parent);
         row.setMinimumHeight(desk.d(49));
-        return state;
+        desk.flex(row,name,14,desk.ink);
+        Button button=desk.compact(row,"",open==null?()->{}:open);
+        if(purpose!=null)hint(parent,purpose);
+        button.setTag(name);
+        button.setMinimumWidth(desk.d(76));
+        button.setMinimumHeight(desk.d(40));
+        button.setPadding(desk.d(11),desk.d(5),desk.d(11),desk.d(5));
+        button.getLayoutParams().height=-2;
+        return button;
     }
 
     // Drop only our legacy sample-tree grant. Existing files stay untouched.
@@ -179,6 +276,28 @@ final class HomePermissions {
     }
 
     void openAppDetails(){openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,packageUri()));}
+    private void backgroundWindow(){
+        try{
+            app.startActivity(new Intent("miui.intent.action.APP_PERM_EDITOR")
+                    .setPackage("com.miui.securitycenter").putExtra("extra_pkgname",app.getPackageName()));
+        }catch(RuntimeException unavailable){
+            openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,packageUri()));
+        }
+    }
+    private void autoStart(){
+        for(String target:AutoStartTargets.forBrand(Build.MANUFACTURER,Build.BRAND)){
+            try{
+                android.content.ComponentName component=android.content.ComponentName.unflattenFromString(target);
+                if(component==null)continue;
+                android.content.pm.ActivityInfo info=app.getPackageManager().getActivityInfo(component,0);
+                if(!info.exported || (info.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM)==0)continue;
+                app.startActivity(new Intent().setComponent(component));
+                return;
+            }catch(PackageManager.NameNotFoundException | RuntimeException ignored){}
+        }
+        android.widget.Toast.makeText(app,"请在应用设置或手机管家中查找自启动和后台运行权限",android.widget.Toast.LENGTH_LONG).show();
+        openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,packageUri()));
+    }
     private void showBatterySettings() {
         PowerManager power = app.getSystemService(PowerManager.class);
         if (!power.isIgnoringBatteryOptimizations(app.getPackageName())) {

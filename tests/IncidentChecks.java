@@ -123,6 +123,15 @@ public final class IncidentChecks {
             for(int i=0;i<80000;i++)logs.append("time task=bbb log ").append(i).append('\n');
             byte[] tail=DebugStore.taskOnly(data(logs.toString()),"bbb");
             check(tail.length<=1024*1024 && new String(tail,"UTF-8").endsWith("79999\n"));
+            IncidentPolicy.Invitations prompts=new IncidentPolicy.Invitations();
+            check(!prompts.failed("first"));
+            check(!prompts.failed("first"));
+            check(prompts.failed("second"));
+            check(!prompts.failed("third"));
+            prompts=new IncidentPolicy.Invitations();
+            check(!prompts.failed("-"));
+            check(prompts.failed("-"));
+            check(!prompts.failed("-"));
             IncidentPolicy p=new IncidentPolicy();
             check(!p.sample(-1,true,0) && !p.sample(-1,true,10_000));
             check(!p.sample(1,true,10_000) && !p.sample(1,true,17_999));

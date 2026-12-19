@@ -2,7 +2,10 @@ package local.delta.collector;
 import android.view.Surface;
 import android.os.ParcelFileDescriptor;
 import android.graphics.Bitmap;
+import local.delta.collector.IPicker;
 interface IScreen {
+    int gameAudio(IBinder owner,boolean enable) = 32;
+    String launchPicker(in Surface target,String component,int ordinal,int expected,IPicker callback) = 29;
     void destroy() = 16777114;
     String launch(in Surface target, String packageName) = 1;
     String gesture(int x, int y, int endX, int endY, int duration) = 2;
@@ -27,7 +30,7 @@ interface IScreen {
     void endDiagnosticLog(IBinder owner) = 21;
     boolean scheduleWake(IBinder owner, String token, long elapsed, long wall) = 22;
     void cancelWake(String token) = 23;
-    String[] cloneLaunchers() = 24;
-    String closeStalledLaunch(String entry) = 25;
+    String[] cloneLaunchers() = 28;
+    int virtualStartupFocus() = 30;
+    String nativeRecipeScroll(long sequence,int x,int y,int ey,int duration) = 31;
 }
-

@@ -27,7 +27,7 @@ final class ColdStartChecks {
         }
         @Override Bitmap taskFrame(long[] stamp)throws Exception{
             if(++frame>240)throw new AssertionError("unexpected loop");
-            if(scenario.equals("lostFocus") && frame==5)throw new IOException("lost focus");
+            if(scenario.equals("captureFailure") && frame==5)throw new IOException("capture failed");
             page=frame<=3?"MULTI":pages[stage];
             stamp[0]=scenario.equals("sameFrame")?1:frame;
             stamp[1]=android.os.SystemClock.now;
@@ -48,7 +48,7 @@ final class ColdStartChecks {
             taps.add(page);seen=0;
             if(++stage>=pages.length)throw new AssertionError("unexpected action "+taps);
         }
-        @Override void taskGesture(int... args){throw new AssertionError("unexpected swipe");}
+        @Override void taskRecipeScroll(int... args){throw new AssertionError("unexpected swipe");}
     }
     private static int checks;
     private static void verify(String name,boolean success,String expected,String... frames)throws Exception{
@@ -71,7 +71,7 @@ final class ColdStartChecks {
             verify("noOutline",false,"","NO_BORDER");
             verify("sameFrame",false,"","MODE");
             verify("timeout",false,"","MULTI");
-            verify("lostFocus",false,"","MODE");
+            verify("captureFailure",false,"","MODE");
             verify("recover",true,"MODE,LOBBY","MODE","LOBBY","HOME");
             verify("moving",false,"","MODE");
             verify("duplicate",false,"CONFIRM,AD","CONFIRM","AD","CONFIRM");

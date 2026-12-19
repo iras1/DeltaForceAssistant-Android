@@ -18,6 +18,7 @@ class Diagnostics {
     static void error(String key,Throwable ex){}
 }
 class Production {
+    static final String SAVED="manufacturingPresets";
     static int confirmed,units;
     static String NONE="不进行制造";
     static void confirmed(SharedPreferences p,int i,String item,String requested,int quantity){
@@ -51,6 +52,7 @@ class LineReader {
         Main m=Main.active;
         int i=m.dept,off=Bitmap.off,cx=i%2*258,cy=i/2*270;
         String p=b.page,s=m.scenario;
+        if(p.equals("UNKNOWN"))return "";
         if(x==555&&y==104&&p.equals("REWARD"))return "获得奖励";
         if(x==552&&p.equals("REWARD"))return "点击空白跳过";
         if(p.equals("MODE")){
@@ -138,6 +140,7 @@ class LineReader {
     }
 }
 class Main {
+    int hiddenFrames,refused;boolean obscure,blocked;
     boolean nativeMode(){return false;}
     static final String[] DEPT=FlowRecovery.STATIONS;
     String activePackage="game";
@@ -177,7 +180,7 @@ class Main {
     boolean pendingReconnect;
     void recovered(){pendingReconnect=false;}
     void confirmReconnect(int x,int y){if(x!=742||y!=525)throw new AssertionError("reconnect center");pendingReconnect=true;page="HOME";}
-    void checkTaskCancellation()throws InterruptedException{}
+    void checkTaskCancellation()throws InterruptedException{if(scenario.equals("cancelUnknown") && frame>=2)throw new InterruptedException();}
     int stalls;
     void reportStall(TaskTrace t,int e,Bitmap b,String s){if(b==null||e<0)throw new AssertionError("stall");stalls++;Diagnostics.release(b);}
     static Main active;
@@ -215,7 +218,8 @@ class Main {
         fields.put("budgetLimited",true);
         fields.put(StationBudget.key(dept),scenario.equals("zero")?0L:scenario.equals("under")?99L:100L);
     }
-    void taskGesture(int... a){
+    boolean rejectRow;
+    void taskRecipeScroll(int... a){
         if(scenario.matches("ambigVariant|variant|unlistedPrefix")){swipes++;return;}
         if(!page.equals("LIST") || a[0]-Bitmap.off<185 || a[0]-Bitmap.off>205 || a[2]!=a[0])throw new AssertionError("unexpected scroll "+page+" "+scenario);
         if(scenario.equals("scroll") && !(a[1]==590&&a[3]==330))throw new AssertionError("wrong direction");
@@ -226,9 +230,23 @@ class Main {
     Bitmap taskFrame(long[] stamp)throws Exception{
         if(++frame>230)throw new AssertionError("loop "+scenario+" "+page);
         if(scenario.equals("delayed")&&page.equals("DELAYED")&&frame-created>13)page="LIST";
-        stamp[0]=frame;stamp[1]=android.os.SystemClock.now;return new Bitmap(page);
+        if(scenario.equals("disconnectFocus"))throw new java.io.IOException("控制服务已断开");
+        stamp[0]=scenario.equals("staleFocus")?1:frame;
+        stamp[1]=android.os.SystemClock.now;
+        blocked=hiddenFrames-->0 || (scenario.equals("staleFocus") && frame==1)
+                || scenario.equals("cancelUnknown") || scenario.equals("timeoutUnknown")
+                || (scenario.equals("recoverFocus") && frame<3);
+        return new Bitmap(blocked?"UNKNOWN":page);
     }
     void taskTap(int x,int y)throws CollectTask.FrameChanged{
+        if(blocked)throw new AssertionError("input on unknown frame");
+        if(rejectRow && page.equals("LIST") && x==200+Bitmap.off && refused==0){
+            refused++;hiddenFrames=1;throw new CollectTask.FrameChanged();
+        }
+        if(scenario.equals("refusedStart") && page.equals("START") && x==1110-Bitmap.off){
+            refused++;hiddenFrames=3;page="HOME";
+            throw new CollectTask.FrameChanged();
+        }
         int dx=Bitmap.off;
         last=page+" "+x+","+y;
         if(++actions>15)throw new AssertionError("too many actions");
@@ -266,8 +284,8 @@ class Main {
         }
         if(page.equals("REFILL")&&x==1110-dx&&y==662){page=scenario.equals("lostTitle")?"BLANK_SHEET":"SHEET";return;}
         if(page.equals("SHEET")&&x==1103-dx&&y==129){closed++;page="REFILL";return;}
-        if(page.equals("SHEET")&&x==640&&y==585){paid++;page=scenario.equals("wrongAfter")?"WRONGAFTER":"START";return;}
-        if(page.equals("START")&&x==1110-dx&&y==662){orders++;page=scenario.equals("batch")?"PROGRESS":"MAKING";return;}
+        if(page.equals("SHEET")&&x==640&&y==585){paid++;if(obscure)hiddenFrames=10;page=scenario.equals("wrongAfter")?"WRONGAFTER":"START";return;}
+        if(page.equals("START")&&x==1110-dx&&y==662){orders++;if(obscure)hiddenFrames=10;page=scenario.equals("batch")?"PROGRESS":"MAKING";return;}
         if(x==28+dx&&y==31){page=page.equals("MAKING")?"PROGRESS":"HOME";return;}
         throw new AssertionError("unexpected tap "+last+" "+scenario);
     }
@@ -329,6 +347,38 @@ public class CollectorChecks{
     }
     public static void main(String[] args)throws Exception{
         separatedSuffix();
+        SheetRetryChecks.run();
+        StartPointChecks.run();
+        for(String scenario:new String[]{"staleFocus","disconnectFocus","recoverFocus"}){
+            Main host=new Main(scenario,0);
+            String result=new CollectTask(host,new LineReader(),new TaskTrace()).run(false,true);
+            if(host.actions!=0 || host.paid!=0 || host.orders!=0 ||
+                    (scenario.equals("recoverFocus")?(!result.contains("成功") || host.frame<2):
+                    !result.contains(scenario.equals("staleFocus")?"新画面":"已断开")))throw new AssertionError(scenario+result);
+        }
+        Main timeout=new Main("timeoutUnknown",0);
+        String result=new CollectTask(timeout,new LineReader(),new TaskTrace()).run(false,true);
+        if(!result.contains("未知画面") || timeout.actions!=0)throw new AssertionError(result);
+        Main cancel=new Main("cancelUnknown",0);
+        try{
+            new CollectTask(cancel,new LineReader(),new TaskTrace()).run(false,true);
+            throw new AssertionError("not cancelled");
+        }catch(InterruptedException expected){if(cancel.actions!=0)throw new AssertionError();}
+        Main row=new Main("exact",0);
+        row.rejectRow=true;
+        result=new CollectTask(row,new LineReader(),new TaskTrace()).run(false,false);
+        if(row.refused!=1 || row.orders!=1 || row.paid!=1 || row.swipes!=0)throw new AssertionError(result);
+        Main refused=new Main("refusedStart",0);
+        result=new CollectTask(refused,new LineReader(),new TaskTrace()).run(false,false);
+        if(result.startsWith("已暂停") || refused.refused!=1 || refused.paid!=0 || refused.orders!=0)
+            throw new AssertionError("refused start replay "+result);
+        Main interrupted=new Main("exact",0);
+        interrupted.obscure=true;
+        result=new CollectTask(interrupted,new LineReader(),new TaskTrace()).run(false,false);
+        if(result.startsWith("已暂停") || interrupted.paid!=1 || interrupted.orders!=1)
+            throw new AssertionError("transaction replay "+result);
+        System.out.println("PASS stale/unknown, timeout, cancel, disconnect, fresh recovery and single buy/start");
+        CompletionChecks.run();
         ColdStartChecks.run();
         PriceChangeChecks.run();
         String[] cases={

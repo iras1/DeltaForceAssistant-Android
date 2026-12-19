@@ -17,6 +17,15 @@ final class ScreenCompat {
     static final String BASIC = "兼容模式";
     static final String FALLBACK = "兼容模式（系统拒绝受信任虚拟屏）";
     static final String SUCCESS = "display:";
+    static boolean showRootHint(int sdk){return sdk==33;}
+
+    static boolean packageMismatch(Throwable failure){
+        for(int i=0;failure!=null && i<5;i++,failure=failure.getCause()){
+            if(failure instanceof SecurityException && failure.getMessage()!=null
+                    && failure.getMessage().contains("packageName must match the calling uid"))return true;
+        }
+        return false;
+    }
 
     // Display.getFlags() uses different bits than DisplayManager.createVirtualDisplay().
     static String effectiveMode(String requested, int actual) {
@@ -52,6 +61,8 @@ final class ScreenCompat {
             }
             return new Result<>(factory.create(flags, false), STANDARD);
         } catch (SecurityException denied) {
+            // A different flag set cannot change the identity of the display owner.
+            if(packageMismatch(denied))throw denied;
             try {
                 return new Result<>(factory.create(basic, false), FALLBACK);
             } catch (RuntimeException failure) {

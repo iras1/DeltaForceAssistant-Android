@@ -54,6 +54,7 @@ final class ProfitPlan {
             int dept=Arrays.asList(PLACES).indexOf(item.optString("place"));
             if(dept<0)continue;
             String name=displayName(item);
+            if(dept==1)name=AmmoNames.game(name,item.optString("output_object_id",""));
             if(name.isEmpty())throw new IOException("配方名称为空");
             int required=item.optInt("required_level",0);
             if(required<1 || required>3)throw new IOException("行情缺少有效的制造站等级");
@@ -110,6 +111,7 @@ final class ProfitPlan {
             JSONObject item=recipes.optJSONObject(i);
             if(item==null || !place.equals(item.optString("place")) || item.optInt("missing_price_count")>0 || item.optInt("required_level",1)>level)continue;
             String name=displayName(item);
+            // Preserve ranking eligibility independently from manual catalogue aliases.
             if(name.isEmpty() || Arrays.asList("金.300BLK","紫.300BLK","蓝.300BLK",".300 BLK").contains(name))continue;
             JSONObject levels=item.optJSONObject("durations_by_level");
             JSONObject duration=levels==null?null:levels.optJSONObject(Integer.toString(level));

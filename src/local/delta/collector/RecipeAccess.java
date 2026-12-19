@@ -18,6 +18,48 @@ final class RecipeAccess {
     }
     private static final String[] KEYS={"tech","work","medical","armor"};
     static final int STATION_COUNT=KEYS.length;
+    static void migrateAmmo(SharedPreferences prefs){
+        if(prefs.getBoolean("ammoAliasesV1",false))return;
+        SharedPreferences.Editor edit=prefs.edit();
+        for(String k:new String[]{"recipe1","queue1"}){
+            String old=prefs.getString(k,""),next=AmmoNames.saved(old);
+            if(!old.equals(next))edit.putString(k,next);
+        }
+        for(int level=0;level<=3;level++){
+            String k=level==0?"marketRecipes:1":StationLevel.tier(1,level);
+            Set<String> names=prefs.getStringSet(k,Collections.emptySet());
+            Set<String> next=new HashSet<>();
+            for(String name:names)next.add(AmmoNames.game(name,""));
+            if(!next.equals(names))edit.putStringSet(k,next);
+        }
+        String raw=prefs.getString(Production.SAVED,"{}");
+        if(raw.contains("300BLK"))try{
+            JSONObject plans=new JSONObject(raw);
+            String before=plans.toString();
+            for(Iterator<String> it=plans.keys();it.hasNext();){
+                String key=it.next();
+                JSONObject plan=plans.optJSONObject(key);
+                if(plan==null){renameWork(plans.optJSONArray(key));continue;}
+                renameWork(plan.optJSONArray("recipes"));
+                renameWork(plan.optJSONArray("queues"));
+                JSONObject batch=plan.optJSONObject("batch1");
+                JSONArray items=batch==null?null:batch.optJSONArray("items");
+                for(int i=0;items!=null && i<items.length();i++){
+                    JSONObject row=items.optJSONObject(i);
+                    if(row==null)continue;
+                    String old=row.optString("name",""),next=AmmoNames.game(old,row.optString("output_object_id",""));
+                    if(!old.equals(next))row.put("name",next);
+                }
+            }
+            if(!before.equals(plans.toString()))edit.putString(Production.SAVED,plans.toString());
+        }catch(JSONException malformed){ /* Keep damaged plan verbatim. */ }
+        edit.putBoolean("ammoAliasesV1",true).apply();
+    }
+    private static void renameWork(JSONArray list)throws JSONException{
+        if(list==null)return;
+        String old=list.optString(1,""),next=AmmoNames.saved(old);
+        if(!old.equals(next))list.put(1,next);
+    }
     static List<List<String>> bundled(AssetManager assets)throws IOException,JSONException{
         try(Scanner scanner=new Scanner(assets.open("recipes.json"),"UTF-8")){
             JSONObject source=new JSONObject(scanner.useDelimiter("\\A").next().replace("\uFEFF",""));

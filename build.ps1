@@ -56,6 +56,8 @@ $src = Join-Path $out 'src'
 Copy-Item (Join-Path $PSScriptRoot 'src') $src -Recurse
 $interface = Join-Path $src 'local\delta\collector\IScreen.aidl'
 Run "$BuildTools/aidl.exe" @("-p$Platform/framework.aidl","-I$src","-o$gen",$interface)
+$picker = Join-Path $src 'local\delta\collector\IPicker.aidl'
+Run "$BuildTools/aidl.exe" @("-p$Platform/framework.aidl","-I$src","-o$gen",$picker)
 $sources = @(Get-ChildItem $src,$gen -Recurse -Filter '*.java' | ForEach-Object FullName)
 Run "$Jdk/bin/javac.exe" (@('-encoding','UTF-8','-source','8','-target','8','-bootclasspath',"$platformJar;$BuildTools/core-lambda-stubs.jar",'-classpath',($libs -join ';'),'-d',$classes) + $sources)
 Run "$Jdk/bin/jar.exe" @('cf',"$out/app.jar",'-C',$classes,'.')
@@ -70,7 +72,7 @@ Copy-Item "$out/main.jar" "$out/assets"
 Run "$BuildTools/aapt.exe" @('package','-f','-M',"$out/AndroidManifest.xml",'-S',"$PSScriptRoot/res",'-A',"$out/assets",'-I',$platformJar,'-F',"$out/base.apk")
 Push-Location $out
 try { Run "$BuildTools/aapt.exe" (@('add','base.apk','classes.dex') + @($native | ForEach-Object { "lib/$abi/$_" })) } finally { Pop-Location }
-Run "$BuildTools/zipalign.exe" @('-f','4',"$out/base.apk","$out/aligned.apk")
+Run "$BuildTools/zipalign.exe" @('-f','-P','16','4',"$out/base.apk","$out/aligned.apk")
 
 Run "$BuildTools/zipalign.exe" @('-c','4',"$out/aligned.apk")
 $bundle=[IO.Compression.ZipFile]::OpenRead("$out/aligned.apk")

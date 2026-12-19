@@ -146,21 +146,42 @@ final class GuideDialog extends Dialog {
         TextView line=ui.label(parent,text,14,color);
         line.setLineSpacing(dp(3),1);
     }
+    private void copyLine(LinearLayout box,String label,String value,int color){
+        TextView line=ui.label(box,label+" · "+value,14,color);
+        line.setPaintFlags(line.getPaintFlags()|Paint.UNDERLINE_TEXT_FLAG);
+        line.setLineSpacing(dp(3),1);
+        line.setPadding(0,dp(6),0,dp(6));
+        line.setMinimumHeight(dp(44));
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setContentDescription(label+"，"+value+"，点击复制");
+        line.setOnClickListener(v->{
+            try{
+                ClipboardManager clipboard=app.getSystemService(ClipboardManager.class);
+                if(clipboard==null)throw new IllegalStateException();
+                clipboard.setPrimaryClip(ClipData.newPlainText(label,value));
+                if(Build.VERSION.SDK_INT<33)
+                    Toast.makeText(app,label+"已复制",Toast.LENGTH_SHORT).show();
+            }catch(RuntimeException unavailable){
+                Toast.makeText(app,"复制失败，请手动输入",Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
     private void risks(){
         LinearLayout box=ui.column();
         box.setBackground(ui.shape(ui.dark?0xff372d20:0xfffff4dd,15));
         box.setPadding(dp(14),dp(14),dp(14),dp(14));
         body.addView(box,-1,-2);
         int color=ui.dark?0xffffdfa0:0xff774906;
-        ui.leading(ui.strong(box,"账号与授权风险",16,color),"shield",18,color);
+        ui.leading(ui.strong(box,"账号与软件风险",16,color),"shield",18,color);
         ui.gap(box,9);
         paragraph(box,"特勤处助手是第三方非官方工具。助手会在虚拟屏或原生屏上识别游戏画面，模拟点击和滑动。使用原生屏时，游戏会占用手机前台。",color);
         ui.gap(box,10);
         paragraph(box,"自动化操作可能违反游戏规则。账号可能进入观察期、受到限制，甚至被封禁。具体处理以游戏方为准。",color);
         ui.gap(box,10);
-        paragraph(box,"误识别或自动补料可能消耗材料和哈夫币。请先核对配方，并为每个制造站设置预算。",color);
-        ui.gap(box,10);
-        paragraph(box,"Shizuku 和 Root 都涉及敏感系统权限，请只授权可信版本。自动解锁可能让旁人看到隐私或操作手机，建议保持关闭。",color);
+        paragraph(box,"本软件完全免费。助手需要读取屏幕、模拟操作等敏感权限。为保护设备和账号安全，请仅从项目 GitHub 发布页或更新与反馈 QQ 群下载，切勿安装来源不明的修改版。",color);
+        ui.gap(box,5);
+        copyLine(box,"GitHub","https://github.com/"+AppUpdates.REPO,color);
+        copyLine(box,"更新与反馈 QQ 群",FeedbackPanel.GROUP,color);
         if(agreed)return;
         ui.gap(body,12);
         consent=new CheckBox(app);
@@ -170,7 +191,7 @@ final class GuideDialog extends Dialog {
         consent.setSingleLine(false);
         consent.setTextSize(14);
         consent.setTextColor(ui.ink);
-        consent.setText("我已仔细阅读并理解以上风险，自愿使用并承担相应后果。");
+        consent.setText("我已了解软件来源、权限用途及账号风险，自愿继续。");
         consent.setPadding(dp(6),dp(10),dp(10),dp(10));
         consent.setBackground(ui.shape(ui.soft,12));
         body.addView(consent,-1,-2);
@@ -194,9 +215,9 @@ final class GuideDialog extends Dialog {
         ui.gap(body,9);
     }
     private void instructions(){
-        String status=selection==null?"请在首页核对游戏，必要时点「选择本机应用」切换。":selection;
+        String status=selection==null?"请在首页核对游戏，如需切换，请前往「设置」中的「游戏启动入口」。":selection;
         step("01   确认游戏与登录",status+" 首次使用请自行登录并完成验证。助手暂不支持回归奖励、回归任务等特殊弹窗，请先手动处理。托管前请确认游戏能自动登录。");
-        step("02   选择运行方式并打开游戏","在首页「安卓控制器」选择运行方式。选择 Shizuku 或 Root 并授权，助手会自动加载服务。已有授权可点「加载所有服务」。核对权限后，点游戏旁的「打开」。");
+        step("02   选择运行方式并打开游戏","在首页「安卓控制器」选择运行方式。选择 Shizuku 或 Root 并授权，助手会自动加载服务。已有授权可点「加载所有服务」。核对权限后，先在安卓控制器中确认本体或分身，再到任务台点「打开游戏」。");
         ui.strong(body,"03   手动进入特勤处并同步四站",16,ui.accent);
         ui.gap(body,8);
         modeGuide("虚拟屏运行（默认）","在任务台点上方预览区进入全屏，手动进入特勤处，再用手机的返回操作退出全屏。");
@@ -205,6 +226,12 @@ final class GuideDialog extends Dialog {
         ui.gap(body,10);
         image();
         step("04   设置预算，试跑一次","在「制造策略」选择配方。默认补料不限额。若只想使用库存，请开启「限制每站补料预算」，将四站预算都设为 0。建议先选「仅执行一次」，在旁观察整轮操作，再启用托管。");
+        ui.strong(body,"常见问题",16,ui.accent);
+        ui.gap(body,8);
+        modeGuide("运行时为什么没有声音？","「任务台 → 更多选项 → 静音」默认开启。助手优先只静音游戏，设备不支持或无法区分分身时会静音全部媒体，包括音乐和视频。游戏仍可能让其他播放器暂停。进入等待或停止时解除本轮静音。强制停止后如仍无声，请检查媒体音量或重启游戏。");
+        modeGuide("分身功能出现问题怎么办？","使用分身功能时，首先保证您开了分身功能。先停止任务。开启兼容模式，点「搜索分身」，搜索时不要操作手机。核对入口后再打开游戏。若入口名称重复，可关闭兼容模式，按系统用户选择直启。");
+        modeGuide("服务连不上怎么办？","先等自动重试结束。使用 Shizuku 时确认服务已启动且助手已获授权，使用 Root 时到管理器检查授权。再回首页点「加载所有服务」。");
+        modeGuide("画面卡住或同步失败怎么办？","保持亮屏解锁，检查登录验证和活动弹窗。原生屏运行时请留在游戏中。任务结束后核对四站状态和购买结果，确认没有重复操作风险再试。");
     }
     private void image(){
         if(picture==null){
@@ -241,7 +268,7 @@ final class GuideDialog extends Dialog {
         PackageManager pm=app.getPackageManager();
         try{
             Intent query=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-            if(!AppProfile.suffix(app.entry).isEmpty())return "已保留之前选择的分身，请在首页核对。";
+            if(!Pinky.user(app.entry).isEmpty())return "已保留之前选择的分身。";
             ComponentName saved=ComponentName.unflattenFromString(app.entry);
             GuidePolicy.Candidates games=new GuidePolicy.Candidates();
             for(ResolveInfo result:pm.queryIntentActivities(query,0)){
@@ -263,10 +290,9 @@ final class GuideDialog extends Dialog {
                 ui.prefs.edit().remove("entry").remove("entryLabel").apply();
                 ui.home.refresh();
             }
-            return (games.matches.size()>1?"发现多个游戏入口。":"未找到可确认的游戏入口。")+"请在首页点「选择本机应用」手动选择《三角洲行动》。";
+            return (games.matches.size()>1?"发现多个游戏入口。":"未找到可确认的游戏入口。")+"请在「设置」的「游戏启动入口」中手动选择《三角洲行动》。";
         }catch(RuntimeException unavailable){
-            return "无法确认游戏入口，请在首页点「选择本机应用」手动核对。";
+            return "无法确认游戏入口，请在「设置」的「游戏启动入口」中手动核对。";
         }
     }
 }
-

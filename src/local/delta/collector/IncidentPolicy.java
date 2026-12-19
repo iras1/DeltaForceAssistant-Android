@@ -2,6 +2,19 @@ package local.delta.collector;
 
 /** One instance per task. All durations use elapsed time, independent of clock changes. */
 final class IncidentPolicy {
+    /** One invitation per app process, never one per activity or per frame. */
+    static final class Invitations {
+        private int count;
+        private String lastTask;
+        boolean failed(String task){
+            if(count>=2)return false;
+            if(!"-".equals(task)){
+                if(task.equals(lastTask))return false;
+                lastTask=task;
+            }
+            return ++count==2;
+        }
+    }
     enum Kind {
         STOP("手动停止"), STUCK("画面卡住"), ERROR("任务异常");
         final String label;

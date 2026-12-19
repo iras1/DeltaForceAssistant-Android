@@ -19,9 +19,9 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
     static final class Pass {
         final String token, entry;
         final long elapsed, wall;
-        final boolean test, flowTest, wallTimer;
+        final boolean test, flowTest, wallTimer, deferred;
 
-        Pass(String token, String entry, long elapsed, long wall, boolean test, boolean flowTest, boolean wallTimer) {
+        Pass(String token, String entry, long elapsed, long wall, boolean test, boolean flowTest, boolean wallTimer, boolean deferred) {
             this.token = token;
             this.entry = entry;
             this.elapsed = elapsed;
@@ -29,6 +29,7 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
             this.test = test;
             this.flowTest = flowTest;
             this.wallTimer = wallTimer;
+            this.deferred = deferred;
         }
 
         DailyExclusions exclusions(Context context){
@@ -39,29 +40,57 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
         long remaining() { return Math.max(0, wallTimer ? wall - System.currentTimeMillis() : elapsed - SystemClock.elapsedRealtime()); }
     }
 
-    static Pass createAt(Context context, String entry, long when, boolean test, boolean flowTest, boolean wallTimer) {
+    static Pass createAt(Context context, String entry, long when, boolean test, boolean flowTest, boolean wallTimer, boolean deferred) {
         long delay=Math.max(0,when-System.currentTimeMillis());
+        SharedPreferences prefs=context.getSharedPreferences("Main",Context.MODE_PRIVATE);
         Pass pass = new Pass(java.util.UUID.randomUUID().toString(), entry,
-                SystemClock.elapsedRealtime() + delay, when, test, flowTest, wallTimer);
+                SystemClock.elapsedRealtime() + delay, when, test, flowTest, wallTimer, deferred);
         context.getSharedPreferences(RECORD, Context.MODE_PRIVATE).edit()
                 .putString(TOKEN, pass.token).putString("entry", pass.entry)
                 .putLong("elapsed", pass.elapsed).putLong("wall", pass.wall)
                 .putBoolean("unlockTried",false).putBoolean("wallTimer",wallTimer).putBoolean("flowTest", flowTest).putBoolean("test", pass.test).putBoolean("wakeDispatched", false)
+                .putBoolean("deferred",deferred).putInt("mode",TaskPlan.mode(prefs))
+                .putBoolean("nativeMode","native".equals(prefs.getString("runDisplay","")))
                 .putInt("boot", bootCount(context)).apply();
         return pass;
+    }
+
+    static boolean recorded(Context context){
+        return context.getSharedPreferences(RECORD,Context.MODE_PRIVATE).contains(TOKEN);
+    }
+
+    // Called on the main thread before any game operation. A process death must
+    // not leave the same deadline available to a second activity or alarm.
+    static boolean claim(Context context,Pass pass){
+        SharedPreferences record=context.getSharedPreferences(RECORD,Context.MODE_PRIVATE);
+        return pass.due() && pass.token.equals(record.getString(TOKEN,""))
+                && record.edit().remove(TOKEN).commit();
     }
 
     static Pass pending(Context context) {
         SharedPreferences record = context.getSharedPreferences(RECORD, Context.MODE_PRIVATE);
         String token = record.getString(TOKEN, "");
         if (token.isEmpty()) return null;
-        if (record.getInt("boot", -1) != bootCount(context)) {
+        SharedPreferences prefs=context.getSharedPreferences("Main",Context.MODE_PRIVATE);
+        boolean test=record.getBoolean("test",false);
+        int boot=bootCount(context);
+        // Android 15 removes pending intents on force-stop. Never revive a stale
+        // stored plan just because the launcher opened our activity again.
+        boolean revoked=Build.VERSION.SDK_INT>=35 && trigger(context,"",PendingIntent.FLAG_NO_CREATE)==null;
+        if (revoked || boot<0 || record.getInt("boot", -1) != boot ||
+                record.getLong("wall",0)<=0 || record.getLong("elapsed",0)<=0 ||
+                (!test && (!record.getString("entry","").equals(prefs.getString("entry",""))
+                        || record.getInt("mode",-1)!=TaskPlan.mode(prefs)
+                        || record.getBoolean("nativeMode",false)!="native".equals(prefs.getString("runDisplay",""))))) {
+            if(!test && !record.getBoolean("flowTest",false))
+                prefs.edit().putBoolean(PatrolState.TRACKED,true).apply();
             cancel(context);
             return null;
         }
         return new Pass(token, record.getString("entry", ""),
                 record.getLong("elapsed", 0), record.getLong("wall", 0),
-                record.getBoolean("test", false), record.getBoolean("flowTest", false),record.getBoolean("wallTimer",false));
+                record.getBoolean("test", false), record.getBoolean("flowTest", false),record.getBoolean("wallTimer",false),
+                record.getBoolean("deferred",false));
     }
 
     static boolean exactAllowed(Context context) {
@@ -69,7 +98,7 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
         return Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms();
     }
 
-    static boolean arm(Context context, Pass pass) {
+    static int arm(Context context, Pass pass) {
         AlarmManager alarms = context.getSystemService(AlarmManager.class);
         PendingIntent trigger = trigger(context, pass.token, PendingIntent.FLAG_UPDATE_CURRENT);
         int type=pass.wallTimer ? AlarmManager.RTC_WAKEUP : AlarmManager.ELAPSED_REALTIME_WAKEUP;
@@ -77,17 +106,18 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
         if (exactAllowed(context)) {
             try {
                 alarms.setExactAndAllowWhileIdle(type, when, trigger);
-                return true;
-            } catch (SecurityException ignored) {
+                return PatrolState.EXACT;
+            } catch (RuntimeException ignored) {
                 // Access can be revoked between checking and scheduling.
             }
         }
         try {
             alarms.setAndAllowWhileIdle(type, when, trigger);
+            return PatrolState.NORMAL;
         } catch (RuntimeException error) {
             android.util.Log.w("DeltaTask", "Unable to schedule patrol alarm; retaining the app timer", error);
         }
-        return false;
+        return PatrolState.NO_ALARM;
     }
 
     static void cancel(Context context) {
@@ -134,12 +164,12 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
             long allowed=pass.exclusions(context).next(now);
             if(allowed>now){
                 cancel(context);
-                if(allowed!=Long.MAX_VALUE)arm(context,createAt(context,pass.entry,allowed,false,false,true));
+                if(allowed!=Long.MAX_VALUE)arm(context,createAt(context,pass.entry,allowed,false,false,true,true));
                 return;
             }
             boolean firstDelivery = wakeOnce(context, pass);
             PatrolWake.notifyDue(context, pass);
-            if (firstDelivery) PatrolWake.openIfLocked(context, pass);
+            if (firstDelivery) PatrolWake.openDue(context, pass);
         }
     }
 

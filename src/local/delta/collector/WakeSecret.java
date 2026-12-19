@@ -20,12 +20,14 @@ final class WakeSecret {
     static boolean saved(SharedPreferences p,int mode){return p.contains("wakeSecret"+mode);}
     static void retireWakeSwitch(SharedPreferences p){
         if(!p.contains("patrolWake"))return;
+        boolean wasEnabled=p.getBoolean("patrolWake",false);
         SharedPreferences.Editor edit=p.edit().remove("patrolWake");
-        if(!p.getBoolean("patrolWake",false))edit.putBoolean("patrolUnlock",false);
+        if(!wasEnabled)edit.putBoolean("patrolUnlock",false);
         edit.apply();
     }
+    static boolean enabled(SharedPreferences p){return p.getBoolean("patrolUnlock",true);}
     static boolean automatic(SharedPreferences p){
-        return p.getBoolean("patrolUnlock",false) && mode(p)!=NONE;
+        return enabled(p) && mode(p)!=NONE;
     }
     // A wake can arrive from the foreground timer, an OS alarm or Activity.onResume.
     // Persist the reservation before entering anything, including after process restoration.

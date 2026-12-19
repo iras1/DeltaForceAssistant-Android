@@ -16,7 +16,10 @@ final class NativeLayers {
         return !attempted && age>=0 && age<20000 && blocked>=0 && blocked<4000;
     }
 
-    // False means covered. A missing/focusable target or a changed focus is fatal.
+    static final class Unsettled extends IOException {
+        Unsettled(String message){super(message);}
+    }
+    // False means covered. Only startup may retry a failed observation.
     // Only a narrow system edge or the controller's own stop button may coexist. Reject a tap
     // or swipe whose bounding rectangle could reach any such touchable region.
     static boolean clear(String input,String name,int w,int h,int rotation,int[] path)throws IOException{
@@ -24,7 +27,7 @@ final class NativeLayers {
     }
     static boolean clear(String input,String name,int w,int h,int rotation,int[] path,int controllerUid)throws IOException{
         if(!input.contains("FocusedDisplayId: 0") || !input.contains("displayId=0, name='"+name+"'"))
-            throw new IOException("主屏输入焦点已变化");
+            throw new Unsettled("主屏输入焦点已变化");
         ArrayList<String> regions=new ArrayList<>();
         boolean blocked=false;
         for(String line:input.split("\n")){
@@ -43,7 +46,7 @@ final class NativeLayers {
                 for(String region:regions)if(!edgeSafe(region,portrait?h:w,portrait?w:h,portrait?rotation:0,path))return false;
                 return true;
             }
-            if(!flags.contains("NOT_FOCUSABLE"))throw new IOException("存在其他可聚焦窗口");
+            if(!flags.contains("NOT_FOCUSABLE"))throw new Unsettled("存在其他可聚焦窗口");
             if(!flags.contains("TRUSTED_OVERLAY")){
                 // Verify UID, title and the same narrow edge/path exclusion used for system UI.
                 if(controllerUid>=10000 && line.contains(" ownerUid="+controllerUid+",")
@@ -55,7 +58,7 @@ final class NativeLayers {
             if(flags.contains("NOT_TOUCHABLE") || flags.contains("SPY") || line.contains("touchableRegion=<empty>"))continue;
             regions.add(line);
         }
-        throw new IOException("未确认游戏输入窗口");
+        throw new Unsettled("未确认游戏输入窗口");
     }
 
     private static boolean edgeSafe(String line,int w,int h,int rotation,int[] path){

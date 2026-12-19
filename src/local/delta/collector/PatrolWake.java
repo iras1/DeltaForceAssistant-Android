@@ -52,9 +52,16 @@ final class PatrolWake {
 
     static void openIfLocked(Context context, PatrolAlarmReceiver.Pass pass) {
         if (isReady(context)) return;
+        openDue(context,pass);
+    }
+
+    static void openDue(Context context, PatrolAlarmReceiver.Pass pass) {
+        if(pass.test && isReady(context))return;
         try {
             context.startActivity(deskIntent(context, pass));
-        } catch (SecurityException ignored) {
+            Diagnostics.event("patrol.resume.requested");
+        } catch (RuntimeException ignored) {
+            Diagnostics.event("patrol.resume.blocked");
             // Android may deny a background launch. The alarm also posts an actionable notice.
         }
     }
@@ -140,7 +147,7 @@ final class PatrolWake {
             power = activity.getSystemService(PowerManager.class);
             keyguard = activity.getSystemService(KeyguardManager.class);
             SharedPreferences preferences = prefs(activity);
-            dismissEnabled = preferences.getBoolean("patrolUnlock", false);
+            dismissEnabled = WakeSecret.enabled(preferences);
         }
 
         void start() {

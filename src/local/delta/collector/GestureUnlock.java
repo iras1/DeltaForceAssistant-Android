@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
  * 手动录制解锁（控制服务进程内运行）。
  * 录制：锁屏 → 自动亮屏 → 直接读取触摸屏 /dev/input 事件 → 系统锁屏消失即结束。
  * 回放：亮屏后在真实锁屏上按录制的时间轴注入单指触摸。
- * 2026-12-15 特勤处助手贡献者修改声明：按 Aliothmoon/MaaFwApp 与 MAA-Meow 的 AGPL-3.0 改编处理，调整设备评分、取消及 DGR2 存储。详见 assets/THIRD-PARTY.md。
+ * 思路参考 MaaEnd 安卓端（Aliothmoon/MaaFwApp）的锁屏手势录制。
  */
 final class GestureUnlock {
     static final String IDLE="idle", RECORDING="recording", DONE="done";

@@ -41,11 +41,11 @@
   },
   {
     "name": "recipe_icons.json",
-    "sha256": "d155a28ca2c75c04c58381c7642d000af40d5ba8c2059cfdc735b98d27f95dd6"
+    "sha256": "7bf32d971f46990cd0bfaa528db93c413e69b6920387cc6781a6b1155c1a8c43"
   },
   {
     "name": "recipes.json",
-    "sha256": "fa5510eeea6cedb6eb2703f8ecd24bb53aa92db5dcb38994c475564882d22548"
+    "sha256": "5d2a23af1178db8df26d46a45d9bb3588e3130c8ada90f8108038931b78abc92"
   },
   {
     "name": "reconnect_button.png",
@@ -53,7 +53,7 @@
   },
   {
     "name": "THIRD-PARTY.md",
-    "sha256": "2eb013a44c0663817c036495adc410402c53a981c421185fe028f27103093023"
+    "sha256": "04905af3e21219b8ecc6c6d7b50b9f20fe991b300a13704642978412662a450c"
   },
   {
     "name": "MaaCommonAssets-LICENSE.txt",
@@ -70,5 +70,9 @@
   {
     "name": "Shizuku-Manager-LICENSE.txt",
     "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+  },
+  {
+    "name": "Pinky-LICENSE.txt",
+    "sha256": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6"
   }
 ]

@@ -10,6 +10,17 @@ public final class ScreenCompatChecks {
         count++;
     }
     public static void main(String[] args) {
+        check(ScreenCompat.showRootHint(33));
+        check(!ScreenCompat.showRootHint(32) && !ScreenCompat.showRootHint(34));
+        SecurityException identity=new SecurityException("packageName must match the calling uid");
+        check(ScreenCompat.packageMismatch(new IllegalStateException("fallback",identity)));
+        check(!ScreenCompat.packageMismatch(new SecurityException("ADD_TRUSTED_DISPLAY")));
+        check(!ScreenCompat.packageMismatch(new SecurityException()));
+        int[] identityAttempts={0};
+        try{
+            ScreenCompat.create(33,(flags,hz)->{identityAttempts[0]++;throw identity;});
+            throw new AssertionError();
+        }catch(SecurityException expected){check(expected==identity && identityAttempts[0]==1);}
         for (int sdk=30; sdk<=37; sdk++) {
             List<Integer> attempts=new ArrayList<>();
             ScreenCompat.Result<Integer> result=ScreenCompat.create(sdk,(flags,rate)->{

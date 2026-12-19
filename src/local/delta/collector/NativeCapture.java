@@ -10,7 +10,7 @@ import java.nio.ByteBuffer;
 import java.util.Timer;
 import java.util.TimerTask;
 
-/** One in-memory primary-display capture. The caller checks the window on both sides. */
+/** One in-memory primary-display capture. Use captured dimensions for gameplay and fixed dimensions for picker samples. */
 final class NativeCapture {
     private static final Timer TIMEOUTS=new Timer("native-frame-deadline",true);
     private volatile Process active;
@@ -31,7 +31,9 @@ final class NativeCapture {
     // second byte array, no nearest-neighbour sampling, no change to OCR scaling.
     static Bitmap raw(InputStream stream,int width,int height)throws IOException{
         DataInputStream in=new DataInputStream(new BufferedInputStream(stream,65536));
-        if(little(in)!=width || little(in)!=height)throw new IOException("屏幕尺寸已变化");
+        int w=little(in),h=little(in);
+        if(width==0 && height==0){width=w;height=h;}
+        else if(w!=width || h!=height)throw new IOException("屏幕尺寸已变化");
         if(little(in)!=PixelFormat.RGBA_8888 || little(in)!=1)return null;
         if(width<1 || height<1 || width>8192 || (long)width*height>16777216L)
             throw new IOException("原生屏画面尺寸无效");
@@ -78,7 +80,7 @@ final class NativeCapture {
                 png=true;
                 return null;
             }
-            if(result==null || result.getWidth()!=width || result.getHeight()!=height ||
+            if(result==null || (width>0 && (result.getWidth()!=width || result.getHeight()!=height)) ||
                     child.waitFor()!=0 || cancelled || SystemClock.elapsedRealtime()-started>=4200)
                 throw new IOException("原生屏取图失败");
             Bitmap ready=result;

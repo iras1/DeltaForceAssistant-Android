@@ -51,6 +51,8 @@ final class CollectTask {
     private String expected="游戏入口",confirmed="尚未确认",observed="尚未识别";
     private long lastAction;
     private String lastOperation="无";
+    // Inset from the detected action's left border, in design coordinates.
+    private static final int ACTION_LEFT_INSIDE=966+38;
     private static final long PAGE_MS=15_000, TRANSACTION_MS=30_000;
     private static final java.util.regex.Pattern CLOCK=java.util.regex.Pattern.compile(
             "(\\d{1,3})[:：]([0-5]\\d)[:：]([0-5]\\d)");
@@ -93,7 +95,7 @@ final class CollectTask {
         int x=(from==165?200:190)+inset;
         if(!host.nativeMode())x=area.x(x);
         checkpoint();
-        host.taskGesture(x,area.y(from),x,area.y(to),ms);
+        host.taskRecipeScroll(x,area.y(from),x,area.y(to),ms);
     }
     private void begin(Send action)throws IOException{
         if(!guard.begin(action,readOnly))throw new IOException("操作重复或结果尚未确认，已停止本轮");
@@ -135,6 +137,7 @@ final class CollectTask {
             else if(map.mode()>=0)value=new Scene(Page.MODE,-1,map.mode());
             else value=new Scene(Page.UNKNOWN);
         }
+        if(value.page==Page.UNKNOWN)unknownFrame=stamp[0];
         if(value.page==Page.OVERVIEW || value.dept>=0)entering=false;
         observed=value.dept>=0?Main.DEPT[value.dept]+value.page.label:value.page.label;
         if(Diagnostics.enabled())Diagnostics.event("scene.probe expected="+expected+" actual="+observed
@@ -173,6 +176,11 @@ final class CollectTask {
         long nextReport=start+3000, nextProbe=start+1600,previousId=-1;
         int interval=180;
         Scene previous=null,acted=null;
+        Command retry=null;
+        if(target==Target.SHEET && !host.nativeMode())retry=Command.REFILL;
+        if(target==Target.START && guard.pending==Send.START && !host.nativeMode())retry=Command.START;
+        boolean previousMatch=false;
+        long rescanSince=start;
         while(true){
             host.checkTaskCancellation();
             Thread.sleep(interval);
@@ -188,7 +196,20 @@ final class CollectTask {
                 return;
             }
             boolean expired=now-start>=timeout;
-            if(priceChange!=null && priceChange.matches()){
+            // The stop label can appear before the timer becomes readable.
+            if(retry==Command.START && stationPage(currentDept) && map.command()==Command.RUNNING)retry=null;
+            boolean pendingQuote=false;
+            if(priceChange!=null){
+                try{pendingQuote=priceChange.matches();}
+                catch(FrameChanged changed){
+                    // The original order is already pending. Only observe its result
+                    // within the existing deadline; never navigate or resend the quote.
+                    priceChange=()->true;
+                    pendingQuote=true;
+                    waitReason="画面已变化，等待核实补齐结果";
+                }
+            }
+            if(pendingQuote){
                 // A verified re-quote is part of the pending order, never a dismissible notice.
                 previous=null;
                 if(expired)throw new IOException("等待补齐结果超时 · "+waitReason+" · 已避免重复操作");
@@ -196,11 +217,26 @@ final class CollectTask {
                 Scene current=scene();
                 Action action=FlowRecovery.decide(current,target,currentDept,guard.pending,expired);
                 boolean stable=current.same(previous) && previousId!=stamp[0];
+                boolean matches=retry!=null && !expired && current.page==Page.STATION
+                        && current.dept==currentDept && map.command()==retry;
                 // The original screen can stay visible during a slow server round trip.
-                if(action==Action.RESCAN && !expired && now-start<4000
+                if(action==Action.RESCAN && !expired && now-rescanSince<4000
                         && (current.page==Page.OVERVIEW || current.page==Page.STATION))stable=false;
                 if(stable && !current.same(acted) && action!=Action.WAIT && action!=Action.STOP
                         && (!expired || action==Action.RESCAN)){
+                    // Keep the original transaction and deadline. No payment retries.
+                    if(action==Action.RESCAN && previousMatch && matches && sameRecipe(false)
+                            && SystemClock.elapsedRealtime()-start<timeout){
+                        boolean starting=retry==Command.START;
+                        retry=null;
+                        // 38 px inside the detected left edge in the 1280-wide design space.
+                        anchoredTap(ACTION_LEFT_INSIDE,662+map.actionOffset(),map.right(),true);
+                        if(starting)rescanSince=SystemClock.elapsedRealtime();
+                        if(Diagnostics.enabled())Diagnostics.event(starting?"start retry=left":"sheet.open retry=left");
+                        previous=null;
+                        nextProbe=SystemClock.elapsedRealtime()+1600;
+                        continue;
+                    }
                     if(action==Action.RESCAN){
                         if(guard.pending!=null)host.progress("画面已变化 · 重新读取本站实际状态，跳过重复操作");
                         guard.interrupted(target);
@@ -211,6 +247,7 @@ final class CollectTask {
                     previous=null;
                     nextProbe=now+1800;
                 }else{
+                    previousMatch=matches;
                     previous=current;previousId=stamp[0];nextProbe=now+750;
                 }
                 if(expired){
@@ -230,10 +267,11 @@ final class CollectTask {
         return map.close==ImageSearch.Hit.NONE && Main.DEPT[dept].equals(map.heading()) && !map.sheetVisible() && !reward();
     }
     private boolean priceSheet()throws Exception{return map.close.found() && map.sheetVisible();}
-    private boolean sameRecipe()throws Exception{
+    private boolean sameRecipe()throws Exception{return sameRecipe(true);}
+    private boolean sameRecipe(boolean recordUnits)throws Exception{
         int inset=map.listInset();
         if(inset<0){waitReason="未能定位配方栏";return false;}
-        if(targetRecipe!=null)return verifyTarget(inset);
+        if(targetRecipe!=null)return verifyTarget(inset,recordUnits);
         // Materials-only mode discovers a product as it browses the catalog.
         // A full title may include an icon, the batch quantity or a status. Never let a
         // second, cropped read turn a known different model into a match for its prefix.
@@ -253,7 +291,7 @@ final class CollectTask {
         if(result!=Match.TARGET)waitReason=result==Match.OTHER?"详情与目标配方不符":"详情未读到完整配方名";
         return result==Match.TARGET;
     }
-    private boolean verifyTarget(int inset)throws Exception{
+    private boolean verifyTarget(int inset,boolean recordUnits)throws Exception{
         if(stamp[0]==selectionFrame){waitReason="等待选中后的新画面";return false;}
         RecipeView view=new RecipeView(frame,inset,this::readRegion,recipeScratch);
         RecipeView.Box selected=view.selected();
@@ -272,6 +310,7 @@ final class CollectTask {
             waitReason=first.isEmpty() || second.isEmpty()?"详情未读到完整配方名":"详情与目标配方不符";
             return false;
         }
+        if(!recordUnits)return true;
         // Different reads before and after refill cannot be combined into a count.
         if(batchUnits<0)batchUnits=units;
         else if(batchUnits!=units)batchUnits=ExactRecipe.UNKNOWN;
@@ -346,6 +385,7 @@ final class CollectTask {
         }while(SystemClock.elapsedRealtime()<until);
         throw new IOException("未能进入制造总览 · 当前为"+observed+" · 请检查游戏画面");
     }
+    private long unknownFrame=-1;
     private void readConnectedFrame() throws Exception {
         grab();
         ImageSearch.Hit prompt=host.reconnect.find(frame);
@@ -376,14 +416,37 @@ final class CollectTask {
     }
     private void grab() throws Exception {
         // Retain the last analyzed frame while waiting for a new one. A stop may arrive here.
-        Bitmap next=host.taskFrame(stamp);
-        if(next==null)throw new IOException("无可用画面");
+        long deadline=SystemClock.elapsedRealtime()+PAGE_MS;
+        Bitmap next;
+        GameArea measured;
+        while(true){
+            host.checkTaskCancellation();
+            next=host.taskFrame(stamp);
+            try{host.checkTaskCancellation();}
+            catch(InterruptedException stopped){
+                if(next!=null && next!=source)Diagnostics.release(next);
+                throw stopped;
+            }
+            if(next!=null && stamp[0]!=unknownFrame){
+                try{
+                    measured=host.nativeMode()?GameArea.nativeCanvas(next):GameArea.measure(next);
+                    break;
+                }catch(IOException invalidArea){
+                    unknownFrame=stamp[0];
+                    observed="等待完整游戏画面";
+                }
+            }
+            if(next!=null && next!=source)Diagnostics.release(next);
+            if(SystemClock.elapsedRealtime()>=deadline)throw new IOException("等待新画面超时 · "+observed);
+            Thread.sleep(180);
+        }
+        unknownFrame=-1;
         if(frame!=source)Diagnostics.release(frame);
         Bitmap previous=source;
         source=next;frame=null;map=null;
         trace.track(host.nativeMode()?null:source,stamp[1],Diagnostics.enabled()?context():"");
         trace.release(previous);
-        area=host.nativeMode()?GameArea.nativeCanvas(source):GameArea.measure(source);
+        area=measured;
         frame=host.nativeMode()?source:area.normalized(source);
         map=new HudFrame(frame,this::readRegion,ocr::wordCenter,events.find(frame));
     }
@@ -486,6 +549,10 @@ final class CollectTask {
         Thread.sleep(up?750:450);
         return readRecipes(page,"配方列表加载");
     }
+    private void tapRecipeRow(RecipePage page,int row,boolean available)throws Exception{
+        if(available)anchoredTap(200,page.centers.get(row),map.listInset(),false);
+        else tap(page.columns.get(row),page.centers.get(row));
+    }
     private String selectedItem;
     private String selectRecipe(String recipe,int dept)throws Exception{
         selectedItem=recipe;
@@ -502,8 +569,17 @@ final class CollectTask {
             if(row>=0){
                 selectedItem=available?recipeNames.row(page.names.get(row)):recipe;
                 selectionFrame=stamp[0];
-                if(available)anchoredTap(200,page.centers.get(row),map.listInset(),false);
-                else tap(page.columns.get(row),page.centers.get(row));
+                try{
+                    tapRecipeRow(page,row,available);
+                }catch(FrameChanged changed){
+                    // Only a confirmed no-input response permits one fresh lookup.
+                    page=readRecipes(null,"重新核对当前配方");
+                    row=page.find(selectedItem,null);
+                    if(row<0)throw changed;
+                    selectionFrame=stamp[0];
+                    tapRecipeRow(page,row,available);
+                }
+
                 Thread.sleep(300);
                 await(Target.RECIPE,"配方详情与制造按钮",PAGE_MS,()->recipeReady(dept));
                 if(!available || map.command()==Command.START)return "";
@@ -651,6 +727,7 @@ final class CollectTask {
             if(outcome.isEmpty() && map.command()==Command.START){
                 host.progress(Main.DEPT[dept]+" · 已核对配方，正在制造 "+selectedItem);
                 begin(Send.START);
+                // First attempt uses the usual center on both displays.
                 anchoredTap(1110,662+map.actionOffset(),map.right(),true);
                 await(Target.START,"开工倒计时",TRANSACTION_MS,()->{
                     if(overview()){
@@ -680,6 +757,84 @@ final class CollectTask {
         if(notice.contains("无法领取")){observed="游戏提示无法领取";throw new IOException(observed);}
     }
     private boolean overview()throws Exception{return map.close==ImageSearch.Hit.NONE && map.overview() && !map.sheetVisible() && !reward();}
+    // Completion animation can hide both the badge and the moving highlight.
+    // Look for two long gold rails, relative to the outside of the same card.
+    static final class Completion {
+        private long first=-1,since;
+        boolean confirmed;
+        void reset(){first=-1;confirmed=false;}
+        boolean observe(Bitmap image,int x,int y,long id,long now){
+            if(x<0 || !rail(image,x,y+204,-1) || !rail(image,x,y+328,1)){
+                reset();
+                return false;
+            }
+            if(first<0 || now-since>3000){
+                first=id;
+                since=now;
+                return confirmed=false;
+            }
+            return confirmed=id!=first && now-since>=500;
+        }
+        private static boolean rail(Bitmap image,int x,int y,int direction){
+            for(int row=y-4;row<=y+4;row++){
+                int hits=0;
+                for(int col=x+170;col<x+370;col+=8){
+                    int p=image.getPixel(col,row),outside=image.getPixel(col,row+direction*8);
+                    int r=p>>16&255,g=p>>8&255,b=p&255;
+                    if(r>g && g-b>=9 && r-b>=20 && g-(outside>>8&255)>=30)hits++;
+                }
+                if(hits>=18)return true;
+            }
+            return false;
+        }
+    }
+    // Independent of the animated badge and rails. A blank card can yield nonempty OCR.
+    static final class ProductEvidence {
+        private long lastId=-1,firstTime,lastTime;
+        private int count;
+        private String product="";
+        boolean confirmed;
+        void reset(){count=0;confirmed=false;product="";lastId=-1;}
+        boolean observe(Bitmap image,int x,int y,String title,String timer,long id,long time){
+            String key=RecipeNames.key(title);
+            if(key.length()<2 || timer.matches(".*[0-9０-９:：].*")
+                    || strokes(image,x+166,y+209,194,18,false)<12
+                    || strokes(image,x+189,y+295,95,23,true)>=16){
+                reset();
+                return false;
+            }
+            if(!key.equals(product) || id<lastId || time<lastTime || time-lastTime>3000){
+                reset();
+                product=key;
+                firstTime=time;
+            }
+            if(id==lastId)return false;
+            lastId=id;
+            lastTime=time;
+            return confirmed=++count>=5 && time-firstTime>=2000;
+        }
+        // Count columns with local contrast. Uniform backgrounds are not text.
+        private static int strokes(Bitmap image,int x,int y,int w,int h,boolean timer){
+            int[] pixels=new int[w*h];
+            image.getPixels(pixels,0,w,x,y,w,h);
+            int columns=0;
+            // Compare horizontally across digits to ignore the vertical sweep of gold light.
+            for(int col=0;col<(timer?w-4:w);col++){
+                int low=255,high=0;
+                for(int i=col;i<pixels.length;i+=w){
+                    int green=pixels[i]>>8&255;
+                    if(timer){
+                        if(Math.abs(green-(pixels[i+4]>>8&255))>32){columns++;break;}
+                    }else{
+                        low=Math.min(low,green);
+                        high=Math.max(high,green);
+                    }
+                }
+                if(!timer && high-low>32)columns++;
+            }
+            return columns;
+        }
+    }
     private boolean ready(int dx,int dy){
         int inset=map.grid();
         if(inset<0)return false;
@@ -745,6 +900,15 @@ final class CollectTask {
                         host.progress(result);
                         report.append(result).append("\n");
                         break;
+                    }catch(FrameChanged changed){
+                        // The service declined this gesture. Keep the per-station sent bits
+                        // and reconcile from a new scene instead of repeating coordinates.
+                        unknownFrame=stamp[0];
+                        guard.interrupted(Target.OVERVIEW);
+                        if(!guard.retry())throw changed;
+                        host.progress("画面已变化，正在重新识别"+department);
+                        readConnectedFrame();
+                        enterOverview();
                     }catch(Recheck failure){
                         if(!guard.retry())throw new IOException("多次无法恢复"+department+" · 当前为"+observed);
                         host.progress("已识别"+observed+" · 返回总览重新核对"+department);
@@ -795,11 +959,13 @@ final class CollectTask {
         int dx=(i%2)*258,dy=(i/2)*270;
         // The lock label replaces both the level and the central idle caption.
         // A missing level alone is never evidence that a station is locked.
+        Completion completion=new Completion();
+        ProductEvidence product=new ProductEvidence();
         boolean[] locked={false};
         int previousLevel=StationLevel.current(prefs,i);
         StationLevel.Reading reading=new StationLevel.Reading(previousLevel);
         await(Target.OVERVIEW,Main.DEPT[i]+"状态",PAGE_MS,()->{
-            if(!overview())return false;
+            if(!overview()){completion.reset();product.reset();return false;}
             if(!ready(dx,dy)){
                 String caption=map.card("card.state",229+dx,269+dy,81,35);
                 if(!caption.contains("空闲")){
@@ -807,9 +973,24 @@ final class CollectTask {
                         locked[0]=true;
                         return true;
                     }
-                    if(!CLOCK.matcher(map.card("card.timer",189+dx,290+dy,100,32)).find())return false;
+                    String timer=map.card("card.timer",189+dx,290+dy,100,32);
+                    if(!CLOCK.matcher(timer).find()){
+                        if(timer.contains(":") || timer.contains("：") || map.grid()<0){
+                            completion.reset();
+                            product.reset();
+                            return false;
+                        }
+                        int x=map.grid()+dx,y=map.cardOffset()+dy;
+                        if(completion.observe(frame,x,y,stamp[0],SystemClock.elapsedRealtime())){
+                            product.reset();
+                        }else if(!product.observe(frame,x,y,map.card("card.product",160+dx,205+dy,207,24),
+                                timer,stamp[0],stamp[1]))return false;
+                        return reading.accept(map.card("card.level",204+dx,161+dy,74,33));
+                    }
                 }
             }
+            completion.reset();
+            product.reset();
             return reading.accept(map.card("card.level",204+dx,161+dy,74,33));
         });
         if(locked[0]){
@@ -826,7 +1007,9 @@ final class CollectTask {
             host.runOnUiThread(host.desk::refreshStrategy);
         }
         String state;
-        if(ready(dx,dy)){
+        if(completion.confirmed || product.confirmed || ready(dx,dy)){
+            if(product.confirmed)host.progress(Main.DEPT[i]+" · 连续至少5帧、2秒确认同一物品且无倒计时");
+            if(completion.confirmed)host.progress(Main.DEPT[i]+" · 未见角标，多帧确认完成边框");
             rememberItem(i,overviewItem(dx,dy,true));
             state=inspectOnly || !guard.canClaim()?"待领取":claim(i,269+dx,260+dy);
         }

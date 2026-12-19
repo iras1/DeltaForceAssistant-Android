@@ -80,7 +80,7 @@ final class WakePanel extends Panel {
             note("本机有安全锁，无法测试无密码解锁。");
             configured=false;
         }
-        if(!prefs.getBoolean("patrolUnlock",false)){
+        if(!WakeSecret.enabled(prefs)){
             note("自动解锁已关闭。可在首页开启，或重新保存解锁方式。");
             configured=false;
         }

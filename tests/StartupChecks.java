@@ -7,22 +7,22 @@ public final class StartupChecks {
         VirtualStart watch=new VirtualStart();
         watch.opened(500);
         check(watch.inspect(14999,false)==VirtualStart.WAITING);
-        check(watch.inspect(15500,false)==VirtualStart.RESTART);
+        check(watch.inspect(15500,false)==VirtualStart.WARN);
         watch.opened(17600);
         check(watch.inspect(32600,false)==VirtualStart.RECHECK);
         check(watch.inspect(47600,false)==VirtualStart.RECHECK);
         check(watch.inspect(62600,false)==VirtualStart.FAILED);
         check(watch.retries()==3);
         for(int good=0;good<60;good++){
-            int restart=0;
+            int warnings=0;
             watch=new VirtualStart();watch.opened(0);
             for(int step=0;step<=good;step++){
                 int action=watch.inspect(step*1000,step==good);
-                if(action==VirtualStart.RESTART){restart++;watch.opened(step*1000);}
-                check(action==(step==good?VirtualStart.READY:step==15?VirtualStart.RESTART:
+                if(action==VirtualStart.WARN){warnings++;}
+                check(action==(step==good?VirtualStart.READY:step==15?VirtualStart.WARN:
                         step==30||step==45?VirtualStart.RECHECK:VirtualStart.WAITING));
             }
-            check(restart<=1);
+            check(warnings==(good>15?1:0));
         }
         check(!VirtualStart.content(0,2304) && !VirtualStart.content(4,2304) && VirtualStart.content(80,2304));
         String pkg="com.tencent.tmgp.dfm";

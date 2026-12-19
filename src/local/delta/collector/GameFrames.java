@@ -147,6 +147,16 @@ final class GameFrames implements AutoCloseable {
     }
 
     /** Returns a separate bitmap owned by the caller. */
+    // Only the newly created display during a picker launch may use a static image.
+    // No relaxation of snapshot freshness for gameplay or transactions.
+    Bitmap pickerSnapshot(){
+        if(closed)return null;
+        return call(()->{
+            if(frame==0 || SystemClock.elapsedRealtime()-received>10000)return null;
+            Bitmap b=readCurrent();
+            return b==null?null:b.copy(Bitmap.Config.ARGB_8888,false);
+        });
+    }
     Bitmap snapshot() {return snapshot(null);}
     Bitmap snapshot(long[] stamp) {
         if (closed) return null;

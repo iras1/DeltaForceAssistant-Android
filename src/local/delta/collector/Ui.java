@@ -84,6 +84,42 @@ class Ui {
         int ripple=dark?0x27ffffff:0x19132c68;
         view.setBackground(new RippleDrawable(ColorStateList.valueOf(ripple),shape(color,corners),mask));
     }
+    void choiceMenu(View anchor,int width,java.util.List<String> items,int current,
+                    java.util.function.IntConsumer select){
+        if(items.isEmpty() || !anchor.isAttachedToWindow())return;
+        ScrollView scroll=new ScrollView(app);
+        GradientDrawable panel=shape(surface,14);
+        panel.setStroke(Math.max(1,d(.8f)),dark?0x40ffffff:0x1a14213b);
+        scroll.setPadding(d(5),d(5),d(5),d(5));
+        LinearLayout list=column();
+        scroll.addView(list,-1,-2);
+        PopupWindow menu=new PopupWindow(scroll,width,-2,true);
+        menu.setBackgroundDrawable(panel);
+        menu.setOutsideTouchable(true);
+        menu.setElevation(d(8));
+        for(int i=0;i<items.size();i++){
+            final int index=i;
+            boolean selected=i==current;
+            TextView item=label(null,items.get(i),14,selected?accent:ink);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            item.setSelected(selected);
+            item.setSingleLine();
+            item.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            item.setMinHeight(d(44));
+            item.setPadding(d(selected?10:34),d(5),d(10),d(5));
+            if(selected)leading(item,"check",17,accent);
+            press(item,selected?tint:surface,10);
+            list.addView(item,-1,-2);
+            item.setOnClickListener(v->{menu.dismiss();select.accept(index);});
+        }
+        int room=menu.getMaxAvailableHeight(anchor,d(4));
+        list.measure(View.MeasureSpec.makeMeasureSpec(Math.max(1,width-d(10)),View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.UNSPECIFIED);
+        int limit=Math.min(room,d(296));
+        menu.setHeight(Math.min(list.getMeasuredHeight()+d(10),Math.max(d(54),limit)));
+        menu.showAsDropDown(anchor,0,d(4),Gravity.END);
+        if(current>0)scroll.post(()->scroll.scrollTo(0,list.getChildAt(current).getTop()-d(44)));
+    }
     LinearLayout card(LinearLayout parent){
         LinearLayout box=column();
         box.setBackground(shape(surface,18));

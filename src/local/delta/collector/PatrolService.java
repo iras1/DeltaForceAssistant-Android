@@ -22,7 +22,7 @@ public class PatrolService extends Service {
         Notification.Builder builder=notification(this,"patrol","循环巡检").setContentTitle("特勤处助手");
         if("native".equals(getSharedPreferences("Main",0).getAll().get("runDisplay"))
                 && (intent==null || !"test_wake".equals(intent.getAction()))){
-            message="原生屏任务 · 返回助手可停止当前操作";
+            message="原生屏任务 · 可在任务台或通知栏停止";
             Intent stop=new Intent(this,Main.class).setAction("local.delta.collector.STOP_NATIVE")
                     .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
             builder.addAction(new Notification.Action.Builder((android.graphics.drawable.Icon)null,"停止任务",

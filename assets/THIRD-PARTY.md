@@ -21,3 +21,5 @@
 - [Aliothmoon/MAA-Meow](https://github.com/Aliothmoon/MAA-Meow/tree/f7997e044b909981d431495cd2829f5a51cf1132) 为上述功能的[上游来源](https://github.com/Aliothmoon/MaaFwApp/commit/ae7bee7bff3f39ddc31f035e3798b325dd179b86)。两处链接标识复核版本。
 
 **2026-12-15 修改声明**　特勤处助手贡献者在 GestureUnlock.java 中以 Java 实现相关逻辑，调整了设备评分、线程取消及录制结果传递，使用 DGR2 二进制存储，接入本应用的服务和界面。程序不提供担保。可在发布此 APK 的同一 Release 页面免费获取对应源码。
+
+- 可选直启的分身枚举与启动参数改编自 [DIYgod/pinky](https://github.com/DIYgod/pinky) 的 internal/driver/android/clones.go，移植为 Java 并接入 Android 服务。许可见 Pinky-LICENSE.txt（Apache-2.0）。

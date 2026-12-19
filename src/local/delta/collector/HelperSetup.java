@@ -4,12 +4,57 @@ package local.delta.collector;
 final class HelperSetup {
     static final int OVERLAY=1, POWER=2, NOTIFICATIONS=4, ALARMS=8;
     static final String ENABLED="autoSetupHelpers";
-    static final String DONE="helpersAttemptedV1";
+    static final int RUN=16, RUN_ANY=32, AUTO=64, POPUP=128;
+    static final int BACKGROUND=RUN|RUN_ANY, VENDOR=AUTO|POPUP;
+    static final int READ_ONLY=1<<16;
     private static final String SELF="local.delta.collector";
     static int supported(int sdk){
         return OVERLAY|POWER|(sdk>=33?NOTIFICATIONS:0)|(sdk>=31?ALARMS:0);
     }
     interface Command { boolean run(String... argv)throws Exception; }
+    interface Read { String read(String... argv)throws Exception; }
+
+    // Only recognise results for the individual operation being checked. A timestamp
+    // of an old rejection may follow the current mode and is not the current state.
+    static int state(String op,String output){
+        if(output==null)return -1;
+        String key=op.matches("\\d+")?"MIUIOP("+op+")":op;
+        int result=-1;
+        for(String row:output.split("\\R")){
+            String line=row.trim();
+            if(line.isEmpty() || line.equals("No operations."))continue;
+            if(result!=-1)return -1;
+            String prefix=key+":";
+            if(line.startsWith("Default mode:"))prefix="Default mode:";
+            if(!line.startsWith(prefix))return -1;
+            String mode=line.substring(prefix.length()).split(";",2)[0].trim();
+            if("allow".equals(mode))result=1;
+            else if("ignore".equals(mode) || "deny".equals(mode))result=0;
+            else return -1;
+        }
+        return result;
+    }
+    static int background(int user,boolean xiaomi,int mask,Read read,Command write){
+        if(user<0)return 0;
+        String id=Integer.toString(user);
+        int result=0;
+        for(int bit:new int[]{RUN,RUN_ANY,AUTO,POPUP}){
+            if((mask&bit)==0 || ((bit&VENDOR)!=0 && !xiaomi))continue;
+            String op=bit==RUN?"RUN_IN_BACKGROUND":bit==RUN_ANY?"RUN_ANY_IN_BACKGROUND":bit==AUTO?"10008":"10021";
+            String[] get={"/system/bin/cmd","appops","get","--user",id,SELF,op};
+            try{
+                int current=state(op,read.read(get));
+                if(current==0 && (mask&READ_ONLY)==0){
+                    write.run("/system/bin/cmd","appops","set","--user",id,SELF,op,"allow");
+                    current=state(op,read.read(get));
+                }
+                if(current>=0)result|=bit<<8;
+                if(current==1)result|=bit;
+            }catch(InterruptedException e){Thread.currentThread().interrupt();break;}
+            catch(Exception ignored){ /* Unknown means manual confirmation. */ }
+        }
+        return result;
+    }
     static int apply(int sdk,int user,int requested,Command command){
         if(user<0)return 0;
         int allowed=requested & supported(sdk),success=0;

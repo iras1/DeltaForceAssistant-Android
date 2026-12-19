@@ -28,6 +28,7 @@ final class PlanPanel extends Panel {
             if(!app.canStartTask() || !plan.error().isEmpty())return;
             android.content.SharedPreferences.Editor edit=ui.prefs.edit();
             plan.save(edit);
+            edit.remove(PatrolState.TRACKED);
             edit.apply();
             dialog.dismiss();
             ui.refreshRunControl();

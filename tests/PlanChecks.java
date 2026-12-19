@@ -348,14 +348,17 @@ public final class PlanChecks {
         check(loaded.mode==TaskPlan.TIMER && loaded.interval && loaded.minutes==15 && loaded.days==127);
         check(loaded.times.equals(p.times));
         check(!WakeSecret.automatic(prefs));
+        check(!prefs.contains("patrolUnlock") && WakeSecret.enabled(prefs));
         fields.put("patrolWake",true);
         WakeSecret.retireWakeSwitch(prefs);
         check(!prefs.contains("patrolWake"));
+        check(WakeSecret.enabled(prefs));
         fields.put("patrolUnlock",true);
         check(!WakeSecret.automatic(prefs));
         fields.put("wakeMethod",WakeSecret.PIN);
         check(WakeSecret.automatic(prefs));
         fields.put("patrolUnlock",false);
+        check(!WakeSecret.enabled(prefs));
         check(!WakeSecret.automatic(prefs));
         fields.put("wakeMethod",WakeSecret.GESTURE);
         fields.put("patrolUnlock",true);

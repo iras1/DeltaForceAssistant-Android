@@ -266,7 +266,7 @@ final class RecipeSheet extends Dialog {
             int gray = desk.dark ? 0xffaaaaaa : 0xff757575;
             text.setTextColor(!enabled ? gray : chosen ? desk.accent : desk.ink);
             row.getChildAt(2).setVisibility(chosen ? View.VISIBLE : View.INVISIBLE);
-            row.setBackground(desk.shape(chosen ? desk.tint : Color.TRANSPARENT, 12));
+            desk.press(row,chosen ? desk.tint : Color.TRANSPARENT,10);
             return row;
         }
     }

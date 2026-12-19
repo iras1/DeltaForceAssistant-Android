@@ -14,6 +14,9 @@ final class PatrolTimer {
 
     synchronized boolean arm(IBinder owner,String token,long elapsed,long wall){
         if(owner==null || token==null || token.isEmpty())return false;
+        if(active!=null && active.owner.equals(owner) && active.token.equals(token)
+                && active.elapsed==elapsed && active.wall==wall && active.thread.isAlive()
+                && active.left()>0)return true;
         cancel(null);
         Plan p=new Plan(owner,token,elapsed,wall);
         if(p.left()<=0)return false;

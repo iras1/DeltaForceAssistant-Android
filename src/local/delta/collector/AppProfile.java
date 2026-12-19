@@ -34,6 +34,6 @@ final class AppProfile {
         return out;
     }
     static boolean window(String line,String user,String pkg){
-        return line.contains(" u"+user+" "+pkg+"/");
+        return Pattern.compile("(?:^|[\\s{])u"+Pattern.quote(user)+"\\s+"+Pattern.quote(pkg)+"/").matcher(line).find();
     }
 }

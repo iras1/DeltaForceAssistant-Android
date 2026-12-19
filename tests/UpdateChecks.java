@@ -14,6 +14,7 @@ public final class UpdateChecks {
         test(UpdatePolicy.code("TeqinchuAssistant-1.0.8-8-arm64-v8a.apk","v1.0.8")==8);
         test(UpdatePolicy.code("TeqinchuAssistant-1.1.12-12-arm64-v8a.apk","v1.1.12")==12);
         test(UpdatePolicy.code("TeqinchuAssistant-1.1.13-13-arm64-v8a.apk","v1.1.13")==13);
+        test(UpdatePolicy.code("TeqinchuAssistant-1.1.14-14-arm64-v8a.apk","v1.1.14")==14);
         test(UpdatePolicy.code(name,tag)==56);
         test(UpdatePolicy.code(name,"v0.19.14")==0);
         for(String bad:new String[]{"0","056","2147483648","-1","99999999999","56x"})

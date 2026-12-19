@@ -12,12 +12,9 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
-import android.widget.ListPopupWindow;
-import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -260,23 +257,13 @@ final class StrategyPanel {
         if (!canEdit()) return;
         JSONObject saved = plans();
         ArrayList<String> names = planNames(saved);
-        ArrayList<String> labels = new ArrayList<>();
-        for (String name : names) labels.add((name.equals(active()) ? "✓  " : "    ") + name);
-        ListPopupWindow popup = new ListPopupWindow(app);
-        popup.setAnchorView(anchor);
-        popup.setWidth(anchor.getWidth());
-        popup.setVerticalOffset(desk.d(4));
-        popup.setModal(true);
-        popup.setAdapter(new ArrayAdapter<>(app, android.R.layout.simple_list_item_1, labels));
-        popup.setOnItemClickListener((list, view, index, id) -> {
+        desk.choiceMenu(anchor,anchor.getWidth(),names,names.indexOf(active()),index -> {
             if (!canEdit()) return;
-            popup.dismiss();
             SharedPreferences.Editor edit = prefs.edit();
             writeActive(edit, plans(), names.get(index));
             edit.apply();
             show(parent);
         });
-        popup.show();
     }
 
     private void managePlans(LinearLayout parent) {

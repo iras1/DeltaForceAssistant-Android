@@ -14,17 +14,20 @@ final class HomePanel {
     private final Main app;
     private final Console desk;
     final HomePermissions permissions;
-    private TextView rootState;
     private Button rootAuthorize;
-    private TextView serviceState, permissionState, application, packageName;
-    private Button serviceButton, authorize, open, select, unlockButton;
-    private Switch unlock;
+    private TextView serviceState;
+    private Button serviceButton, authorize, unlockButton;
+    private Switch unlock,compatibility;
+    private LinearLayout modeRow;
+    private TextView pickerHint;
+
+    private boolean updatingMode;
     private TextView wakeHint;
     private LinearLayout displayCard;
     private TextView displayTitle, displayDetail;
     private DisplayHint shownHint;
-    private ImageView appIcon;
-    private String iconPackage;
+    private LinearLayout gameRows;
+    private String shownEntry;
 
     HomePanel(Main app,Console desk){
         this.app=app;
@@ -80,48 +83,54 @@ final class HomePanel {
         desk.gap(parent,12);
 
         LinearLayout controller=desk.card(parent);
-        LinearLayout controllerHead=desk.row(controller);
-        desk.flex(controllerHead,"安卓控制器",17,desk.ink).setTypeface(null,Typeface.BOLD);
-        select=desk.compact(controllerHead,"选择本机应用",app::chooseApp);
-        desk.gap(controller,8);
+        desk.heading(controller,"安卓控制器","phone");
+        desk.gap(controller,16);
         desk.displayChoices(controller);
-        desk.gap(controller,12);
-        LinearLayout game=desk.row(controller);
-        appIcon=new ImageView(app);
-        iconPackage=null;
-        game.addView(appIcon,desk.d(42),desk.d(42));
-        LinearLayout info=desk.column();
-        info.setPadding(desk.d(10),0,desk.d(6),0);
-        game.addView(info,new LinearLayout.LayoutParams(0,-2,1));
-        application=desk.strong(info,"",15,desk.ink);
-        packageName=desk.label(info,"",12,desk.muted);
-        packageName.setSingleLine(true);
-        packageName.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        open=desk.compact(game,"打开",()->{desk.tab(1);app.open();});
-        open.setContentDescription("打开游戏");
-        open.setTextColor(desk.onAccent);
-        desk.press(open,desk.accent,12);
-        desk.gap(controller,2);
+        desk.gap(controller,8);
+        gameRows=desk.column();
+        controller.addView(gameRows,-1,-2);
+        shownEntry=null;
+        desk.divide(controller,0);
+        SharedPreferences choice=app.getPreferences(0);
+        modeRow=desk.row(controller);
+        TextView modeTitle=desk.strong(modeRow,"兼容模式",14,desk.ink);
+        modeTitle.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1f));
+        compatibility=desk.toggle(modeRow,"",choice.getBoolean("visualPicker",true));
+        compatibility.setLayoutParams(new LinearLayout.LayoutParams(-2,desk.d(44)));
+        compatibility.setContentDescription("兼容模式");
+        modeRow.setOnClickListener(v->{if(compatibility.isEnabled())compatibility.toggle();});
+        pickerHint=desk.label(controller,"",12,desk.muted);
+        pickerHint.setPadding(0,0,0,desk.d(6));
+        compatibility.setOnCheckedChangeListener((v,on)->{
+            if(updatingMode)return;
+            if(app.canChangeEntry()){
+                choice.edit().putBoolean("visualPicker",on).apply();
+                if(!on){
+                    choice.edit().putBoolean("confirmDirect",true).apply();
+                    app.catalog.refresh(true);
+                }
+                else if(!Pinky.user(app.entry).isEmpty())choice.edit().putInt("pickerOrdinal",0).putInt("pickerCount",-1).apply();
+            }
+            refresh();
+        });
 
         LinearLayout access=desk.card(parent);
         desk.heading(access,"权限管理","shield");
-        desk.gap(access,6);
+        desk.gap(access,10);
         TextView required=desk.label(access,"必需权限 · 二选一",14,desk.muted);
         required.setGravity(Gravity.CENTER_VERTICAL);
         required.setMinimumHeight(desk.d(40));
-        LinearLayout permissionRow=desk.row(access);
-        desk.flex(permissionRow,"Shizuku",14,desk.ink);
-        permissionState=desk.label(permissionRow,"",14,desk.good);
-        authorize=desk.compact(permissionRow,"授权",()->ShizukuSetup.select(app));
-        permissionRow.setMinimumHeight(desk.d(42));
+        authorize=permissions.setting(access,"Shizuku",null,()->ShizukuSetup.select(app));
         desk.divide(access,0);
-        LinearLayout rootRow=desk.row(access);
-        desk.flex(rootRow,"Root",14,desk.ink);
-        rootState=desk.label(rootRow,"",14,desk.good);
-        rootAuthorize=desk.compact(rootRow,"授权",app::authorizeRoot);
-        rootRow.setMinimumHeight(desk.d(42));
+        rootAuthorize=permissions.setting(access,"Root",null,app::authorizeRoot);
+        if(ScreenCompat.showRootHint(Build.VERSION.SDK_INT)){
+            TextView rootHint=desk.label(access,"Android 13 使用虚拟屏时，请选择 Shizuku 模式。",12,desk.muted);
+            rootHint.setPadding(0,0,0,desk.d(8));
+        }
         desk.divide(access,0);
         permissions.show(access);
+        desk.divide(access,0);
+        permissions.showAccessibility(access);
 
         LinearLayout wakeCard=desk.card(parent);
         LinearLayout wakeHeader=desk.row(wakeCard);
@@ -129,12 +138,13 @@ final class HomePanel {
         title.setTypeface(null,Typeface.BOLD);
         desk.leading(title,"moon",19,desk.accent);
         unlockButton=desk.compact(wakeHeader,"唤醒解锁",()->new WakePanel(desk).show());
+        desk.label(wakeCard,"后台调度与锁屏手势设计参考 Aliothmoon/MaaFwApp",12,desk.muted);
         SharedPreferences prefs=app.getPreferences(0);
         TextView wakeInfo=desk.label(wakeCard,"到点上号时，助手会自动唤醒屏幕。开启「自动解锁」后，助手还会尝试解锁。上号操作中途息屏会影响脚本运行，其余时间无需亮屏。",12,desk.muted);
         wakeInfo.setLineSpacing(desk.d(2),1f);
         wakeInfo.setPadding(0,desk.d(5),0,desk.d(10));
         desk.divide(wakeCard,0);
-        unlock=desk.toggle(wakeCard,"自动解锁",prefs.getBoolean("patrolUnlock",false));
+        unlock=desk.toggle(wakeCard,"自动解锁",WakeSecret.enabled(prefs));
         unlock.setOnCheckedChangeListener((view,checked)->{
             prefs.edit().putBoolean("patrolUnlock",checked).apply();
             app.patrolWakeSettingsChanged();
@@ -143,25 +153,15 @@ final class HomePanel {
         refresh();
     }
 
-    private void showChoice(TextView state,Button button,String label,String action,boolean enabled){
-        boolean selected=action.isEmpty();
-        desk.update(state,label);
-        state.setTextColor(selected?desk.good:desk.warning);
-        state.setPadding(0,0,selected || label.isEmpty()?0:desk.d(8),0);
-        desk.update(button,action);
-        button.setVisibility(selected?View.GONE:View.VISIBLE);
-        button.setEnabled(enabled);
-    }
-
     private void refreshDisplayHint(){
         if(app.nativeMode()){
             if(shownHint==null && displayCard.isClickable())return;
             shownHint=null;
             displayCard.setBackground(desk.shape(desk.tint,16));
-            displayTitle.setText("原生屏 · 允许助手在后台运行");
+            displayTitle.setText("原生屏 · 将会持续占用屏幕");
             displayTitle.setTextColor(desk.ink);
             desk.leading(displayTitle,"info",17,desk.accent);
-            displayDetail.setText("游戏会占用前台。若打开后任务停住，点此查看助手的电池优化权限。只建议备用机以及虚拟屏出现问题时使用。");
+            displayDetail.setText("游戏在前台运行时，助手需要后台运行权限。若任务中断，可点此检查电池优化设置。仅建议在虚拟屏运行异常时使用。");
             displayDetail.setTextColor(desk.ink);
             displayCard.setOnClickListener(v->permissions.openAppDetails());
             return;
@@ -198,7 +198,8 @@ final class HomePanel {
             SharedPreferences p=app.getPreferences(0);
             boolean editable=canChange && !app.testWaiting();
             unlock.setEnabled(editable);
-            if(editable)unlock.setChecked(p.getBoolean("patrolUnlock",false));
+
+            if(editable)unlock.setChecked(WakeSecret.enabled(p));
             unlockButton.setEnabled(editable);
             unlockButton.setAlpha(unlockButton.isEnabled()?1f:.55f);
             String hint=!unlock.isChecked()?"如有锁屏，需手动解锁":
@@ -213,25 +214,134 @@ final class HomePanel {
         ControlAccess.ManagerAction action=ControlAccess.managerAction(ShizukuSetup.installed(app),running,granted);
         if(action!=ControlAccess.ManagerAction.AUTHORIZE){
             boolean present=action==ControlAccess.ManagerAction.OPEN;
-            showChoice(permissionState,authorize,present?"未运行":"未安装",present?"打开":"安装",selectable);
-        }else showChoice(permissionState,authorize,choice.shizukuState,choice.shizukuAction,selectable);
-        showChoice(rootState,rootAuthorize,choice.rootState,choice.rootAction,selectable);
+            permissions.choice(authorize,present?"打开":"安装",selectable);
+        }else permissions.choice(authorize,"可选".equals(choice.shizukuAction)?(granted?"切换":"授权"):choice.shizukuAction,selectable);
+        permissions.choice(rootAuthorize,"可选".equals(choice.rootAction)?"授权":choice.rootAction,selectable);
+        permissions.onAuthorization(granted || app.rootVerified);
         permissions.refresh();
 
-        ComponentName component=ComponentName.unflattenFromString(AppProfile.base(app.entry==null?"":app.entry));
-        String pkg=component==null?"":component.getPackageName();
-        String name=desk.prefs.getString("entryLabel","");
-        desk.update(application,component==null?"尚未选择应用":name.isEmpty()?pkg:name);
-        desk.update(packageName,app.live && !app.entry.equals(app.activeEntry)?"运行中 · "+app.activePackage:pkg);
-        if(!pkg.equals(iconPackage)){
-            iconPackage=pkg;
-            try{appIcon.setImageDrawable(app.getPackageManager().getApplicationIcon(pkg));}
-            catch(PackageManager.NameNotFoundException missing){appIcon.setImageDrawable(desk.icon("phone",35,desk.muted));}
+        String entry=app.entry==null?"":app.entry;
+        boolean editable=app.canChangeEntry();
+        boolean game=entry.startsWith(GuidePolicy.GAME+"/");
+        boolean byOrder=game && desk.prefs.getBoolean("visualPicker",true);
+        modeRow.setVisibility(game?View.VISIBLE:View.GONE);
+        compatibility.setEnabled(editable);
+        updatingMode=true;
+        compatibility.setChecked(byOrder);
+        updatingMode=false;
+        pickerHint.setVisibility(game?View.VISIBLE:View.GONE);
+        desk.update(pickerHint,byOrder?"请点击“搜索分身”，期间不要操控手机，避免影响软件识别。":"识别不到游戏分身或启动出现异常时，请开启兼容模式");
+        int count=desk.prefs.getInt("pickerCount",0);
+        int ordinal=desk.prefs.getInt("pickerOrdinal",0);
+        String current=entry+"#"+desk.prefs.getBoolean("confirmDirect",false)+"#"+editable+"#"+byOrder+"#"+app.catalog.revision()
+                +"#"+app.catalog.scanning()+"#"+app.usingRoot()+"#"+granted
+                +"#"+count+"#"+ordinal+"#"+app.searching;
+        if(!current.equals(shownEntry)){
+            gameRows.removeAllViews();
+            if(byOrder)renderPicker(count,ordinal,editable);
+            else renderEntries(entry,editable,granted);
         }
-        select.setEnabled(canChange);
-        open.setEnabled(canChange);
-        open.setAlpha(canChange?1f:.5f);
-        select.setAlpha(canChange?1f:.5f);
+        shownEntry=current;
+    }
+
+    private void renderPicker(int count,int ordinal,boolean editable){
+        String search=app.searching?"搜索中…":"搜索分身";
+        if(count<2||count>99){
+            Button button=gameButton(GuidePolicy.GAME,"三角洲行动",search,app::searchCopies);
+            button.setEnabled(editable);
+            return;
+        }
+        for(int i=1;i<=count;i++){
+            if(i>1)desk.divide(gameRows,52);
+            final int index=i;
+            String name="三角洲行动 · "+number(i);
+            boolean selected=i==ordinal;
+            Button button=gameButton(GuidePolicy.GAME,name,"",()->{
+                if(!app.canChangeEntry())return;
+                desk.prefs.edit().putInt("pickerOrdinal",index).apply();
+                refresh();
+            });
+            button.setSelected(selected);
+            button.setTag(name);
+            permissions.renderStatus(button,selected?"已选择":"选择",selected,!selected&&editable);
+        }
+        LinearLayout footer=desk.row(gameRows);
+        desk.flex(footer,"按系统弹窗顺序排列",12,desk.muted);
+        desk.compact(footer,app.searching?search:"重新搜索分身",app::searchCopies).setEnabled(editable);
+        desk.gap(gameRows,8);
+    }
+
+    private static String number(int i){
+        String digits="零一二三四五六七八九";
+        if(i>=100)return String.valueOf(i);
+        if(i<10)return digits.substring(i,i+1);
+        return (i<20?"":digits.substring(i/10,i/10+1))+"十"+(i%10==0?"":digits.substring(i%10,i%10+1));
+    }
+
+    private void renderEntries(String entry,boolean editable,boolean granted){
+        ComponentName component=ComponentName.unflattenFromString(Pinky.component(entry));
+        String pkg=component==null?GuidePolicy.GAME:component.getPackageName();
+        String primary=Pinky.component(entry);
+        PackageManager pm=app.getPackageManager();
+        String label="三角洲行动";
+        if(!GuidePolicy.GAME.equals(pkg)){
+            try{label=pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString();}
+            catch(PackageManager.NameNotFoundException e){label=pkg;}
+        }
+        if(component==null || !Pinky.user(entry).isEmpty()){
+            android.content.Intent launch=pm.getLaunchIntentForPackage(pkg);
+            if(launch!=null&&launch.getComponent()!=null)primary=launch.getComponent().flattenToString();
+        }
+        java.util.List<String> rows=app.catalog.rows(primary);
+        if(rows.isEmpty()){
+            desk.label(gameRows,"请前往「设置」选择游戏启动入口",13,desk.muted);
+            return;
+        }
+        boolean hasCopies=rows.size()>1 || !Pinky.user(entry).isEmpty();
+        for(int i=0;i<rows.size();i++){
+            String value=rows.get(i);
+            String name=hasCopies?label+" · "+number(i+1):label;
+            String savedLabel=i==0?label:label+"（分身"+(i==1?"":" "+i)+"）";
+            boolean picked=value.equals(entry) && !desk.prefs.getBoolean("confirmDirect",false);
+            if(i>0)desk.divide(gameRows,52);
+            Button pick=gameButton(value,name,"",()->app.chooseDirect(value,savedLabel));
+            pick.setSelected(picked);
+            pick.setTag(name+(i==0?"，本体":"，分身"));
+
+            permissions.renderStatus(pick,picked?"已选择":"选择",picked,!picked && editable);
+        }
+        if(app.catalog.scanning())desk.label(gameRows,"正在检测分身…",12,desk.muted);
+        else if(!app.catalog.known()){
+            String hint=app.usingRoot()?"加载 Root 服务后检测分身":granted?"加载服务后可重新检测分身":"授权 Shizuku 或加载 Root 服务后检测分身";
+            desk.label(gameRows,hint,12,desk.muted);
+        }else if(!entry.isEmpty()&&!rows.contains(entry)){
+            desk.label(gameRows,"上次选择的分身未检测到，请重新选择。",12,desk.warning);
+        }
+        if(!app.catalog.known()&&!Pinky.user(entry).isEmpty())
+            desk.label(gameRows,"上次选择："+desk.prefs.getString("entryLabel",label),12,desk.muted);
+    }
+    private Button gameButton(String entry,String name,String text,Runnable action){
+        // Direct rows carry a launcher component and optional Android user ID.
+        // Resolver rows only carry the common package name.
+        int slash=entry.indexOf('/');
+        String pkg=slash<0?entry:entry.substring(0,slash);
+        String user=Pinky.user(entry);
+        PackageManager pm=app.getPackageManager();
+        LinearLayout game=desk.row(gameRows);
+        game.setPadding(0,desk.d(4),0,desk.d(4));
+        ImageView icon=new ImageView(app);
+        game.addView(icon,desk.d(42),desk.d(42));
+        try{icon.setImageDrawable(pm.getApplicationIcon(pkg));}
+        catch(PackageManager.NameNotFoundException missing){icon.setImageDrawable(desk.icon("phone",35,desk.muted));}
+        LinearLayout info=desk.column();
+        info.setPadding(desk.d(10),0,desk.d(6),0);
+        game.addView(info,new LinearLayout.LayoutParams(0,-2,1));
+        desk.strong(info,name,15,desk.ink);
+        TextView subtitle=desk.label(info,user.isEmpty()?pkg:pkg+"@"+user,12,desk.muted);
+        subtitle.setSingleLine(true);
+        subtitle.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        Button result=desk.compact(game,text,action);
+        result.setMinimumWidth(desk.d(76));
+        return result;
     }
 }
-

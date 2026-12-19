@@ -11,15 +11,17 @@ import java.text.SimpleDateFormat;
 import java.util.*;
 
 final class Console extends Ui {
-    final LinearLayout root, body, overlay, nav, taskHead, content;
-    final FrameLayout layers;
+    final LinearLayout root, body, nav, taskHead, content, taskPage;
+    private final LinearLayout[] pages=new LinearLayout[4];
+    private final TabStage layers;
+    private LinearLayout overlay;
     final TextView[] recipes=new TextView[4], clocks=new TextView[4], levels=new TextView[4];
     final Button[] tabs=new Button[4];
     TextView session, history;
     FrameLayout idle;
     Button run, quick;
     LinearLayout planRow;
-    TextView planMode,planHint;
+    TextView planMode,planHint,planDetail;
     Button planButton;
     boolean showingOutput;
     final RunLog runLog;
@@ -43,17 +45,25 @@ final class Console extends Ui {
         runLog=new RunLog(app.getSharedPreferences("run_log",0));
         root=column();
         app.setContentView(root);
-        layers=new FrameLayout(app);
+        layers=new TabStage(app);
         root.addView(layers,new LinearLayout.LayoutParams(-1,0,1));
-        body=sheet();
-        overlay=sheet();
-        ((View)overlay.getParent()).setVisibility(View.GONE);
+        taskPage=column();
+        for(int i=0;i<pages.length;i++){
+            ScrollView scroll=new ScrollView(app);
+            if(i==1)taskPage.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            View page=i==1?taskPage:scroll;
+            page.setVisibility(View.INVISIBLE);
+            layers.addView(page,-1,-1);
+            pages[i]=sheet(scroll);
+        }
+        body=pages[1];
+        overlay=pages[0];
         taskHead=column();
         body.addView(taskHead);
         content=column();
         footer=column();
         footer.setPadding(d(16),0,d(16),d(6));
-        root.addView(footer);
+        taskPage.addView(footer,-1,-2);
         nav=row(root);
         nav.setPadding(d(6),d(3),d(6),d(3));
         home=new HomePanel(app,this);
@@ -61,11 +71,9 @@ final class Console extends Ui {
         if(prefs.contains("history"))prefs.edit().remove("history").apply();
     }
 
-    private LinearLayout sheet(){
-        ScrollView scroll=new ScrollView(app);
+    private LinearLayout sheet(ScrollView scroll){
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
-        layers.addView(scroll,-1,-1);
         LinearLayout container=column();
         container.setPadding(d(16),d(12),d(16),d(12));
         scroll.addView(container);
@@ -127,11 +135,18 @@ final class Console extends Ui {
         action(row(overview),"同步四站状态",this::syncStations);
         planRow=row(footer);
         planRow.setMinimumHeight(d(48));
-        planMode=strong(planRow,"",14,ink);
-        planHint=flex(planRow,"",11,muted);
-        planHint.setPadding(d(6),0,d(4),0);
-        planHint.setMaxLines(2);
-        planHint.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout summary=column();
+        summary.setPadding(0,d(5),d(4),d(5));
+        planRow.addView(summary,new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout headline=row(summary);
+        planMode=strong(headline,"",14,ink);
+        planHint=flex(headline,"",12,muted);
+        planHint.setPadding(d(6),0,0,0);
+        planDetail=label(summary,"",12,muted);
+        planDetail.setPadding(0,d(3),0,0);
+        planDetail.setFontFeatureSettings("'tnum' 1");
+        planDetail.setTextLocale(Locale.SIMPLIFIED_CHINESE);
+        planDetail.setTextDirection(View.TEXT_DIRECTION_LTR);
         planButton=compact(planRow,"任务计划",()->new PlanPanel(this).show());
         planButton.setCompoundDrawables(null,null,icon("up",14,accent),null);
         planButton.setCompoundDrawablePadding(d(4));
@@ -139,7 +154,7 @@ final class Console extends Ui {
         run=action(commands,"开始任务",app::startFromConsole);
         run.setTextSize(16);
         run.setTypeface(null,Typeface.BOLD);
-        quick=action(commands,"快捷选项",this::quickOptions);
+        quick=action(commands,"更多选项",this::quickOptions);
         quick.setTextColor(accent);
         press(quick,tint,14);
         LinearLayout.LayoutParams mainSize=new LinearLayout.LayoutParams(0,d(48),1.65f);
@@ -228,23 +243,37 @@ final class Console extends Ui {
     private void renderHistory(){
         history.setText(runLog.styled(muted,danger));
     }
+    private void chooseFlowTest(){
+        new AlertDialog.Builder(app)
+                    .setTitle("选择流程测试开始时间")
+                    .setItems(new String[]{"1 分钟后","2 分钟后","5 分钟后","10 分钟后","30 分钟后"},
+                        (dialog,index)->app.scheduleFlowTest(new int[]{1,2,5,10,30}[index]))
+                    .setNegativeButton("取消",null).show();
+    }
     void quickOptions(){
         Dialog dialog=new Dialog(app);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout panel=column();panel.setPadding(d(18),d(16),d(18),d(14));panel.setBackground(shape(surface,16));
-        label(panel,"快捷选项",20,ink).setTypeface(null,Typeface.BOLD);gap(panel,10);
+        label(panel,"更多选项",20,ink).setTypeface(null,Typeface.BOLD);gap(panel,10);
         LinearLayout first=new LinearLayout(app);panel.addView(first);
-        action(first,"打开游戏",()->{dialog.dismiss();app.open();});
+        action(first,"流程测试",()->{dialog.dismiss();chooseFlowTest();});
         action(first,"重置配方排除记录",()->{dialog.dismiss();resetRecipeExclusions();});
         LinearLayout second=new LinearLayout(app);panel.addView(second);
         action(second,"调试日志",()->{dialog.dismiss();app.feedback.show();});
         action(second,"登号时间",()->{dialog.dismiss();scheduleSettings();});
         LinearLayout stopRow=new LinearLayout(app);panel.addView(stopRow);
         action(stopRow,app.nativeMode()?"关闭原生屏游戏":"关闭虚拟屏并停止游戏",()->{dialog.dismiss();app.closeGameNow();}).setTextColor(danger);
+        Switch mute=toggle(panel,"静音",prefs.getBoolean(RoundAudio.KEY,true));
+        mute.setOnCheckedChangeListener((v,on)->{
+            prefs.edit().putBoolean(RoundAudio.KEY,on).apply();
+            app.refreshGameAudio();
+        });
         Switch lock=toggle(panel,"任务结束后自动锁屏",prefs.getBoolean(RoundLockPolicy.KEY,false));
         label(panel,"每轮收菜成功后锁屏。定时上线前手机已亮屏解锁，或执行中操作了助手时跳过。",12,muted);
         lock.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(RoundLockPolicy.KEY,on).apply());
-        dialog.setContentView(panel);Window window=dialog.getWindow();
+        ScrollView options=new ScrollView(app);
+        options.addView(panel);
+        dialog.setContentView(options);Window window=dialog.getWindow();
         window.setBackgroundDrawableResource(android.R.color.transparent);window.setGravity(Gravity.BOTTOM);
         dialog.show();window.setLayout(-1,-2);
     }
@@ -404,7 +433,9 @@ final class Console extends Ui {
     void tab(int n){
         if(Diagnostics.enabled())Diagnostics.event("ui.tab="+n);
         cooldownHint=null;
+        boolean enteringHome=n==0 && active!=0;
         active=n;
+        if(enteringHome)app.catalog.refresh(false);
         app.updatePreviewTarget();
         String[] icons={"home","task","chart","settings"};
         for(int i=0;i<4;i++){
@@ -414,10 +445,13 @@ final class Console extends Ui {
             tabs[i].setTypeface(null,i==n?Typeface.BOLD:Typeface.NORMAL);
             tabs[i].setCompoundDrawables(null,icon(icons[i],22,color),null,null);
         }
-        View layer=(View)overlay.getParent();layer.setVisibility(n==1?View.GONE:View.VISIBLE);
-        ((View)body.getParent()).setVisibility(n==1?View.VISIBLE:View.INVISIBLE);
+        layers.show(n);
         refreshRunControl();
-        overlay.removeAllViews();((ScrollView)layer).scrollTo(0,0);
+        if(n!=1){
+            overlay=pages[n];
+            overlay.removeAllViews();
+            ((ScrollView)overlay.getParent()).scrollTo(0,0);
+        }
         if(n==0)home.show(overlay);
         if(n==1)renderSection(section);
         if(n==2)market();
@@ -432,11 +466,7 @@ final class Console extends Ui {
             option("sliders","制造策略","四站配方、队列模式与补料预算",()->{tab(1);showSection(1);});
             option("clock","登号时间","上线时间与收菜后的游戏关闭时间",()->scheduleSettings());
             group("工具与通知");
-            option("play","流程测试","延时上线，进入特勤处制造总览后结束",()->new AlertDialog.Builder(app)
-                    .setTitle("选择流程测试开始时间")
-                    .setItems(new String[]{"1 分钟后","2 分钟后","5 分钟后","10 分钟后","30 分钟后"},
-                        (dialog,index)->app.scheduleFlowTest(new int[]{1,2,5,10,30}[index]))
-                    .setNegativeButton("取消",null).show());
+            option("play","流程测试","模拟一遍到达上号时间后软件自动上号的完整流程，到特勤处界面结束。",this::chooseFlowTest);
 
             option("bell","消息推送",prefs.getString("hook","").isEmpty()?"本机异常通知 · Webhook 未设置":"Webhook 已设置 · 收菜完成、任务异常与满仓",this::alerts);
             option("refresh","重置配方排除记录","换号后可重新尝试此前明确提示未解锁的配方",this::resetRecipeExclusions);
@@ -658,30 +688,12 @@ final class Console extends Ui {
     }
     private void chooseLevel(int dept,View anchor){
         if(!strategy.canEdit())return;
-        LinearLayout list=column();
-        list.setBackground(shape(surface,14));
-        list.setPadding(d(5),d(5),d(5),d(5));
-        PopupWindow menu=new PopupWindow(list,d(132),-2,true);
-        menu.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
-        menu.setOutsideTouchable(true);
-        menu.setElevation(d(8));
-        for(int i=1;i<=3;i++){
-            final int choice=i;
-            boolean selected=stationLevel(dept)==i;
-            TextView option=label(null,(selected?"✓  ":"    ")+"Lv."+i,14,selected?accent:ink);
-            option.setGravity(Gravity.CENTER_VERTICAL);
-            option.setPadding(d(10),0,d(10),0);
-            press(option,selected?tint:surface,10);
-            list.addView(option,-1,d(42));
-            option.setOnClickListener(v->{
-                menu.dismiss();
-                if(!strategy.canEdit())return;
-                StationLevel.choose(prefs,configuredPackage(),dept,choice);
-                refreshStations();
-                refreshStrategy();
-            });
-        }
-        menu.showAsDropDown(anchor,0,d(4),Gravity.END);
+        choiceMenu(anchor,d(132),Arrays.asList("Lv.1","Lv.2","Lv.3"),stationLevel(dept)-1,index->{
+            if(!strategy.canEdit())return;
+            StationLevel.choose(prefs,configuredPackage(),dept,index+1);
+            refreshStations();
+            refreshStrategy();
+        });
     }
     void ensureStrategyPrices(){
         requestMarket(MarketGate.Trigger.DEMAND);
@@ -772,19 +784,28 @@ final class Console extends Ui {
     void refreshRunControl(){
         boolean activeTask=app.taskActive();
         boolean inTaskTab=active==1;
-        footer.setVisibility(inTaskTab || activeTask?View.VISIBLE:View.GONE);
-        planRow.setVisibility(inTaskTab?View.VISIBLE:View.GONE);
+        // Idle controls belong to the sliding task page. The live controls stay above nav.
+        LinearLayout owner=activeTask?root:taskPage;
+        if(footer.getParent()!=owner){
+            ((ViewGroup)footer.getParent()).removeView(footer);
+            owner.addView(footer,activeTask?root.indexOfChild(nav):-1,new LinearLayout.LayoutParams(-1,-2));
+        }
+        planButton.setVisibility(!activeTask || inTaskTab?View.VISIBLE:View.GONE);
         int mode=TaskPlan.mode(prefs);
+        PatrolState state=app.patrolState();
         update(planMode,TaskPlan.MODES[mode]);
-        update(planHint,mode==TaskPlan.AUTO?(prefs.getBoolean(TaskPlan.EXCLUDE,false)?"防顶号已开启":"按最早完工时间上线"):mode==TaskPlan.TIMER?(prefs.getBoolean("taskInterval",false)?"固定间隔":"固定时刻"):"");
-        quick.setVisibility(inTaskTab?View.VISIBLE:View.GONE);
+        update(planHint,state.status);
+        planHint.setTextColor(state.alert?warning:activeTask?accent:muted);
+        update(planDetail,state.detail.replace(" 上线 · 剩余 ","\u00a0上线  ·  剩余\u00a0"));
+        planDetail.setVisibility(state.detail.isEmpty()?View.GONE:View.VISIBLE);
+        quick.setVisibility(!activeTask || inTaskTab?View.VISIBLE:View.GONE);
         if(run.getTag()==null || run.isSelected()!=activeTask){
             run.setTag(true);
             run.setSelected(activeTask);
             press(run,activeTask?0xffd83e50:accent,14);
             run.setTextColor(activeTask?Color.WHITE:onAccent);
         }
-        update(run,activeTask?"停止任务":app.busy?"任务处理中":"开始任务");
+        update(run,state.button);
         run.setEnabled(activeTask || app.canStartTask());
         planButton.setEnabled(app.canStartTask());
         planButton.setAlpha(planButton.isEnabled()?1f:.55f);
@@ -792,7 +813,7 @@ final class Console extends Ui {
     void refresh(){
         int color=app.nextPass>0?accent:app.live?good:app.busy?warning:muted;
         if(color!=connectionColor){connectionColor=color;GradientDrawable dot=shape(color,5);dot.setBounds(0,0,d(7),d(7));session.setCompoundDrawables(dot,null,null,null);session.setCompoundDrawablePadding(d(6));}
-        update(session,app.repeat && app.nextPass>0?"下次上线时间   "+stamp(app.nextPass):app.taskActive() || app.busy?"任务处理中":app.nativeMode()?"原生屏 · 返回助手停止当前操作":app.live?"虚拟屏已连接":"虚拟屏未连接");
+        update(session,app.repeat && app.nextPass>0?"下次上线时间   "+stamp(app.nextPass):app.taskActive() || app.busy?"任务处理中":app.nativeMode()?(app.live?"原生屏已启动":"原生屏未启动"):app.live?"虚拟屏已连接":"虚拟屏未连接");
         refreshRunControl();
         if(active==0)home.refresh();
         if(active==2)refreshCooldown();

@@ -30,6 +30,7 @@ public final class Diagnostics extends Application {
     private static boolean justStarted;
     private static Timer pulse;
     private static volatile Notice pending=Notice.NONE;
+    private static final IncidentPolicy.Invitations invitations=new IncidentPolicy.Invitations();
     static boolean enabled(){return active;}
     static boolean saving(){return saving;}
     static int recording(){return active?generation:-1;}
@@ -43,7 +44,7 @@ public final class Diagnostics extends Application {
     }
     private static void post(Notice kind){
         pending=kind;
-        prefs.edit().putString("notice",kind.name()).apply();
+        if(kind!=Notice.INVITE)prefs.edit().putString("notice",kind.name()).apply();
         notifyLogs();
     }
     static boolean arm(){
@@ -125,6 +126,7 @@ public final class Diagnostics extends Application {
         // Earlier versions did not ask to record logcat, or to keep verified native game frames.
         prefs=getSharedPreferences("diagnostic_session_v110",MODE_PRIVATE);
         try{pending=Notice.valueOf(prefs.getString("notice","NONE"));}catch(RuntimeException invalid){pending=Notice.NONE;}
+        if(pending==Notice.INVITE)acknowledge(Notice.INVITE);
         String phase=prefs.getString("phase","");
         if("armed".equals(phase) || "recording".equals(phase) || "sealing".equals(phase)){
             try{
@@ -150,7 +152,6 @@ public final class Diagnostics extends Application {
             try{
                 // No screenshot, Binder, ZIP work or waiting for the UI on a crashing thread.
                 if(active && session!=null)session.events.add(line("CRASH tid="+thread.getId()+" "+DebugStore.trace(failure)));
-                else if(!saving && !armed())prefs.edit().putString("notice",Notice.INVITE.name()).commit();
             }catch(Throwable ignored){}
             finally{if(original!=null)original.uncaughtException(thread,failure);}
         });
@@ -291,7 +292,7 @@ public final class Diagnostics extends Application {
     static void failure(String reason,String steps,String context){
         if(saving || armed())return;
         if(!active){
-            if(pending==Notice.NONE)post(Notice.INVITE);
+            if(pending==Notice.NONE && invitations.failed(taskId))post(Notice.INVITE);
             return;
         }
         String safe=DebugStore.safeRun(reason).trim();
