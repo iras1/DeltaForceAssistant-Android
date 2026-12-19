@@ -272,9 +272,9 @@ public final class PlanChecks {
         fields.clear();map.clear();
         checkTaskMessages(prefs);
         LoginTiming timingDefaults=new LoginTiming(prefs);
-        check(timingDefaults.autoClose && timingDefaults.closeSeconds==10);
-        check(!LoginTiming.canClose(timingDefaults.closeSeconds,13000));
-        check(LoginTiming.canClose(timingDefaults.closeSeconds,13001));
+        check(timingDefaults.autoClose && timingDefaults.closeSeconds==5);
+        check(!LoginTiming.canClose(timingDefaults.closeSeconds,8000));
+        check(LoginTiming.canClose(timingDefaults.closeSeconds,8001));
         prefs.edit().putBoolean("closeGameAfterRound",false).putInt("closeSeconds",0).apply();
         LoginTiming savedTiming=new LoginTiming(prefs);
         check(!savedTiming.autoClose && savedTiming.closeSeconds==0);

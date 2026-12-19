@@ -10,7 +10,7 @@ final class LoginTiming {
         seconds=bounded(p.getInt("lead",10));
         late=p.getBoolean("loginLate",false);
         autoClose=p.getBoolean("closeGameAfterRound",true);
-        closeSeconds=bounded(p.getInt("closeSeconds",10));
+        closeSeconds=bounded(p.getInt("closeSeconds",5));
     }
     static int bounded(int value){return Math.max(0,Math.min(MAX,value));}
     static int parse(String value){

@@ -1011,7 +1011,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             }
         };
         timer.postDelayed(pendingGameClose,seconds*1000L);
-        String message=seconds==0?"本轮已完成，正在关闭游戏":"本轮已完成，"+seconds+" 秒后关闭游戏";
+        String message=seconds==0?"本轮已完成，正在关闭游戏":"流程完毕，游戏将在"+seconds+"秒后自动关闭";
         desk.log(message);msg(message);
         desk.refreshRunControl();
     }
