@@ -47,6 +47,8 @@ final class ReconnectPrompt {
         ImageSearch.Hit hit=button.find(frame,0);
         if(hit!=ImageSearch.Hit.NONE){
             ImageSearch.Hit heading=title.find(frame,0);
+            // Native resampling can soften the long heading while the green button stays sharp.
+            if(heading==ImageSearch.Hit.NONE && hit.score>=900)heading=title.find(frame,0,.60);
             if(heading!=ImageSearch.Hit.NONE){
                 if(!hit.found() || !heading.found())return ImageSearch.Hit.AMBIGUOUS;
                 if(hit.y>heading.y+35 && Math.abs(hit.x-heading.x)<frame.getWidth()/3 && green(frame,hit)){

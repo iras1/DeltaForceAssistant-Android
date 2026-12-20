@@ -15,13 +15,13 @@ public final class CompatService extends ScreenService {
     private CompatService(Context context,IBinder owner,int uid){
         super(context);this.owner=owner;client=uid;
     }
-    private boolean exchange(int code)throws RemoteException{
+    private int exchange(int code)throws RemoteException{
         Parcel req=Parcel.obtain(),reply=Parcel.obtain();
         try{
             req.writeInterfaceToken(CompatProvider.OWNER);
             if(code==CompatProvider.REGISTER)req.writeStrongBinder(this);
-            if(!owner.transact(code,req,reply,0))return false;
-            reply.readException();return reply.readInt()==1;
+            if(!owner.transact(code,req,reply,0))return 0;
+            reply.readException();return reply.readInt();
         }finally{req.recycle();reply.recycle();}
     }
     private void stop(){
@@ -34,10 +34,21 @@ public final class CompatService extends ScreenService {
             if(Binder.getCallingUid()!=client || Binder.getCallingPid()!=clientPid || clientPid<=0)
                 throw new SecurityException("controller");
             if(code==STOP){stop();return true;}
-            boolean allowed=false;
-            try{allowed=!ending.get() && exchange(CompatProvider.VALID);}
-            finally{if(!allowed)stop();}
-            if(!allowed || ending.get())throw new SecurityException("lease expired");
+            int grant=0;
+            try{if(!ending.get())grant=exchange(CompatProvider.VALID);}
+            finally{if(grant==0)stop();}
+            if(grant==0 || ending.get())throw new SecurityException("lease expired");
+            // The service has not dispatched any input yet. Use the same
+            // re-read result as a frame change if authorization had to wait.
+            if(grant==2 && (code==TRANSACTION_gesture || code==TRANSACTION_nativeGesture
+                    || code==TRANSACTION_nativeRecipeScroll)){
+                reply.writeNoException();
+                reply.writeString(NativeScreen.CHANGED_BEFORE_INPUT+" reason=authority_reconnected");
+                return true;
+            }
+            if(grant==2 && code==TRANSACTION_fillGameEditor){
+                reply.writeNoException();reply.writeInt(0);return true;
+            }
         }
         return super.onTransact(code,data,reply,flags);
     }
@@ -98,7 +109,7 @@ public final class CompatService extends ScreenService {
         service.clientPid=result.getInt("pid",-1);
         if(service.clientPid<=0)return;
         owner.linkToDeath(service::stop,0);
-        if(!service.exchange(CompatProvider.REGISTER))return;
+        if(service.exchange(CompatProvider.REGISTER)==0)return;
         registered.set(true);
         Looper.loop();
     }

@@ -101,6 +101,29 @@ final class ProfitPlan {
     List<String> candidates(int department,int level){
         return new ArrayList<>(ranking(department,level).keySet());
     }
+    private static double hours(JSONObject item,int level){
+        JSONObject levels=item.optJSONObject("durations_by_level");
+        JSONObject duration=levels==null?null:levels.optJSONObject(Integer.toString(level));
+        double hours=duration==null?0:duration.optDouble("duration_seconds",0)/3600.0;
+        return hours<=0?item.optDouble("period_hours",0):hours;
+    }
+    // The ranking divides this net profit for one complete batch by its duration.
+    // Manual recipes can lose money even though negative rates are hidden in the ranking.
+    synchronized Long batchProfit(int department,int level,String output){
+        Long result=null;
+        for(int i=0;i<recipes.length();i++){
+            JSONObject item=recipes.optJSONObject(i);
+            if(!PLACES[department].equals(item.optString("place")) || item.optInt("required_level",1)>level)continue;
+            String name=displayName(item);
+            if(department==1)name=AmmoNames.game(name,item.optString("output_object_id",""));
+            if(!name.equals(output))continue;
+            double profit=item.optDouble("estimated_profit",Double.NaN);
+            if(result!=null || item.optInt("missing_price_count")>0 || !(hours(item,level)>0)
+                    || !Double.isFinite(profit) || Math.abs(profit)>=Long.MAX_VALUE/4)return null;
+            result=Math.round(profit);
+        }
+        return result;
+    }
     synchronized Map<String,Double> ranking(int department,int level){
         String key=department+":"+level;
         Map<String,Double> cached=rankings.get(key);
@@ -113,10 +136,7 @@ final class ProfitPlan {
             String name=displayName(item);
             // Preserve ranking eligibility independently from manual catalogue aliases.
             if(name.isEmpty() || Arrays.asList("金.300BLK","紫.300BLK","蓝.300BLK",".300 BLK").contains(name))continue;
-            JSONObject levels=item.optJSONObject("durations_by_level");
-            JSONObject duration=levels==null?null:levels.optJSONObject(Integer.toString(level));
-            double hours=duration==null?0:duration.optDouble("duration_seconds",0)/3600.0;
-            if(hours<=0)hours=item.optDouble("period_hours",0);
+            double hours=hours(item,level);
             double profit=item.optDouble("estimated_profit",Double.NaN);
             if(hours>0 && profit>=0)rates.put(name,profit/hours);
         }

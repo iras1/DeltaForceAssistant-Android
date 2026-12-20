@@ -35,12 +35,26 @@ public class PatrolService extends Service {
     }
     public android.os.IBinder onBind(Intent i){return null;}
     public void onDestroy(){Diagnostics.event("patrol.service.stop");if(wake!=null && wake.isHeld())wake.release();super.onDestroy();}
+    static boolean enabled(Main app,String event){
+        SharedPreferences p=app.devicePrefs();
+        return p.getBoolean("localAlerts",true) && p.getBoolean("local."+event,!event.equals("start"));
+    }
+    static void starting(Main app){
+        if(!enabled(app,"start"))return;
+        try{
+            NotificationManager manager=app.getSystemService(NotificationManager.class);
+            if(manager.areNotificationsEnabled())manager.notify(34,notification(app,"round_start","任务开始")
+                    .setContentTitle(app.notificationPrefix()+"任务开始")
+                    .setContentText("正在前往特勤处……").setAutoCancel(true).build());
+        }catch(RuntimeException ignored){Diagnostics.event("notification.start.unavailable");}
+    }
     static void problem(Main app,String report){
         push(app,Webhook.failureMessage(report));
         boolean warehouse=report.contains("仓库空间不足");
+        if(!enabled(app,warehouse?"full":"error"))return;
         NotificationManager manager=app.getSystemService(NotificationManager.class);
         Notification alert=notification(app,warehouse?"storage":"task_errors",warehouse?"仓库提醒":"任务异常")
-                .setContentTitle(warehouse?"任务已停止 · 仓库空间不足":"任务异常，已停止")
+                .setContentTitle(app.notificationPrefix()+(warehouse?"任务已停止 · 仓库空间不足":"任务异常，已停止"))
                 .setContentText(report).setStyle(new Notification.BigTextStyle().bigText(report))
                 .setAutoCancel(true).build();
         if(manager.areNotificationsEnabled())manager.notify(32,alert);
@@ -48,26 +62,36 @@ public class PatrolService extends Service {
     static void roundCompleted(Main app){
         SharedPreferences prefs=app.getPreferences(0);
         boolean skipped=StationStatus.hasLevelSkip(prefs,Main.DEPT.length);
-        if(!skipped && prefs.getString("hook","").isEmpty())return;
+        boolean review=StationStatus.hasReview(prefs,Main.DEPT.length);
+        if(!review && !skipped && PushStore.count(app)==0)return;
         String report=StationStatus.summary(prefs,app.activePackage,Main.DEPT,System.currentTimeMillis());
         push(app,report);
-        if(skipped){
+        if((skipped || review) && enabled(app,"error")){
             NotificationManager manager=app.getSystemService(NotificationManager.class);
             if(manager.areNotificationsEnabled())manager.notify(33,notification(app,"task_errors","任务异常")
-                    .setContentTitle("本轮收菜完成 · 已跳过等级不足的制造站")
-                    .setContentText("请核对制造总览中的等级")
+                    .setContentTitle(app.notificationPrefix()+(review?"部分制造站待复查":"本轮收菜完成 · 已跳过等级不足的制造站"))
+                    .setContentText(review?"请查看制造总览和运行日志":"请核对制造总览中的等级")
                     .setStyle(new Notification.BigTextStyle().bigText(report)).setAutoCancel(true).build());
         }
     }
-    private static void push(Main app,String summary){
-        String endpoint=app.getPreferences(0).getString("hook","");
-        if(endpoint.isEmpty())return;
+    // Event entry for other tasks. Pass a user-facing summary only.
+    static void push(Main app,String summary){
+        final String message=app.notificationPrefix()+summary;
+        final RunLog owner=app.desk.runLog;
+        final String profile=app.profileId();
         int generation=app.desk.runLog.generation();
-        new Thread(()->{
-            boolean sent=Webhook.send(endpoint,summary);
-            Diagnostics.event(sent?"notification.sent":"notification.failed");
-            if(!sent)
-                app.runOnUiThread(()->app.desk.pushFailed(generation));
-        },"task-webhook").start();
+        for(PushChannel channel:PushChannel.values()){
+            SharedPreferences settings=PushStore.source(app,channel);
+            if(!PushStore.enabled(settings,channel))continue;
+            java.util.function.Consumer<Boolean> result=sent->{
+                if(sent)Diagnostics.event("notification.sent");
+                else app.runOnUiThread(()->{
+                    if(!app.isDestroyed() && owner==app.desk.runLog && profile.equals(app.profileId()))
+                        app.desk.pushFailed(generation,channel.title);
+                });
+            };
+            try{channel.dispatch(PushStore.read(settings,channel),message,result);}
+            catch(Exception ignored){result.accept(false);}
+        }
     }
 }

@@ -25,7 +25,7 @@ class Ui {
     }
 
     void applyPalette(){
-        theme=prefs.getInt("appearance",0);
+        theme=app.devicePrefs().getInt("appearance",0);
         delta=theme==3;
         int mode=app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         dark=theme==2 || delta || (theme==0 && mode==Configuration.UI_MODE_NIGHT_YES);

@@ -35,6 +35,10 @@ final class ColdStartChecks {
             return new Bitmap(page);
         }
         @Override void taskTap(int x,int y)throws CollectTask.FrameChanged{
+            if(page.equals("HOME") && x==28+Bitmap.off && y==31){
+                taps.add("BACK");
+                throw new CollectTask.FrameChanged();
+            }
             if(seen<2 || frame<=refusedAt+1)throw new AssertionError("not stable");
             int dx=Bitmap.off;
             boolean match=page.equals("MODE") && x==195+dx && y==650
@@ -54,6 +58,7 @@ final class ColdStartChecks {
     private static void verify(String name,boolean success,String expected,String... frames)throws Exception{
         Replay m=new Replay(name,frames);
         String result=new CollectTask(m,new Labels(),new TaskTrace()).run(true,true);
+        if(success)expected+=",BACK";
         if(result.startsWith("流程测试成功")!=success || !String.join(",",m.taps).equals(expected)
                 || Production.confirmed!=0 || name.equals("moving") && m.changed!=3
                 || name.equals("recover") && m.changed!=1 || name.equals("timeout") && !result.contains("加载超时"))

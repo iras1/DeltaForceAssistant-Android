@@ -10,6 +10,10 @@ final class PermissionOptions {
 
     PermissionOptions(SharedPreferences prefs){this.prefs=prefs;}
 
+    static String autoAction(boolean known,boolean allowed,boolean automatic){
+        return !known?"去设置":!allowed?"授权":automatic?"已自动获取":"已授权";
+    }
+
     boolean automatic(){return prefs.getBoolean(HelperSetup.ENABLED,false);}
     void setAutomatic(boolean on){prefs.edit().putBoolean(HelperSetup.ENABLED,on).apply();}
 

@@ -17,7 +17,7 @@ final class WakePanel extends Panel {
     private int selected;
     WakePanel(Console ui){
         super(ui,"唤醒解锁");
-        prefs=ui.prefs;
+        prefs=ui.app.devicePrefs();
         selected=WakeSecret.mode(prefs);
         render();
         UnlockRecorder.listen(this::render);

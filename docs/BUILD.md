@@ -13,7 +13,7 @@
 
 ## 从仓库根目录运行
 
-先设置 JAVA_HOME 和 ANDROID_SDK_ROOT 指向本机工具目录。依赖缓存单独存放在仓库外。
+先设置 JAVA_HOME 和 ANDROID_SDK_ROOT 指向本机工具目录。另安装 Android NDK r27d，将 ANDROID_NDK_HOME 指向该 NDK 根目录，以便编译 ARM64 工作进程。依赖缓存单独存放在仓库外。
 
 ```powershell
 $build = @{

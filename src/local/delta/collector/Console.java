@@ -15,7 +15,8 @@ final class Console extends Ui {
     private final LinearLayout[] pages=new LinearLayout[4];
     private final TabStage layers;
     private LinearLayout overlay;
-    final TextView[] recipes=new TextView[4], clocks=new TextView[4], levels=new TextView[4];
+    private final ArrayList<Account> accounts=new ArrayList<>();
+    private final Map<String,TextView> dots=new LinkedHashMap<>();
     final Button[] tabs=new Button[4];
     TextView session, history;
     FrameLayout idle;
@@ -29,7 +30,7 @@ final class Console extends Ui {
     final Button[] sections=new Button[3];
     int section;
     final HomePanel home;
-    final StrategyPanel strategy;
+
 
     int active, marketLevel=2, marketDept;
     ProfitPlan snapshot;
@@ -42,7 +43,7 @@ final class Console extends Ui {
     final Runnable tick=new Runnable(){public void run(){refresh();timer.postDelayed(this,1000);}};
     Console(Main app){
         super(app);
-        runLog=new RunLog(app.getSharedPreferences("run_log",0));
+        runLog=new RunLog(app.profileFile("run_log"));
         root=column();
         app.setContentView(root);
         layers=new TabStage(app);
@@ -67,7 +68,7 @@ final class Console extends Ui {
         nav=row(root);
         nav.setPadding(d(6),d(3),d(6),d(3));
         home=new HomePanel(app,this);
-        strategy=new StrategyPanel(app,this);
+
         if(prefs.contains("history"))prefs.edit().remove("history").apply();
     }
 
@@ -111,28 +112,8 @@ final class Console extends Ui {
         overview=column();content.addView(overview);
         strategyHost=column();content.addView(strategyHost);
         logHost=column();content.addView(logHost);
-        for(int row=0;row<2;row++){
-            LinearLayout pair=row(overview);
-            pair.setGravity(Gravity.TOP);
-            for(int k=0;k<2;k++){
-                int i=row*2+k;
-                LinearLayout card=column();
-                card.setPadding(d(13),d(11),d(10),d(11));
-                press(card,surface,16);
-                LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,-1,1);
-                size.setMargins(k*d(5),0,(1-k)*d(5),d(10));
-                pair.addView(card,size);
-                stationHeader(card,i);
-                recipes[i]=label(card,"",13,muted);
-                recipes[i].setMaxLines(2);
-                recipes[i].setEllipsize(TextUtils.TruncateAt.END);
-                gap(card,4);
-                clocks[i]=strong(card,"",19,accent);
-                clocks[i].setFontFeatureSettings("tnum");
-                card.setOnClickListener(v->showSection(1));
-            }
-        }
-        action(row(overview),"同步四站状态",this::syncStations);
+        accounts.clear();
+        rebuildAccounts();
         planRow=row(footer);
         planRow.setMinimumHeight(d(48));
         LinearLayout summary=column();
@@ -169,18 +150,21 @@ final class Console extends Ui {
     }
     private void renderSection(int index){
         section=index;
+        rebuildAccounts();
+        dots.clear();
         overview.setVisibility(index==0?View.VISIBLE:View.GONE);
         strategyHost.setVisibility(index==1?View.VISIBLE:View.GONE);
         logHost.setVisibility(index==2?View.VISIBLE:View.GONE);
         for(int i=0;i<sections.length;i++)segment(sections[i],i==index);
         if(index==0)refreshStations();
-        if(index==1)strategy.show(strategyHost);
+        if(index==1)showStrategies();
         if(index==2)showLogs();
         if(app.status!=null)app.status.setVisibility(index==2?View.GONE:View.VISIBLE);
     }
     void showLogs(){
         logHost.removeAllViews();history=null;
         app.feedback.header(logHost);
+        dots.clear();
         if(!showingOutput){
             history=label(logHost,"",14,ink);
             history.setBackground(shape(surface,16));
@@ -189,22 +173,32 @@ final class Console extends Ui {
             history.setTextIsSelectable(true);
             renderHistory();return;
         }
-        LinearLayout switches=row(logHost);
-        switches.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        for(Account account:accounts){
+            LinearLayout switches=row(logHost);
+            switches.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+            TextView name=account.heading(switches);
+            if(name!=null)name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+            outputLog(switches,account.prefs,account.id);
+        }
+    }
+    private void outputLog(LinearLayout switches,SharedPreferences prefs,String profile){
         Button clear=compact(switches,"清空产出日志",()->new AlertDialog.Builder(app)
-            .setTitle("清空产出日志？").setMessage("将删除四个制造站的全部产出统计。队列进度会保留。")
+            .setTitle(accounts.size()>1?"清空"+Profiles.label(app,profile)+"的产出日志？":"清空产出日志？").setMessage("将删除四个制造站的全部产出统计。队列进度会保留。")
             .setNegativeButton("取消",null).setPositiveButton("清空",(dialog,id)->{
                 Production.clear(prefs);showLogs();
             }).show());
         clear.setTextColor(danger);press(clear,Color.TRANSPARENT,12);
         org.json.JSONObject data=Production.counts(prefs);
         org.json.JSONObject quantities=Production.quantities(prefs);
+        LinearLayout summary=row(card(logHost));
+        leading(flex(summary,"预收入合计",15,ink),"wallet",17,accent);
+        String total=BatchIncome.logTotal(data,quantities);
+        int color=total.startsWith("−")?danger:total.startsWith("+")?good:muted;
+        strong(summary,total,18,color).setFontFeatureSettings("tnum");
         clear.setEnabled(data.length()!=0);
         if(data.length()==0){
             label(card(logHost),"暂无产出，脚本确认开工后会在这里累计。",14,muted);
             clear.setAlpha(.45f);
-        }else{
-            label(logHost,"按开工次数累计。预计产出只统计已识别数量的批次。",12,muted);
         }
         for(int i=0;i<4;i++){
             org.json.JSONObject station=data.optJSONObject(String.valueOf(i));
@@ -243,7 +237,16 @@ final class Console extends Ui {
     private void renderHistory(){
         history.setText(runLog.styled(muted,danger));
     }
-    private void chooseFlowTest(){
+    private void forAccount(Runnable action){
+        List<String> ids=Profiles.visible(app);
+        if(ids.size()==1){action.run();return;}
+        String[] names=new String[ids.size()];
+        for(int i=0;i<names.length;i++)names[i]=Profiles.label(app,ids.get(i));
+        new AlertDialog.Builder(app).setTitle("选择游戏入口").setItems(names,(d,i)->
+                app.withProfile(ids.get(i),action)).setNegativeButton("取消",null).show();
+    }
+    private void chooseFlowTest(){forAccount(()->app.desk.flowTime());}
+    private void flowTime(){
         new AlertDialog.Builder(app)
                     .setTitle("选择流程测试开始时间")
                     .setItems(new String[]{"1 分钟后","2 分钟后","5 分钟后","10 分钟后","30 分钟后"},
@@ -257,24 +260,24 @@ final class Console extends Ui {
         label(panel,"更多选项",20,ink).setTypeface(null,Typeface.BOLD);gap(panel,10);
         LinearLayout first=new LinearLayout(app);panel.addView(first);
         action(first,"流程测试",()->{dialog.dismiss();chooseFlowTest();});
-        action(first,"重置配方排除记录",()->{dialog.dismiss();resetRecipeExclusions();});
+        action(first,"重置配方排除记录",()->{dialog.dismiss();forAccount(()->app.desk.resetRecipeExclusions());});
         LinearLayout second=new LinearLayout(app);panel.addView(second);
-        action(second,"二级密码",()->{dialog.dismiss();GameSecret.show(Console.this);});
-        action(second,"登号时间",()->{dialog.dismiss();scheduleSettings();});
+        action(second,"二级密码",()->{dialog.dismiss();forAccount(()->GameSecret.show(app.desk));});
+        action(second,"登号时间",()->{dialog.dismiss();forAccount(()->app.desk.scheduleSettings());});
         LinearLayout stopRow=new LinearLayout(app);panel.addView(stopRow);
         action(stopRow,app.nativeMode()?"关闭原生屏游戏":"关闭虚拟屏并停止游戏",()->{dialog.dismiss();app.closeGameNow();}).setTextColor(danger);
-        Switch mute=toggle(panel,"静音",prefs.getBoolean(RoundAudio.KEY,true));
+        Switch mute=toggle(panel,"静音",app.devicePrefs().getBoolean(RoundAudio.KEY,true));
         SpannableString caption=new SpannableString("静音　上号时自动为游戏静音，结束后恢复");
         caption.setSpan(new android.text.style.RelativeSizeSpan(12f/14f),3,caption.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         caption.setSpan(new android.text.style.ForegroundColorSpan(muted),3,caption.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         mute.setText(caption);
         mute.setOnCheckedChangeListener((v,on)->{
-            prefs.edit().putBoolean(RoundAudio.KEY,on).apply();
+            app.devicePrefs().edit().putBoolean(RoundAudio.KEY,on).apply();
             app.refreshGameAudio();
         });
-        Switch lock=toggle(panel,"任务结束后自动锁屏",prefs.getBoolean(RoundLockPolicy.KEY,false));
+        Switch lock=toggle(panel,"任务结束后自动锁屏",app.devicePrefs().getBoolean(RoundLockPolicy.KEY,false));
         label(panel,"每轮收菜成功后锁屏。定时上线前手机已亮屏解锁，或执行中操作了助手时跳过。",12,muted);
-        lock.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean(RoundLockPolicy.KEY,on).apply());
+        lock.setOnCheckedChangeListener((v,on)->app.devicePrefs().edit().putBoolean(RoundLockPolicy.KEY,on).apply());
         ScrollView options=new ScrollView(app);
         options.addView(panel);
         dialog.setContentView(options);Window window=dialog.getWindow();
@@ -287,7 +290,7 @@ final class Console extends Ui {
         refreshStrategy();
         Toast.makeText(app,"已重置配方排除记录",Toast.LENGTH_SHORT).show();
     }
-    void syncStations(){app.syncStations();}
+
 
     private void previewCover(){
         idle=new FrameLayout(app);
@@ -304,7 +307,7 @@ final class Console extends Ui {
         idle.setBackground(new Landscape(delta,dark,true));
         app.frame.setOutlineProvider(new ViewOutlineProvider(){
             public void getOutline(View v,Outline o){
-                o.setRoundRect(0,0,v.getWidth(),v.getHeight(),app.live?0:d(radius(17)));
+                o.setRoundRect(0,0,v.getWidth(),v.getHeight(),d(radius(17)));
             }
         });
         app.frame.setClipToOutline(true);
@@ -329,7 +332,7 @@ final class Console extends Ui {
         ((ScrollView)overlay.getParent()).post(()->((ScrollView)overlay.getParent()).scrollTo(0,scrollY));
     }
     void displayChoices(LinearLayout parent){
-        String[] labels={"虚拟屏运行","原生屏运行（beta）"};
+        String[] labels={"虚拟屏运行","原生屏运行"};
         LinearLayout group=row(parent);
         for(int i=0;i<labels.length;i++){
             final boolean nativeScreen=i==1;
@@ -348,10 +351,12 @@ final class Console extends Ui {
             b.setContentDescription(labels[i]);
             b.setMinHeight(d(42));
             b.setPadding(d(3),d(7),d(3),d(7));
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,i==0?0.84f:1.32f);
+            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,0.84f);
             params.setMarginEnd(d(6));b.setLayoutParams(params);
         }
         TextView description=flex(group,app.nativeMode()?"占用手机前台":"可实现后台运行",12,muted);
+        // Pass the width previously reserved for the Beta suffix to the description.
+        ((LinearLayout.LayoutParams)description.getLayoutParams()).weight=1.48f;
         description.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         description.setTextAlignment(View.TEXT_ALIGNMENT_GRAVITY);
     }
@@ -395,7 +400,7 @@ final class Console extends Ui {
             item.setOnClickListener(v->{
                 dialog.dismiss();
                 if(index==theme)return;
-                prefs.edit().putInt("appearance",index).apply();
+                app.devicePrefs().edit().putInt("appearance",index).apply();
                 changeTheme();
             });
         }
@@ -468,13 +473,13 @@ final class Console extends Ui {
             option("palette","外观主题",THEMES[theme],this::chooseTheme);
             option("phone","游戏启动入口",prefs.getString("entryLabel","选择已安装的游戏"),()->{app.chooseApp();});
             option("sliders","制造策略","四站配方、队列模式与补料预算",()->{tab(1);showSection(1);});
-            option("clock","登号时间","上线时间与收菜后的游戏关闭时间",()->scheduleSettings());
+            option("clock","登号时间","上线时间与收菜后的游戏关闭时间",()->forAccount(()->app.desk.scheduleSettings()));
             group("工具与通知");
-            option("lock","二级密码","补齐材料时自动填写游戏二级密码",()->GameSecret.show(Console.this));
-            option("play","流程测试","模拟一遍到达上号时间后软件自动上号的完整流程，到特勤处界面结束。",this::chooseFlowTest);
+            option("lock","二级密码","补齐材料时自动填写游戏二级密码",()->forAccount(()->GameSecret.show(app.desk)));
+            option("play","流程测试","模拟定时自动上号，确认进入特勤处后，前往部门读取哈夫币并返回大厅。",this::chooseFlowTest);
 
-            option("bell","消息推送",prefs.getString("hook","").isEmpty()?"本机异常通知 · Webhook 未设置":"Webhook 已设置 · 收菜完成、任务异常与满仓",this::alerts);
-            option("refresh","重置配方排除记录","换号后可重新尝试此前明确提示未解锁的配方",this::resetRecipeExclusions);
+            option("bell","消息推送",(app.devicePrefs().getBoolean("localAlerts",true)?"本机通知已开启":"本机通知已关闭")+" · 已启用 "+PushStore.count(app)+" 个推送渠道",this::alerts);
+            option("refresh","重置配方排除记录","换号后可重新尝试此前明确提示未解锁的配方",()->forAccount(()->app.desk.resetRecipeExclusions()));
             group("帮助与关于");
             option("book","使用指南","快速上手与安全说明",app::reviewGuide);
             final String qqGroup=FeedbackPanel.GROUP;
@@ -503,59 +508,149 @@ final class Console extends Ui {
     void alerts(){
         Panel panel=new Panel(this,"消息推送");
         LinearLayout form=panel.content;
-        heading(form,"本机通知","bell");
-        gap(form,5);
-        label(form,"任务异常或仓库已满时，助手会发送本机通知。",13,muted);
+        SharedPreferences device=app.devicePrefs();
+        LinearLayout title=row(form);
+        TextView name=flex(title,"本机通知",17,ink);
+        name.setTypeface(null,Typeface.BOLD);
+        leading(name,"bell",19,accent);
+        Switch master=toggle(title,"",device.getBoolean("localAlerts",true));
+        master.setLayoutParams(new LinearLayout.LayoutParams(-2,d(44)));
+        master.setContentDescription("本机通知");
+        label(form,"选择在这台设备上接收的提醒。关闭后，运行中的任务仍会保留通知栏停止入口。",13,muted);
+        Button drawer=action(row(form),"展开推送选项",()->{});
+        LinearLayout details=column();
+        form.addView(details,-1,-2);
+        details.setVisibility(View.GONE);
+        HomePermissions.styleDrawer(this,drawer,false);
+        drawer.setOnClickListener(v->{
+            boolean open=details.getVisibility()!=View.VISIBLE;
+            details.setVisibility(open?View.VISIBLE:View.GONE);
+            drawer.setText(open?"关闭推送选项":"展开推送选项");
+            HomePermissions.styleDrawer(this,drawer,open);
+        });
+        String[] keys={"start","error","full"},labels={"任务开始时","任务出错时","账号满仓时"};
+        for(int i=0;i<keys.length;i++){
+            String key="local."+keys[i];
+            Switch option=toggle(details,labels[i],device.getBoolean(key,i!=0));
+            option.setEnabled(master.isChecked());
+            option.setAlpha(master.isChecked()?1f:.45f);
+            option.setOnCheckedChangeListener((v,on)->device.edit().putBoolean(key,on).apply());
+        }
+        master.setOnCheckedChangeListener((v,on)->{
+            device.edit().putBoolean("localAlerts",on).apply();
+            for(int i=0;i<details.getChildCount();i++){
+                details.getChildAt(i).setEnabled(on);
+                details.getChildAt(i).setAlpha(on?1f:.45f);
+            }
+            if(active==3)tab(3);
+        });
         gap(form,14);
         divide(form,0);
         gap(form,14);
-        strong(form,"Webhook 推送",16,ink);
+        strong(form,"外部推送",16,ink);
         gap(form,6);
-        label(form,"支持钉钉、飞书和通用 Webhook。每轮收菜完成后推送四站状态，异常停止时推送原因。",13,muted);
+        label(form,"收菜完成、任务异常或满仓时，发送到已开启的渠道。外部推送独立于本机通知，所有账号共用新配置。",13,muted);
+        for(PushChannel channel:PushChannel.values()){
+            gap(form,8);
+            boolean on=PushStore.enabled(PushStore.source(app,channel),channel);
+            Button entry=action(row(form),channel.title+"    ·    "+(on?"已启用":"未启用"),()->{
+                panel.dialog.dismiss();
+                editPush(channel);
+            });
+            if(on){entry.setTextColor(accent);press(entry,tint,12);}
+        }
+        panel.show();
+    }
+    private void editPush(PushChannel channel){
+        Panel panel=new Panel(this,channel.title);
+        panel.dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        LinearLayout form=panel.content;
+        SharedPreferences settings=PushStore.source(app,channel);
+        Switch enabled=toggle(form,"启用此渠道",PushStore.enabled(settings,channel));
+        label(form,channel.help,13,muted);
+        if(channel==PushChannel.AUTO && PushStore.scoped(app))
+            label(form,"当前显示此账号的旧地址。保存后，所有账号共用本页地址和开关，其他旧地址停用。",13,ink);
+        String[] saved;
+        try{saved=PushStore.read(settings,channel);}
+        catch(Exception error){
+            label(form,"无法解密，请重新填写。关闭并清空保存将删除原配置。",13,ink);
+            saved=new String[channel.fields.length];
+        }
+        EditText[] fields=new EditText[channel.fields.length];
+        for(int i=0;i<fields.length;i++){
+            gap(form,10);
+            label(form,channel.fields[i],12,muted);
+            EditText field=fields[i]=new EditText(app);
+            field.setSingleLine(true);
+            field.setSaveEnabled(false);
+            field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            boolean secret=channel!=PushChannel.EMAIL || i==2;
+            field.setInputType(InputType.TYPE_CLASS_TEXT|(secret?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS));
+            field.setText(saved[i]);
+            field.setTextSize(14);
+            field.setTextColor(ink);
+            field.setBackground(shape(soft,12));
+            field.setPadding(d(12),0,d(12),0);
+            form.addView(field,-1,d(46));
+        }
         gap(form,12);
-        EditText field=new EditText(app);
-        field.setSingleLine(true);
-        field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        field.setHint("HTTPS Webhook 地址（选填）");
-        field.setText(prefs.getString("hook",""));
-        field.setTextSize(14);
-        field.setTextColor(ink);
-        field.setHintTextColor(muted);
-        field.setBackground(shape(soft,12));
-        field.setPadding(d(12),0,d(12),0);
-        form.addView(field,-1,d(48));
-        gap(form,7);
+        // Changing the destination must never forward a saved credential to a new server.
+        if(channel==PushChannel.EMAIL || channel==PushChannel.NTFY || channel==PushChannel.BARK){
+            int credential=channel==PushChannel.EMAIL?2:1;
+            fields[0].addTextChangedListener(new TextWatcher(){
+                public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+                public void onTextChanged(CharSequence s,int start,int before,int count){}
+                public void afterTextChanged(Editable s){fields[credential].setText("");}
+            });
+            label(form,"修改服务器地址后需重新输入凭据。",12,muted);
+        }
         Button test=action(row(form),"发送测试通知",()->{});
         test.setTextColor(accent);
         press(test,tint,12);
-        gap(form,5);
-        label(form,"测试不会保存地址。清空地址并保存可关闭推送。",12,muted);
-        gap(panel.footer,14);
+        gap(form,6);
+        label(form,"测试会立即向填写的渠道发送一条消息，不保存配置。关闭并清空全部字段后保存可删除配置。",12,muted);
+        gap(panel.footer,12);
         LinearLayout buttons=row(panel.footer);
-        action(buttons,"取消",panel.dialog::dismiss);
+        action(buttons,"返回",()->{panel.dialog.dismiss();alerts();});
         panel.primary(action(buttons,"保存",()->{
-            String url=field.getText().toString().trim();
-            if(!url.isEmpty() && !Webhook.valid(url)){field.setError("请输入完整的 HTTPS 地址");return;}
-            prefs.edit().putString("hook",url).apply();
+            String[] values=pushValues(channel,fields,!enabled.isChecked());
+            if(values==null)return;
+            try{PushStore.save(PushStore.device(app),channel,values.length==0?null:values,enabled.isChecked());}
+            catch(Exception error){
+                Toast.makeText(app,"无法加密保存，请检查系统密钥库",Toast.LENGTH_LONG).show();
+                return;
+            }
             panel.dialog.dismiss();
             tab(3);
+            alerts();
         }));
-        panel.show();
         test.setOnClickListener(v->{
-            String url=field.getText().toString().trim();
-            if(!Webhook.valid(url)){field.setError("请输入完整的 HTTPS 地址");return;}
+            String[] values=pushValues(channel,fields,false);
+            if(values==null)return;
             test.setEnabled(false);
             test.setText("发送中…");
-            new Thread(()->{
-                boolean ok=Webhook.send(url,Webhook.TEST);
-                app.runOnUiThread(()->{
-                    if(app.isDestroyed())return;
-                    test.setEnabled(true);
-                    test.setText("发送测试通知");
-                    Toast.makeText(app,ok?"测试通知已发送":"推送失败，请检查网络、地址和机器人安全设置",Toast.LENGTH_LONG).show();
-                });
-            },"webhook-test").start();
+            channel.dispatch(values,Webhook.TEST,ok->app.runOnUiThread(()->{
+                if(app.desk!=this || app.isDestroyed())return;
+                test.setEnabled(true);
+                test.setText("发送测试通知");
+                Toast.makeText(app,channel.title+(ok?" 已受理测试消息":" 未确认送达，请检查网络与配置"),Toast.LENGTH_LONG).show();
+            }));
         });
+        panel.show();
+    }
+    private String[] pushValues(PushChannel channel,EditText[] fields,boolean allowClear){
+        String[] values=new String[fields.length];
+        boolean empty=true;
+        for(int i=0;i<fields.length;i++){
+            values[i]=fields[i].getText().toString().trim();
+            if(!values[i].isEmpty())empty=false;
+        }
+        if(empty && allowClear)return new String[0];
+        int bad=channel.invalid(values);
+        if(bad<0)return values;
+        fields[bad].setError("请检查"+channel.fields[bad]);
+        fields[bad].requestFocus();
+        return null;
     }
     void scheduleSettings(){new TimingDialog(this).show();}
     private void marketHeader(){
@@ -674,53 +769,213 @@ final class Console extends Ui {
         }
         if(rank==0)label(list,"该等级暂无收益数据",14,muted);
     }
-    private void stationHeader(LinearLayout card,int dept){
-        LinearLayout header=row(card);
-        TextView title=flex(header,Main.DEPT[dept],14,ink);
-        title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        stationIcon(title,dept,true);
-        title.setCompoundDrawablePadding(d(4));
-        TextView pill=levels[dept]=label(null,"",11,accent);
-        pill.setSingleLine();
-        pill.setGravity(Gravity.CENTER);
-        pill.setPadding(d(7),0,d(4),0);
-        pill.setCompoundDrawables(null,null,icon("down",13,accent),null);
-        pill.setCompoundDrawablePadding(d(2));
-        press(pill,tint,14);
-        header.addView(pill,-2,d(26));
-        pill.setOnClickListener(v->chooseLevel(dept,pill));
-        gap(card,4);
-    }
-    private void chooseLevel(int dept,View anchor){
-        if(!strategy.canEdit())return;
-        choiceMenu(anchor,d(132),Arrays.asList("Lv.1","Lv.2","Lv.3"),stationLevel(dept)-1,index->{
+    private final class Account {
+        final String id;
+        final SharedPreferences prefs;
+        final StrategyPanel strategy;
+        final TextView[] recipes=new TextView[4], clocks=new TextView[4], levels=new TextView[4];
+        TextView fundsValue,fundsTime,fundsUnit,fundsNote,overviewTitle;
+        LinearLayout strategyView;
+        Account(String id){
+            this.id=id;
+            prefs=Profiles.prefs(app,id);
+            strategy=new StrategyPanel(app,Console.this,prefs);
+        }
+        TextView heading(LinearLayout host){
+            if(accounts.size()==1)return null;
+            TextView title=strong(host,Profiles.label(app,id),13,muted);
+            title.setPadding(d(2),d(12),0,d(8));
+            title.setCompoundDrawablePadding(d(7));
+            dots.put(id,title);
+            dot(title);
+            return title;
+        }
+        void dot(TextView title){
+            if(title==null)return;
+            int color=app.hasWork(id)?good:muted;
+            if(Objects.equals(title.getTag(),color))return;
+            GradientDrawable dot=shape(color,5);
+            dot.setBounds(0,0,d(7),d(7));
+            title.setCompoundDrawables(dot,null,null,null);
+            title.setTag(color);
+        }
+        void build(){
+            overviewTitle=heading(overview);
+            fundsCard(overview);
+            for(int row=0;row<2;row++){
+                LinearLayout pair=row(overview);
+                pair.setGravity(Gravity.TOP);
+                for(int k=0;k<2;k++){
+                    int i=row*2+k;
+                    LinearLayout card=column();
+                    card.setPadding(d(13),d(11),d(10),d(11));
+                    press(card,surface,16);
+                    LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,-1,1);
+                    size.setMargins(k*d(5),0,(1-k)*d(5),d(10));
+                    pair.addView(card,size);
+                    stationHeader(card,i);
+                    recipes[i]=label(card,"",13,muted);
+                    recipes[i].setMaxLines(2);
+                    recipes[i].setEllipsize(TextUtils.TruncateAt.END);
+                    gap(card,4);
+                    clocks[i]=strong(card,"",19,accent);
+                    clocks[i].setFontFeatureSettings("tnum");
+                    card.setOnClickListener(v->{
+                        showSection(1);
+                        if(strategyView!=null)strategyView.post(()->((ScrollView)body.getParent()).smoothScrollTo(0,
+                                content.getTop()+strategyHost.getTop()+Math.max(0,strategyView.getTop()-d(38))));
+                    });
+                }
+            }
+            action(row(overview),"同步四站状态",()->app.withProfile(id,app::syncStations));
+        }
+        private void fundsCard(LinearLayout parent){
+            LinearLayout card=column();
+            card.setPadding(d(16),d(10),d(14),d(11));
+            card.setBackground(new FundsBackdrop(Console.this));
+            card.setClipToOutline(true);
+            card.setOutlineProvider(new ViewOutlineProvider(){
+                public void getOutline(View v,Outline o){o.setRoundRect(0,0,v.getWidth(),v.getHeight(),d(radius(18)));}
+            });
+            if(!dark){
+                card.setElevation(d(3));
+                card.setOutlineAmbientShadowColor(0x3a1c3266);
+                card.setOutlineSpotShadowColor(0x3a1c3266);
+            }
+            LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-1,-2);
+            size.bottomMargin=d(10);
+            parent.addView(card,size);
+            LinearLayout top=row(card);
+            TextView caption=flex(top,"您的流动资产为",13,0xd9ffffff);
+            leading(caption,"wallet",16,0xd9ffffff);
+            caption.setCompoundDrawablePadding(d(6));
+            fundsTime=label(top,"",11,0xb3ffffff);
+            fundsTime.setFontFeatureSettings("tnum");
+            gap(card,4);
+            // Amount and its change share one line so the four stations stay on the first screen.
+            LinearLayout amount=row(card);
+            amount.setGravity(Gravity.BOTTOM);
+            fundsValue=strong(amount,"",27,Color.WHITE);
+            fundsValue.setFontFeatureSettings("tnum");
+            fundsValue.setLetterSpacing(.01f);
+            fundsValue.setSingleLine();
+            fundsUnit=flex(amount,"",12,0xccffffff);
+            fundsUnit.setSingleLine();
+            fundsUnit.setEllipsize(TextUtils.TruncateAt.END);
+            fundsUnit.setPadding(d(6),0,d(8),d(3));
+            fundsNote=label(amount,"",12,0xe6ffffff);
+            fundsNote.setFontFeatureSettings("tnum");
+            fundsNote.setSingleLine();
+            fundsNote.setPadding(d(9),d(4),d(9),d(4));
+            fundsNote.setBackground(shape(0x24ffffff,10));
+            LinearLayout.LayoutParams chip=(LinearLayout.LayoutParams)fundsNote.getLayoutParams();
+            chip.bottomMargin=d(2);
+            card.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            fundsValue.setAutoSizeTextTypeUniformWithConfiguration(16,27,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            fundsValue.setMaxWidth(d(145));
+            fundsNote.setMaxWidth(d(136));
+            fundsNote.setEllipsize(TextUtils.TruncateAt.END);
+        }
+        private void refreshFunds(String pkg,long now){
+            String entry=prefs.getString("entry","");
+            HaffBalance value=HaffBalance.latest(prefs,entry,now);
+            update(fundsValue,value==null?"— —":value.display);
+            fundsValue.setTextColor(value==null?0x99ffffff:Color.WHITE);
+            update(fundsUnit,"哈夫币");
+            update(fundsTime,value==null?"同步四站时读取":"更新于 "+stamp(value.capturedAt).substring(0,11));
+            String income=BatchIncome.display(prefs,pkg,now);
+            String label="预净利 "+income;
+            if(!label.contentEquals(fundsNote.getText())){
+                SpannableString styled=new SpannableString(label);
+                if(!income.equals("—")){
+                    int color=income.startsWith("−")?0xffffb3b3:0xff8ff5c9;
+                    styled.setSpan(new android.text.style.ForegroundColorSpan(color),4,styled.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    styled.setSpan(new android.text.style.StyleSpan(Typeface.BOLD),4,styled.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                fundsNote.setText(styled);
+            }
+        }
+        private void stationHeader(LinearLayout card,int dept){
+            LinearLayout header=row(card);
+            TextView title=flex(header,Main.DEPT[dept],14,ink);
+            title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
+            stationIcon(title,dept,true);
+            title.setCompoundDrawablePadding(d(4));
+            TextView pill=levels[dept]=label(null,"",11,accent);
+            pill.setSingleLine();
+            pill.setGravity(Gravity.CENTER);
+            pill.setPadding(d(7),0,d(4),0);
+            pill.setCompoundDrawables(null,null,icon("down",13,accent),null);
+            pill.setCompoundDrawablePadding(d(2));
+            press(pill,tint,14);
+            header.addView(pill,-2,d(26));
+            pill.setOnClickListener(v->chooseLevel(dept,pill));
+            gap(card,4);
+        }
+        private void chooseLevel(int dept,View anchor){
             if(!strategy.canEdit())return;
-            StationLevel.choose(prefs,configuredPackage(),dept,index+1);
-            refreshStations();
-            refreshStrategy();
-        });
+            choiceMenu(anchor,d(132),Arrays.asList("Lv.1","Lv.2","Lv.3"),StationLevel.current(prefs,dept)-1,index->{
+                if(!strategy.canEdit())return;
+                StationLevel.choose(prefs,configuredPackage(prefs),dept,index+1);
+                refreshStations();
+                refreshStrategy();
+            });
+        }
+        void refresh(){
+            String pkg=configuredPackage(prefs);
+            long now=System.currentTimeMillis();
+            refreshFunds(pkg,now);
+            for(int i=0;i<4;i++){
+                StationStatus station=new StationStatus(prefs,pkg,i,now);
+                int level=StationLevel.current(prefs,i);
+                String caption="Lv."+level;
+                update(levels[i],caption);
+                levels[i].setContentDescription(Main.DEPT[i]+"等级，"+caption);
+                update(recipes[i],station.item);
+                clocks[i].setTextColor(station.warning?warning:station.running?accent:muted);
+                update(clocks[i],station.status);
+            }
+        }
+    }
+    private void rebuildAccounts(){
+        List<String> ids=Profiles.visible(app);
+        boolean same=ids.size()==accounts.size();
+        for(int i=0;same && i<ids.size();i++)same=accounts.get(i).id.equals(ids.get(i));
+        if(same)return;
+        accounts.clear();dots.clear();overview.removeAllViews();
+        for(String id:ids)accounts.add(new Account(id));
+        for(Account account:accounts)account.build();
+    }
+    private void showStrategies(){
+        dots.clear();
+        strategyHost.removeAllViews();
+        for(Account account:accounts){
+            account.heading(strategyHost);
+            account.strategyView=column();
+            strategyHost.addView(account.strategyView,-1,-2);
+            account.strategy.show(account.strategyView);
+        }
     }
     void ensureStrategyPrices(){
         requestMarket(MarketGate.Trigger.DEMAND);
     }
-    boolean stationLocked(int dept){return "未解锁".equals(prefs.getString("state"+dept,""));}
-    int stationLevel(int dept){return StationLevel.current(prefs,dept);}
-    String actualRecipe(int dept){
+    String actualRecipe(SharedPreferences prefs,int dept){
         return prefs.getLong("end"+dept,0)>System.currentTimeMillis()
-                ?prefs.getString(StationStatus.itemKey(configuredPackage(),dept),""):"";
+                ?prefs.getString(StationStatus.itemKey(configuredPackage(prefs),dept),""):"";
     }
-    String configuredPackage(){
-        int slash=app.entry.indexOf('/');
-        return slash>0?app.entry.substring(0,slash):prefs.getString("pkg","");
+    static String configuredPackage(SharedPreferences prefs){
+        String entry=prefs.getString("entry","");
+        int slash=entry.indexOf('/');
+        return slash>0?entry.substring(0,slash):prefs.getString("pkg","");
     }
-    String bestRecipe(int dept){
-        int level=stationLevel(dept);
+    String bestRecipe(SharedPreferences prefs,int dept){
+        int level=StationLevel.current(prefs,dept);
         MarketGate.Snapshot<ProfitPlan> current=app.market.peek();
         if(!app.market.usable(current) || snapshot!=current.value)return "";
-        List<String> choices=RecipeAccess.remaining(prefs,configuredPackage(),level,dept,snapshot.ranking(dept,level).keySet());
+        List<String> choices=RecipeAccess.remaining(prefs,configuredPackage(prefs),level,dept,snapshot.ranking(dept,level).keySet());
         return choices.isEmpty()?"":choices.get(0);
     }
-    void refreshStrategy(){if(active==1 && section==1 && !app.isDestroyed())strategy.show(strategyHost);}
+    void refreshStrategy(){if(active==1 && section==1 && !app.isDestroyed())showStrategies();}
     private void refreshCooldown(){
         if(cooldownHint==null || cooldown==null)return;
         String hint=app.market.countdown(cooldown);
@@ -740,6 +995,7 @@ final class Console extends Ui {
         loading=true;
         if(trigger==MarketGate.Trigger.MANUAL && active==2)tab(2);
         app.market.request(trigger).whenComplete((result,error)->timer.post(()->{
+            if(app.desk!=this)return;
             if(app.isDestroyed() || request!=marketRequest)return;
             loading=false;
             Throwable reason=error==null?null:error.getCause()==null?error:error.getCause();
@@ -759,7 +1015,7 @@ final class Console extends Ui {
         if(current!=null && snapshot!=current.value){
             snapshot=current.value;
             fetched=current.fetched;
-            snapshot.cacheNames(prefs);
+            for(Account account:accounts)snapshot.cacheNames(account.prefs);
         }
         if(active==2)tab(2);else refreshStrategy();
     }
@@ -774,10 +1030,10 @@ final class Console extends Ui {
         if(app.taskActive())log(message);
         else{appendLog(message);runLog.save();}
     }
-    void pushFailed(int generation){
+    void pushFailed(int generation,String channel){
         Diagnostics.event("notification.failed");
         if(generation!=runLog.generation() || app.isDestroyed())return;
-        appendLog("消息推送失败，请检查网络和 Webhook 设置");
+        appendLog(channel+" 推送未确认，请检查网络和渠道设置");
         runLog.save();
     }
     private void appendLog(String s){
@@ -796,9 +1052,9 @@ final class Console extends Ui {
             owner.addView(footer,activeTask?root.indexOfChild(nav):-1,new LinearLayout.LayoutParams(-1,-2));
         }
         planButton.setVisibility(!activeTask || inTaskTab?View.VISIBLE:View.GONE);
-        int mode=TaskPlan.mode(prefs);
+
         PatrolState state=app.patrolState();
-        update(planMode,TaskPlan.MODES[mode]);
+        update(planMode,app.planLabel());
         update(planHint,state.status);
         planHint.setTextColor(state.alert?warning:activeTask?accent:muted);
         update(planDetail,state.detail.replace(" 上线 · 剩余 ","\u00a0上线  ·  剩余\u00a0"));
@@ -823,24 +1079,13 @@ final class Console extends Ui {
         if(active==0)home.refresh();
         if(active==2)refreshCooldown();
         int visibility=app.live && !app.nativeMode()?View.GONE:View.VISIBLE;
-        if(idle!=null && idle.getVisibility()!=visibility){
-            idle.setVisibility(visibility);
-            app.frame.invalidateOutline();
+        if(idle!=null && idle.getVisibility()!=visibility)idle.setVisibility(visibility);
+        if(active==1){
+            for(Account account:accounts)account.dot(section==0?account.overviewTitle:dots.get(account.id));
+            if(section==0)refreshStations();
         }
-        if(active==1 && section==0)refreshStations();
     }
     private void refreshStations(){
-        String pkg=configuredPackage();
-        long now=System.currentTimeMillis();
-        for(int i=0;i<4;i++){
-            StationStatus station=new StationStatus(prefs,pkg,i,now);
-            int level=stationLevel(i);
-            String caption="Lv."+level;
-            update(levels[i],caption);
-            levels[i].setContentDescription(Main.DEPT[i]+"等级，"+caption);
-            update(recipes[i],station.item);
-            clocks[i].setTextColor(station.warning?warning:station.running?accent:muted);
-            update(clocks[i],station.status);
-        }
+        for(Account account:accounts)account.refresh();
     }
 }

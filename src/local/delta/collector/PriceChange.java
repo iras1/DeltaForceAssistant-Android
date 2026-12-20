@@ -39,7 +39,6 @@ final class PriceChange {
         sent=true;lastTap=now;candidate=null;
         return true;
     }
-    boolean confirmedBefore(){return sent;}
 
     static Offer read(Bitmap image,ImageSearch.Hit close,HudFrame.Reader reader)throws Exception{
         if(close==ImageSearch.Hit.AMBIGUOUS || image.getHeight()!=720 || image.getWidth()<1280)return null;

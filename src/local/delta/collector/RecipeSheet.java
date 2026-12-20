@@ -14,6 +14,7 @@ import java.util.function.Consumer;
 /** Search a single station. Filtered positions always resolve back to the original list. */
 final class RecipeSheet extends Dialog {
     private final Console desk;
+    private final StrategyPanel strategy;
     private final int dept, specials;
     private final String selected;
     private final List<String> choices;
@@ -29,10 +30,11 @@ final class RecipeSheet extends Dialog {
     private float startX, startY;
     private boolean canDrag, dragging;
 
-    RecipeSheet(Console desk, int dept, List<String> options, String selected,
+    RecipeSheet(Console desk,StrategyPanel strategy,int dept, List<String> options, String selected,
                 Consumer<String> pick) {
         super(desk.app);
         this.desk = desk;
+        this.strategy=strategy;
         this.dept = dept;
         this.choices = new ArrayList<>(options);
         this.labels = new ArrayList<>();
@@ -51,7 +53,7 @@ final class RecipeSheet extends Dialog {
         body.addView(handle, bar);
         LinearLayout header = desk.row(body);
         TextView title = desk.strong(header, Main.DEPT[dept], 20, desk.ink);
-        TextView level = desk.label(header, "Lv." + StationLevel.current(desk.prefs,dept), 13, desk.muted);
+        TextView level = desk.label(header, "Lv." + StationLevel.current(strategy.prefs,dept), 13, desk.muted);
         level.setPadding(d(8),0,d(6),0);
         int width = d(desk.app.getResources().getConfiguration().screenWidthDp);
         float required = title.getPaint().measureText(Main.DEPT[dept])
@@ -126,10 +128,10 @@ final class RecipeSheet extends Dialog {
 
     void refreshCatalog() {
         choices.subList(specials, choices.size()).clear();
-        choices.addAll(Arrays.asList(desk.strategy.catalog(dept)));
+        choices.addAll(Arrays.asList(strategy.catalog(dept)));
         labels.clear();
         labels.addAll(choices);
-        labels.set(specials == 1 ? 0 : 1, desk.strategy.rankedLabel(dept));
+        labels.set(specials == 1 ? 0 : 1, strategy.rankedLabel(dept));
         refresh();
     }
 
@@ -224,8 +226,8 @@ final class RecipeSheet extends Dialog {
                 if (i >= specials) recipes++;
             }
         }
-        enabledCount = RecipeAccess.moveBlockedLast(desk.prefs, desk.configuredPackage(),
-                desk.stationLevel(dept), dept, labels, specials, matches);
+        enabledCount = RecipeAccess.moveBlockedLast(strategy.prefs, Console.configuredPackage(strategy.prefs),
+                StationLevel.current(strategy.prefs,dept), dept, labels, specials, matches);
         count.setText(query.isEmpty() ? recipes + " 件物品" : matches.size() + " 项匹配");
         rows.notifyDataSetChanged();
     }
@@ -258,7 +260,7 @@ final class RecipeSheet extends Dialog {
             if (index < specials) {
                 boolean ranked = index == 1 || specials == 1;
                 fallback = ranked ? "chart" : index == 0 ? "stop" : "task";
-                image = ranked ? desk.bestRecipe(dept) : "";
+                image = ranked ? desk.bestRecipe(strategy.prefs,dept) : "";
             }
             ((ItemIcon) row.getChildAt(0)).bind(dept, image, fallback);
             TextView text = (TextView) row.getChildAt(1);

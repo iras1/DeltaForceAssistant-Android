@@ -37,15 +37,15 @@ final class StrategyPanel {
 
     private final Main app;
     private final Console desk;
-    private final SharedPreferences prefs;
+    final SharedPreferences prefs;
     private final List<List<String>> bundled = new ArrayList<>();
     private Runnable refreshRecipePicker;
     private QueuePanel queuePanel;
 
-    StrategyPanel(Main app, Console desk) {
+    StrategyPanel(Main app, Console desk,SharedPreferences prefs) {
         this.app = app;
         this.desk = desk;
-        this.prefs = app.getPreferences(0);
+        this.prefs = prefs;
     }
 
     void show(LinearLayout parent) {
@@ -113,7 +113,7 @@ final class StrategyPanel {
         parent.addView(extras);
         String budget = StationBudget.isLimited(prefs) ? "补料预算" : "补料预算不限";
         desk.action(extras, budget, () -> {
-            if (canEdit()) new BudgetPanel(desk).open(() -> show(parent));
+            if (canEdit()) new BudgetPanel(desk,this).open(() -> show(parent));
         });
         Button queue = desk.action(extras, "队列模式", () -> toggleQueue(parent));
         queue.setSelected(queued);
@@ -137,7 +137,7 @@ final class StrategyPanel {
         String recipe = prefs.getString("recipe" + dept, "");
         if (BEST.equals(active())) return rankedRecipe(dept);
         if (RANKED.equals(recipe)) return rankedLabel(dept);
-        if(!StationLevel.allowed(prefs,dept,desk.stationLevel(dept),recipe))
+        if(!StationLevel.allowed(prefs,dept,StationLevel.current(prefs,dept),recipe))
             return recipe+"（未解锁）";
         return recipe.isEmpty() ? NO_CRAFT : recipe;
     }
@@ -147,8 +147,8 @@ final class StrategyPanel {
     }
 
     private String rankedRecipe(int dept) {
-        if (desk.stationLocked(dept)) return "未解锁";
-        String recipe = desk.bestRecipe(dept);
+        if ("未解锁".equals(prefs.getString("state"+dept,""))) return "未解锁";
+        String recipe = desk.bestRecipe(prefs,dept);
         return recipe.isEmpty() ? onlinePlaceholder() : recipe;
     }
 
@@ -429,7 +429,7 @@ final class StrategyPanel {
     }
 
     String[] catalog(int dept) {
-        int level=desk.stationLevel(dept);
+        int level=StationLevel.current(prefs,dept);
         return Arrays.stream(RecipeAccess.catalog(prefs, dept, bundled.get(dept)))
                 .filter(name->StationLevel.allowed(prefs,dept,level,name)).toArray(String[]::new);
     }
@@ -454,7 +454,7 @@ final class StrategyPanel {
         choices.add(NO_CRAFT);
         choices.add(RANKED);
         if (LEGACY_QUEUE.equals(current)) choices.add(LEGACY_QUEUE);
-        RecipeSheet picker = new RecipeSheet(desk, dept, choices,
+        RecipeSheet picker = new RecipeSheet(desk,this,dept, choices,
                 current.isEmpty() ? NO_CRAFT : current, recipe -> {
                     if (!canEdit()) return;
                     updateProfile("recipes", "recipe", dept, recipe);
@@ -485,7 +485,7 @@ final class StrategyPanel {
                 Production.Queue q=new Production.Queue();
                 String first=plan.optJSONArray("recipes").optString(i,"");
                 if(!first.isEmpty() && !NO_CRAFT.equals(first) && !LEGACY_QUEUE.equals(first)){
-                    String actual=desk.actualRecipe(i);
+                    String actual=desk.actualRecipe(prefs,i);
                     for(String item:catalog(i)){
                         if(!actual.isEmpty() && item.replace(" ","").equalsIgnoreCase(actual.replace(" ",""))){
                             first=item;break;
@@ -520,7 +520,7 @@ final class StrategyPanel {
     private void openQueue(int dept){
         if(!canEdit() || !loadCatalog())return;
         desk.ensureStrategyPrices();
-        queuePanel=new QueuePanel(desk,dept);
+        queuePanel=new QueuePanel(desk,this,dept);
         queuePanel.dialog.setOnDismissListener(d->queuePanel=null);
         queuePanel.show();
     }

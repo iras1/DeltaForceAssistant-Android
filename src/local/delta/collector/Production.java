@@ -57,7 +57,7 @@ final class Production {
     static boolean enabled(JSONObject plan){return plan!=null && plan.optBoolean("batchMode");}
 
     // Keep progress and counts in one preferences transaction at the confirmed countdown.
-    static synchronized void confirmed(SharedPreferences prefs,int dept,String item,String expected,int quantity) throws JSONException {
+    static synchronized void confirmed(SharedPreferences prefs,int dept,String item,String expected,int quantity,Long net) throws JSONException {
         SharedPreferences.Editor edit=prefs.edit();
         JSONObject totals=counts(prefs);
         String id=String.valueOf(dept);
@@ -66,14 +66,21 @@ final class Production {
         station.put(item,station.optLong(item)+1);
         edit.putString(OUTPUT,totals.toString());
         // Old versions stored only starts. Never multiply past starts by today's batch size.
-        if(quantity>0){
+        if(quantity>0 || net!=null){
             JSONObject units=quantities(prefs);
             JSONObject byItem=units.optJSONObject(id);
             if(byItem==null){byItem=new JSONObject();units.put(id,byItem);}
             JSONObject tally=byItem.optJSONObject(item);
             if(tally==null){tally=new JSONObject();byItem.put(item,tally);}
-            tally.put("units",tally.optLong("units")+quantity);
-            tally.put("batches",tally.optLong("batches")+1);
+            if(quantity>0){
+                tally.put("units",tally.optLong("units")+quantity);
+                tally.put("batches",tally.optLong("batches")+1);
+            }
+            // The opening quote already covers the whole batch, regardless of unit count.
+            if(net!=null){
+                tally.put("net",tally.optLong("net")+net);
+                tally.put("priced",tally.optLong("priced")+1);
+            }
             edit.putString(QUANTITIES,units.toString());
         }
         try{

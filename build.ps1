@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory)][string]$Platform,
     [Parameter(Mandatory)][string]$BuildTools,
     [Parameter(Mandatory)][string]$Cache,
+    [string]$Ndk = $env:ANDROID_NDK_HOME,
     [switch]$Offline
 )
 $ErrorActionPreference='Stop'
@@ -52,6 +53,12 @@ New-Item -Type Directory "$out/lib/$abi" -Force | Out-Null
 Expand-Component "$Cache/ort.aar" 'classes.jar' "$out/ort.jar"
 $libs+="$out/ort.jar"
 foreach($so in $native){Expand-Component "$Cache/ort.aar" "jni/$abi/$so" "$out/lib/$abi/$so"}
+if (!$Ndk) { throw 'Set ANDROID_NDK_HOME to the Android NDK r27d directory' }
+$clang = Join-Path $Ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe'
+Run $clang @('--target=aarch64-linux-android30','-std=c11','-Oz','-fPIE','-pie','-Wall','-Wextra','-Werror',
+    '-fstack-protector-strong','-D_FORTIFY_SOURCE=2','-Wl,-z,relro,-z,now,-z,max-page-size=16384',
+    '-Wl,--build-id=sha1','-s',"$PSScriptRoot/native/shell_worker.c",'-o',"$out/lib/$abi/libdelta_worker.so")
+$native += 'libdelta_worker.so'
 $src = Join-Path $out 'src'
 Copy-Item (Join-Path $PSScriptRoot 'src') $src -Recurse
 $interface = Join-Path $src 'local\delta\collector\IScreen.aidl'

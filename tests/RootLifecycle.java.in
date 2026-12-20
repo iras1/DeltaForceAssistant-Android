@@ -1,0 +1,125 @@
+package local.delta.collector;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Executor;
+
+// The host script inserts the actual production callback and wait handlers.
+// No Android service, privileged command or device is used by these doubles.
+class Main {
+    static int checks;
+    static void check(boolean ok){if(!ok)throw new AssertionError("case "+(checks+1));checks++;}
+    static class Diagnostics {
+        static void event(String m){}
+        static void step(String tag,String m){}
+    }
+    interface IBinder {}
+    static class Shell {
+        static final Executor EXECUTOR=Runnable::run;
+        boolean alive=true,root=true;
+        int closes;
+        boolean isAlive(){return alive;}
+        boolean isRoot(){return root;}
+        void close()throws IOException{closes++;alive=false;}
+    }
+    static class CompatLink {
+        interface Listener{void ready(IBinder b);void lost(String reason);}
+        Listener listener;
+        static CompatLink root(Main app,Listener listener){
+            CompatLink link=new CompatLink();link.listener=listener;app.host=link;return link;
+        }
+        void start(Shell session){}
+    }
+    static class Pass {
+        boolean test,due;
+        boolean due(){return due;}
+    }
+    class Timer{boolean accept=true;boolean postDelayed(Runnable r,long delay){check(r==bindTimeout && delay>0);return accept;}}
+    final Timer timer=new Timer();
+    Pass waitingPass;
+    boolean destroying,sleeping,live,busy,unlockInFlight,closingService,closingGame,openAfterBind;
+    Object pendingGameClose,closeAfterBind;
+    boolean rootVerified=true;
+    Runnable bindTimeout;
+    CompatLink host;
+    ScreenConnection connection,binding=new ScreenConnection();
+    int old,success,lost,rearm,remote;
+    final Shell grant=new Shell();
+    void cancelBindTimeout(){bindTimeout=null;}
+    void progress(String s){}
+    void retryPatrolWait(){rearm++;}
+    void planRemoteWake(){remote++;}
+    void detachScreenService(){connection=null;}
+    void launchFailed(String reason){lost++;}
+    void cancelBinding(){if(binding!=null)binding.release();binding=null;}
+    // INSERT_FAILURE
+    class ScreenConnection {
+        boolean root=true,released;
+        RootBootstrap<Shell> rootBoot;
+        CompatLink compat;
+        void release(){released=true;if(rootBoot!=null)closeShell(rootBoot.take());}
+        void bindRoot(Shell shell){check(shell==grant && shell.alive);old++;}
+        void onServiceConnected(Object tag,IBinder b){success++;connection=this;binding=null;}
+        // INSERT_START
+    }
+    Main(){binding.startRootWorker(grant);}
+    void ready(){host.listener.ready(new IBinder(){});}
+    void fail(){host.listener.lost("timeout");}
+    public static void main(String[] args){
+        Main a=new Main();
+        a.fail();a.fail();a.ready();
+        check(a.old==1 && a.success==0 && a.grant.closes==0);
+        a.bindTimeout.run();
+        check(a.lost==1 && a.binding==null);
+        Main b=new Main();
+        b.ready();b.fail();b.ready();b.fail();
+        check(b.old==0 && b.success==1 && b.grant.closes==1 && b.lost==1);
+        Main c=new Main();
+        c.cancelBinding();c.ready();c.fail();
+        check(c.old==0 && c.success==0 && c.grant.closes==1);
+        Main d=new Main();
+        d.grant.root=false;d.fail();
+        check(d.old==0 && d.lost==1 && d.grant.closes==1);
+        Main f=new Main();
+        f.timer.accept=false;f.fail();
+        check(f.old==0 && f.lost==1 && f.grant.closes==1);
+        Main e=new Main();
+        e.grant.alive=false;e.fail();
+        check(e.old==0 && e.lost==1 && e.grant.closes==1);
+        for(boolean root:new boolean[]{true,false}){
+            for(int i=0;i<11;i++){
+                Main x=new Main();x.ready();x.connection.root=root;
+                x.waitingPass=new Pass();x.sleeping=true;
+                switch(i){
+                    case 1:x.waitingPass.due=true;break;
+                    case 2:x.busy=true;break;
+                    case 3:x.live=true;break;
+                    case 4:x.unlockInFlight=true;break;
+                    case 5:x.closingGame=true;break;
+                    case 6:x.pendingGameClose=new Object();break;
+                    case 7:x.closingService=true;break;
+                    case 8:x.sleeping=false;break;
+                    case 9:x.waitingPass.test=true;break;
+                    case 10:x.waitingPass=null;break;
+                }
+                x.fail();x.fail();
+                check(x.old==0 && x.success==1 && x.grant.closes==1);
+                check(x.rearm==(i<=1?1:0) && x.lost==(i<=1?0:1));
+                check(x.remote==(!root&&i==0?1:0));
+            }
+        }
+        check(RootBootstrap.workerUid(0,true)==2000);
+        check(RootBootstrap.workerUid(0,false)==0);
+        check(RootBootstrap.workerUid(2000,true)==2000);
+        check(RootBootstrap.workerUid(1234,true)==1234);
+        String path=RootBootstrap.launcher("/data/a'b","/data/test $(value).apk","test.Screen",true);
+        check(path.equals("'/data/a'\\''b/libdelta_worker.so' '/data/test $(value).apk' 'test.Screen' detach"));
+        check(RootBootstrap.launcher("/lib","/a","x",false).endsWith(" direct"));
+        String nonce="0123456789abcdef0123456789abcdef";
+        String script=new String(RootBootstrap.job(path,nonce),StandardCharsets.UTF_8);
+        check(!script.split("\n")[0].contains(nonce) && script.endsWith("\n"+nonce+"\nDELTA_END\n"));
+        try{RootBootstrap.job(path,nonce+"\n");throw new AssertionError();}
+        catch(IllegalArgumentException expected){checks++;}
+        System.out.println("Root lifecycle and idle wait checks passed: "+checks);
+    }
+}

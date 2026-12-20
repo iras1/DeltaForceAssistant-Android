@@ -34,18 +34,51 @@ final class HelperSetup {
         }
         return result;
     }
-    static int background(int user,boolean xiaomi,int mask,Read read,Command write){
+    interface VendorOps {
+        int check(int code) throws Exception;
+        void allow(int code) throws Exception;
+    }
+    // A successful call alone does not prove a grant. Unknown modes need a fresh read.
+    private static void settle()throws InterruptedException {
+        // On HyperOS changing the popup policy may also refresh the auto-start policy.
+        Thread.sleep(350);
+    }
+    private static int vendorState(VendorOps ops,int code,boolean apply)throws InterruptedException {
+        int mode=-1;
+        try{mode=ops.check(code);}catch(Exception ignored){}
+        if(apply && mode!=0){
+            try{ops.allow(code);}catch(Exception ignored){}
+            settle();
+            try{mode=ops.check(code);}catch(Exception ignored){mode=-1;}
+        }
+        // AppOps MODE_ALLOWED, MODE_IGNORED, MODE_ERRORED.
+        return mode==0?1:(mode==1 || mode==2)?0:-1;
+    }
+    static int background(int user,boolean xiaomi,int mask,Read read,Command write,VendorOps ops){
         if(user<0)return 0;
         String id=Integer.toString(user);
         int result=0;
-        for(int bit:new int[]{RUN,RUN_ANY,AUTO,POPUP}){
+        // Let Security Center finish the popup change before checking auto-start.
+        for(int bit:new int[]{RUN,RUN_ANY,POPUP,AUTO}){
             if((mask&bit)==0 || ((bit&VENDOR)!=0 && !xiaomi))continue;
             String op=bit==RUN?"RUN_IN_BACKGROUND":bit==RUN_ANY?"RUN_ANY_IN_BACKGROUND":bit==AUTO?"10008":"10021";
+            boolean vendor=(bit&VENDOR)!=0,apply=(mask&READ_ONLY)==0;
+            int current=-1;
+            if(vendor && ops!=null)try{current=vendorState(ops,Integer.parseInt(op),apply);}
+            catch(InterruptedException stop){Thread.currentThread().interrupt();break;}
+            if(current==1 || (current==0 && !apply)){
+                result|=bit<<8;
+                if(current==1)result|=bit;
+                continue;
+            }
             String[] get={"/system/bin/cmd","appops","get","--user",id,SELF,op};
             try{
-                int current=state(op,read.read(get));
-                if(current==0 && (mask&READ_ONLY)==0){
+                try{current=state(op,read.read(get));}
+                catch(InterruptedException e){throw e;}
+                catch(Exception unavailable){current=-1;}
+                if(apply && (current==0 || (vendor && current<0))){
                     write.run("/system/bin/cmd","appops","set","--user",id,SELF,op,"allow");
+                    if(vendor)settle();
                     current=state(op,read.read(get));
                 }
                 if(current>=0)result|=bit<<8;

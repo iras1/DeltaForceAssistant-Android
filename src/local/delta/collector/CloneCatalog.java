@@ -1,11 +1,9 @@
 package local.delta.collector;
 
-import android.content.*;
 import android.os.IBinder;
 import android.os.SystemClock;
 import rikka.shizuku.Shizuku;
 import java.util.*;
-import java.util.concurrent.ThreadLocalRandom;
 
 /** UI-thread lifetime. Never requests permission or enables the normal controller. */
 final class CloneCatalog {
@@ -61,26 +59,18 @@ final class CloneCatalog {
         return new ArrayList<>(sorted.values());
     }
 
-    private final class Query implements ServiceConnection {
-        private Shizuku.UserServiceArgs args;
+    private final class Query implements CompatLink.Listener {
+        private TransientControl channel;
         private final Runnable timeout=()->finish(null);
         void begin(IScreen connected){
-            app.timer.postDelayed(timeout,10000);
+            app.timer.postDelayed(timeout,connected==null?18000:10000);
             if(connected!=null){read(connected);return;}
-            try{
-                args=new Shizuku.UserServiceArgs(new ComponentName(app,ScreenService.class))
-                        .daemon(false).processNameSuffix("catalog")
-                        .version(ThreadLocalRandom.current().nextInt(1,Integer.MAX_VALUE))
-                        .tag("catalog-"+UUID.randomUUID());
-                Shizuku.bindUserService(args,this);
-            }catch(RuntimeException unavailable){finish(null);}
+            channel=new TransientControl(app,"catalog",()->current==this && !app.serviceTransitioning()
+                    && !app.taskActive() && !app.usingRoot() && app.service==null,this);
+            channel.start();
         }
-        @Override public void onServiceConnected(ComponentName name,IBinder binder){
-            app.runOnUiThread(()->{if(current==this)read(IScreen.Stub.asInterface(binder));});
-        }
-        @Override public void onServiceDisconnected(ComponentName name){
-            app.runOnUiThread(()->finish(null));
-        }
+        @Override public void ready(IBinder binder){read(IScreen.Stub.asInterface(binder));}
+        @Override public void lost(String reason){finish(null);}
         void read(IScreen remote){
             app.worker.execute(()->{
                 String[] result=null;
@@ -93,10 +83,7 @@ final class CloneCatalog {
             if(current!=this)return;
             current=null;
             app.timer.removeCallbacks(timeout);
-            if(args!=null){
-                try{Shizuku.unbindUserService(args,this,true);}catch(RuntimeException ignored){}
-                try{Shizuku.unbindUserService(args,this,false);}catch(RuntimeException ignored){}
-            }
+            if(channel!=null)channel.close();
             update(result);
             if(app.catalogVisible())app.desk.home.refresh();
         }

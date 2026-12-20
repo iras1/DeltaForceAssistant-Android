@@ -8,9 +8,9 @@ $src = Join-Path $PSScriptRoot '../src/local/delta/collector'
 $dest = Join-Path $env:TEMP ('df-collector-test-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $dest | Out-Null
 $files = @(
-    'CollectTask','PaymentDialog','PriceChange','FlowRecovery','GameArea','HudFrame','ImageSearch',
+    'HaffBalance','HaffEvidence','CollectTask','PaymentDialog','PriceChange','FlowRecovery','GameArea','HudFrame','ImageSearch',
     'DebugStore','IncidentPolicy','TaskTrace','StationBudget','StationLevel',
-    'StationStatus','RecipeAccess','RecipeNames','AmmoNames','ExactRecipe','RecipeView','MarketGate','ProfitPlan'
+    'StationStatus','RecipeAccess','RecipeNames','AmmoNames','ExactRecipe','RecipeView','MarketGate','ProfitPlan','BatchIncome'
 ) | ForEach-Object { Join-Path $src "$_.java" }
 $fixtures = Get-ChildItem -LiteralPath "$PSScriptRoot/collector" -Filter '*.java' -File
 & "$Jdk/bin/javac.exe" --release 8 -encoding UTF-8 -cp "$Platform/android.jar" -d $dest $files $fixtures.FullName "$PSScriptRoot/AmmoNamesTest.java"
@@ -23,7 +23,9 @@ if ($LASTEXITCODE) { throw 'Ammo checks failed' }
 if ($env:DF_JSON_JAR) {
     & "$Jdk/bin/java.exe" -cp "$env:DF_JSON_JAR;$cp" local.delta.collector.AmmoMigrationChecks
     if ($LASTEXITCODE) { throw 'Migration checks failed' }
-} else { Write-Warning 'SKIP AmmoMigrationChecks (set DF_JSON_JAR to org.json:json:20240303)' }
+    & "$Jdk/bin/java.exe" '-Dfile.encoding=UTF-8' -cp "$env:DF_JSON_JAR;$cp" local.delta.collector.IncomeChecks
+    if ($LASTEXITCODE) { throw 'Income checks failed' }
+} else { Write-Warning 'SKIP AmmoMigrationChecks and IncomeChecks (set DF_JSON_JAR to org.json:json:20240303)' }
 $catalog = Get-Content -LiteralPath "$PSScriptRoot/../assets/recipes.json" -Raw -Encoding utf8 | ConvertFrom-Json
 $rows = foreach($station in 'tech','work','medical','armor'){
     foreach($item in $catalog.$station){ "$station`t$item" }

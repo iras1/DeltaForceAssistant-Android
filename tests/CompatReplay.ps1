@@ -25,7 +25,13 @@ public class CompatReplay {
         static int getCallingPid(){return pid;}
     }
     static class IBinder {}
-    static class Parcel {}
+    static class NativeScreen{static final String CHANGED_BEFORE_INPUT="not_sent";}
+    static class Parcel {
+        String result;
+        void writeNoException(){}
+        void writeString(String s){result=s;}
+        void writeInt(int n){result=""+n;}
+    }
     static class CompatLink {
         final int uid=2000;
         int pid;
@@ -45,17 +51,29 @@ $claim
         final int client=10123, clientPid=9090, STOP=LAST_CALL_TRANSACTION;
         final AtomicBoolean ending=new AtomicBoolean();
         boolean granted=true,dead;
-        boolean exchange(int code)throws RemoteException{if(dead)throw new RemoteException();return granted;}
+        final int TRANSACTION_gesture=3,TRANSACTION_nativeGesture=19,TRANSACTION_nativeRecipeScroll=32,TRANSACTION_fillGameEditor=34;
+        boolean resumed;
+        int exchange(int code)throws RemoteException{if(dead)throw new RemoteException();return granted?(resumed?2:1):0;}
+        final Parcel reply=new Parcel();
         void stop(){ending.set(true);}
 $dispatch
         boolean request(int uid,int pid,int code){
             Binder.uid=uid;Binder.pid=pid;
-            try{return onTransact(code,null,null,0);}
+            try{return onTransact(code,null,reply,0);}
             catch(RemoteException|SecurityException expected){return false;}
         }
     }
     static void check(boolean ok){if(!ok)throw new AssertionError();}
     public static void main(String[] args)throws Exception{
+        Child delayed=new Child();delayed.resumed=true;
+        for(int code:new int[]{3,19,32,34}){
+            delayed.reply.result=null;
+            check(delayed.request(10123,9090,code) && delayed.calls==0);
+            check(code==34?"0".equals(delayed.reply.result):delayed.reply.result.startsWith("not_sent"));
+        }
+        delayed.resumed=false;
+        check(delayed.request(10123,9090,3) && delayed.calls==1);
+        System.out.println("PASS delayed authority: native and virtual input withheld, fresh call accepted");
         CompatLink c=new CompatLink();
         check(!c.claim(1,10,c.nonce) && !c.claim(2000,0,c.nonce) && !c.claim(2000,10,"stale"));
         check(c.claim(2000,10,c.nonce) && !c.claim(2000,11,c.nonce) && c.pid==10);

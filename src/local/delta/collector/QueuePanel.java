@@ -12,9 +12,9 @@ final class QueuePanel extends Panel {
     private RecipeSheet picker;
     private boolean dragging;
 
-    QueuePanel(Console ui,int dept){
+    QueuePanel(Console ui,StrategyPanel strategy,int dept){
         super(ui,"队列模式");
-        this.dept=dept;strategy=ui.strategy;
+        this.dept=dept;this.strategy=strategy;
         TextView station=ui.strong(null,Main.DEPT[dept],14,ui.accent);
         header.addView(station,1);
         refresh();
@@ -69,7 +69,7 @@ final class QueuePanel extends Panel {
         item.setMinimumHeight(d(58));
         boolean ranked=Production.TOP.equals(e.name);
         ItemIcon icon=new ItemIcon(ui);
-        icon.bind(dept,ranked?ui.bestRecipe(dept):e.name,ranked?"chart":Ui.STATION_ICONS[dept]);
+        icon.bind(dept,ranked?ui.bestRecipe(strategy.prefs,dept):e.name,ranked?"chart":Ui.STATION_ICONS[dept]);
         item.addView(icon,d(36),d(36));
         TextView label=ui.flex(item,ranked?strategy.rankedLabel(dept):e.name,14,ui.ink);
         label.setPadding(d(8),d(8),d(4),d(8));
@@ -109,7 +109,7 @@ final class QueuePanel extends Panel {
         if(!editable())return;
         Production.Queue original=queue;
         String selected=index<0?null:queue.rows.get(index).name;
-        picker=new RecipeSheet(ui,dept,Collections.singletonList(Production.TOP),selected,name->{
+        picker=new RecipeSheet(ui,strategy,dept,Collections.singletonList(Production.TOP),selected,name->{
             if(!editable() || !unchanged(original))return;
             if(index<0)queue.rows.add(new Production.Entry(name,1));
             else queue.rows.get(index).name=name;

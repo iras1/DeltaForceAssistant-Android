@@ -52,15 +52,16 @@ final class FlowRecovery {
     static final class Guard {
         private int sent;
         private int moves, retries;
-        boolean skipCraft;
+        boolean skipCraft, dispatched;
         Send pending;
         boolean sent(Send action){return (sent & (1<<action.ordinal()))!=0;}
         boolean canClaim(){return pending==null && sent==0;}
         boolean begin(Send action,boolean readOnly){
-            if(readOnly || pending!=null || sent(action) || sent(Send.START) || (skipCraft && action!=Send.CLAIM)
+            if(readOnly || pending!=null || (action!=Send.BUY && sent(action)) || sent(Send.START) || (skipCraft && action!=Send.CLAIM)
                     || action==Send.CLAIM && sent(Send.BUY))return false;
             sent|=1<<action.ordinal();
             pending=action;
+            dispatched=false;
             return true;
         }
         void confirm(Send action){
@@ -91,8 +92,11 @@ final class FlowRecovery {
         if(pending!=null){
             if(pending==Send.CLAIM && target==Target.DISMISS && p==Page.REWARD)
                 return Action.DISMISS_REWARD;
-            // A known transition can be resumed without a receipt or resending the action.
-            boolean sameScreen=pending==Send.BUY && p==Page.SHEET;
+            // The collector reacquires the button inside the original operation deadline.
+            boolean sameScreen=pending==Send.BUY && p==Page.SHEET
+                    || pending==Send.CLAIM && target==Target.CLAIM && p==Page.OVERVIEW
+                    || pending==Send.START && target==Target.START && actual.dept==dept
+                            && (p==Page.STATION || p==Page.RUNNING);
             return sameScreen && !expired?Action.WAIT:Action.RESCAN;
         }
         if(p==Page.LOBBY || p==Page.MODE)return Action.RESCAN;
@@ -102,7 +106,7 @@ final class FlowRecovery {
             if(target==Target.CLOSE_SHEET)return expired?Action.RESCAN:Action.WAIT;
             return Action.CLOSE_SHEET;
         }
-        if(p==Page.OVERVIEW)return target==Target.OVERVIEW ? wait : Action.RESCAN;
+        if(p==Page.OVERVIEW)return target==Target.OVERVIEW || target==Target.PROGRESS ? wait : Action.RESCAN;
         if(p==Page.RUNNING || p==Page.STATION){
             if(target==Target.OVERVIEW || target==Target.IDLE || target==Target.PROGRESS)return Action.BACK;
             if(p==Page.RUNNING)return Action.RESCAN;

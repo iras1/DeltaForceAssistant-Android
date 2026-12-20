@@ -34,7 +34,7 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
 
         DailyExclusions exclusions(Context context){
             if(test || flowTest)return DailyExclusions.OFF;
-            return TaskPlan.autoSchedule(context.getSharedPreferences(Main.class.getSimpleName(),Context.MODE_PRIVATE));
+            return TaskPlan.autoSchedule(Profiles.current(context));
         }
         boolean due() { return remaining() == 0; }
         long remaining() { return Math.max(0, wallTimer ? wall - System.currentTimeMillis() : elapsed - SystemClock.elapsedRealtime()); }
@@ -42,21 +42,49 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
 
     static Pass createAt(Context context, String entry, long when, boolean test, boolean flowTest, boolean wallTimer, boolean deferred) {
         long delay=Math.max(0,when-System.currentTimeMillis());
-        SharedPreferences prefs=context.getSharedPreferences("Main",Context.MODE_PRIVATE);
+        SharedPreferences prefs=Profiles.current(context);
         Pass pass = new Pass(java.util.UUID.randomUUID().toString(), entry,
                 SystemClock.elapsedRealtime() + delay, when, test, flowTest, wallTimer, deferred);
         context.getSharedPreferences(RECORD, Context.MODE_PRIVATE).edit()
-                .putString(TOKEN, pass.token).putString("entry", pass.entry)
+                .putString("profile",Profiles.id(context)).putString(TOKEN, pass.token).putString("entry", pass.entry)
                 .putLong("elapsed", pass.elapsed).putLong("wall", pass.wall)
                 .putBoolean("unlockTried",false).putBoolean("wallTimer",wallTimer).putBoolean("flowTest", flowTest).putBoolean("test", pass.test).putBoolean("wakeDispatched", false)
                 .putBoolean("deferred",deferred).putInt("mode",TaskPlan.mode(prefs))
-                .putBoolean("nativeMode","native".equals(prefs.getString("runDisplay","")))
+                .putBoolean("nativeMode","native".equals(context.getSharedPreferences("Main",0).getString("runDisplay","")))
                 .putInt("boot", bootCount(context)).apply();
         return pass;
     }
 
     static boolean recorded(Context context){
         return context.getSharedPreferences(RECORD,Context.MODE_PRIVATE).contains(TOKEN);
+    }
+
+    static boolean current(Context context,Pass pass){
+        return pass.token.equals(context.getSharedPreferences(RECORD,Context.MODE_PRIVATE).getString(TOKEN,""));
+    }
+
+    static boolean deferExcluded(Context context,Pass pass){
+        long now=System.currentTimeMillis();
+        long allowed=pass.exclusions(context).next(now);
+        if(!pass.test && !pass.flowTest && Profiles.index(context).getBoolean("running",false)){
+            SharedPreferences p=Profiles.current(context);
+            if(Profiles.ready(p) && Profiles.allowed(p,now)<=now)return false;
+            if(current(context,pass)){
+                cancel(context);
+                Profiles.Next next=Profiles.next(context,Profiles.id(context));
+                if(next==null){Profiles.index(context).edit().remove("running").apply();return true;}
+                if(!Profiles.index(context).edit().putString("active",next.id).commit())return true;
+                String entry=Profiles.current(context).getString("entry","");
+                arm(context,createAt(context,entry,next.time,false,false,true,true));
+            }
+            return true;
+        }
+        if(allowed<=now)return false;
+        if(current(context,pass)){
+            cancel(context);
+            if(allowed!=Long.MAX_VALUE)arm(context,createAt(context,pass.entry,allowed,false,false,true,true));
+        }
+        return true;
     }
 
     // Called on the main thread before any game operation. A process death must
@@ -71,17 +99,17 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
         SharedPreferences record = context.getSharedPreferences(RECORD, Context.MODE_PRIVATE);
         String token = record.getString(TOKEN, "");
         if (token.isEmpty()) return null;
-        SharedPreferences prefs=context.getSharedPreferences("Main",Context.MODE_PRIVATE);
+        SharedPreferences prefs=Profiles.current(context);
         boolean test=record.getBoolean("test",false);
         int boot=bootCount(context);
         // Android 15 removes pending intents on force-stop. Never revive a stale
         // stored plan just because the launcher opened our activity again.
         boolean revoked=Build.VERSION.SDK_INT>=35 && trigger(context,"",PendingIntent.FLAG_NO_CREATE)==null;
-        if (revoked || boot<0 || record.getInt("boot", -1) != boot ||
+        if (!Profiles.id(context).equals(record.getString("profile","legacy")) || revoked || boot<0 || record.getInt("boot", -1) != boot ||
                 record.getLong("wall",0)<=0 || record.getLong("elapsed",0)<=0 ||
                 (!test && (!record.getString("entry","").equals(prefs.getString("entry",""))
                         || record.getInt("mode",-1)!=TaskPlan.mode(prefs)
-                        || record.getBoolean("nativeMode",false)!="native".equals(prefs.getString("runDisplay",""))))) {
+                        || record.getBoolean("nativeMode",false)!="native".equals(context.getSharedPreferences("Main",0).getString("runDisplay",""))))) {
             if(!test && !record.getBoolean("flowTest",false))
                 prefs.edit().putBoolean(PatrolState.TRACKED,true).apply();
             cancel(context);
@@ -122,6 +150,7 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
 
     static void cancel(Context context) {
         context.getSharedPreferences(RECORD, Context.MODE_PRIVATE).edit().clear().apply();
+        PatrolHandoff.cancelPending();
         PendingIntent trigger = trigger(context, "", PendingIntent.FLAG_NO_CREATE);
         if (trigger != null) {
             context.getSystemService(AlarmManager.class).cancel(trigger);
@@ -160,16 +189,10 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
         if (!Main.deliverPatrolAlarm(pass)) {
             // A late alarm can arrive during a blocked window while the activity is gone.
             // Replace its token before waking the phone or offering an unlock notification.
-            long now=System.currentTimeMillis();
-            long allowed=pass.exclusions(context).next(now);
-            if(allowed>now){
-                cancel(context);
-                if(allowed!=Long.MAX_VALUE)arm(context,createAt(context,pass.entry,allowed,false,false,true,true));
-                return;
-            }
+            if(deferExcluded(context,pass))return;
             boolean firstDelivery = wakeOnce(context, pass);
             PatrolWake.notifyDue(context, pass);
-            if (firstDelivery) PatrolWake.openDue(context, pass);
+            if (firstDelivery && !PatrolHandoff.dispatch(context,pass)) PatrolWake.openDue(context, pass);
         }
     }
 

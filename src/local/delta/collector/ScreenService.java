@@ -291,6 +291,8 @@ public class ScreenService extends IScreen.Stub {
                     :"控制服务无法访问系统 Shell 组件，请检查当前系统用户和服务授权");
             }
             DisplayManager dm = shell.getSystemService(DisplayManager.class);
+            if(trace!=null)trace.append("\n  create.uid=").append(android.os.Process.myUid())
+                    .append(" context=").append(shell.getPackageName());
             ScreenCompat.Result<VirtualDisplay> created = ScreenCompat.create(Build.VERSION.SDK_INT, (flags, matchRefresh) -> {
                 if(trace!=null)trace.append("\n  create flags=0x").append(Integer.toHexString(flags)).append(" matchHz=").append(matchRefresh);
                 try{
@@ -338,9 +340,9 @@ public class ScreenService extends IScreen.Stub {
             if(e instanceof IllegalArgumentException){closeScreen();return e.getMessage();}
             String stage = display == null ? "创建虚拟屏失败" : "虚拟屏已创建，启动游戏失败";
             if(trace!=null)trace.append("\n  ").append(stage).append(' ').append(DebugStore.trace(e));
-            boolean rejectedRoot=display==null && android.os.Process.myUid()==0 && ScreenCompat.packageMismatch(e);
+            boolean mismatch=display==null && ScreenCompat.packageMismatch(e);
             closeScreen();
-            if(rejectedRoot)return "创建虚拟屏失败，系统拒绝了 Root 进程的包名校验。请通过无线调试或电脑 ADB 启动 Shizuku，在首页授权 Shizuku 后重试。";
+            if(mismatch)return "创建虚拟屏失败，系统拒绝了控制进程的包名校验（UID "+android.os.Process.myUid()+"）。请尝试通过无线调试或电脑 ADB 启动 Shizuku，或选择原生屏。";
             return stage + " · " + e;
         }
     }
@@ -473,18 +475,24 @@ public class ScreenService extends IScreen.Stub {
     }
     @Override public int configureHelpers(int requested){
         if(!ownClient())throw new SecurityException("Only the assistant can configure its own permissions");
-        int user=android.os.Binder.getCallingUid()/100000;
+        int uid=android.os.Binder.getCallingUid();
+        long identity=android.os.Binder.clearCallingIdentity();
+        try{return configureOwnHelpers(requested,uid);}
+        finally{android.os.Binder.restoreCallingIdentity(identity);}
+    }
+    private int configureOwnHelpers(int requested,int uid){
+        int user=uid/100000;
         HelperSetup.Command write=argv->helperCommand(argv)!=null;
         int basic=(requested&HelperSetup.READ_ONLY)!=0?0:HelperSetup.apply(Build.VERSION.SDK_INT,user,requested,write);
         boolean mi=false;
+        HelperSetup.VendorOps ops=null;
         if((requested&HelperSetup.VENDOR)!=0 && AutoStartTargets.xiaomi(Build.MANUFACTURER,Build.BRAND)){
-            try{
-                android.content.pm.ApplicationInfo security=context.getPackageManager().getApplicationInfo("com.miui.securitycenter",0);
-                mi=(security.flags&android.content.pm.ApplicationInfo.FLAG_SYSTEM)!=0
-                        && !command("/system/bin/getprop","ro.miui.ui.version.name").isEmpty();
-            }catch(Exception ignored){}
+            mi=!optional("/system/bin/getprop","ro.mi.os.version.name").isEmpty()
+                    || !optional("/system/bin/getprop","ro.miui.ui.version.name").isEmpty();
+            if(mi)try{ops=new VendorAppOps(uid);}
+            catch(Exception unavailable){android.util.Log.i("DeltaHelpers","AppOps command fallback");}
         }
-        return basic|HelperSetup.background(user,mi,requested,ScreenService::helperCommand,write);
+        return basic|HelperSetup.background(user,mi,requested,ScreenService::helperCommand,write,ops);
     }
     private static String helperCommand(String... args)throws Exception{
         Process child=new ProcessBuilder(args).redirectErrorStream(true).start();

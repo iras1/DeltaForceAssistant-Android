@@ -12,9 +12,11 @@
 - 行情来自 [moligod](https://moligod.com/crafting/)。recipe_icons.json 保存链接与品质信息，未内置远端物品图。游戏名称、界面片段、第三方图像及行情数据的权利归各权利人，软件许可不延伸到这些内容。
 - 应用图标为以《三角洲行动》麦晓雯形象及哈夫币元素为基础的二次创作，构图参考《明日方舟》维什戴尔表情图。应用图标与游戏界面识别模板均不在原创代码许可范围内。本项目与相关游戏官方及其他 MAA 项目没有合作或隶属关系。
 
-## 手势录制与回放
+## 控制服务与手势录制
 
 特勤处助手采用 GNU AGPL 第 3 版，随包提供 AGPL-3.0.txt。以下手势实现按 AGPL-3.0 改编部分处理，保留上游作者及贡献者的权利。
+
+**2026-12-20 修改声明**　特勤处助手贡献者依据 [Aliothmoon/MaaFwApp 的 launcher.c](https://github.com/Aliothmoon/MaaFwApp/blob/66ba63ed6f7beb5bfaa712737f8a30715388c227/app/src/main/native/launcher.c) 改编 native/shell_worker.c，保留原作者和贡献者的权利，采用 [AGPL-3.0](https://github.com/Aliothmoon/MaaFwApp/blob/66ba63ed6f7beb5bfaa712737f8a30715388c227/LICENSE)。精简附加组，调整进程生命周期和参数，将一次性凭证改经标准输入传递，接入助手原有的独立控制服务。未移植挂载及文件属主调整。程序不提供担保。分发此版本时须一并提供完整对应源码和构建脚本。
 
 - 虚拟屏兼容策略（v1.0.1）。分档创建和独立显示组保活的设计参考 MaaEnd 安卓端使用的 [MaaFwApp 虚拟屏管理](https://github.com/Aliothmoon/MaaFwApp/blob/66ba63ed6f7beb5bfaa712737f8a30715388c227/app/src/main/java/com/aliothmoon/maafw/remote/internal/VirtualDisplayManager.kt)与[电源管理](https://github.com/Aliothmoon/MaaFwApp/blob/66ba63ed6f7beb5bfaa712737f8a30715388c227/app/src/main/java/com/aliothmoon/maafw/remote/internal/PowerController.kt)。助手沿用原有的 Shizuku UserService 和 Root 服务。 参考项目 Aliothmoon/MaaFwApp 采用 AGPL-3.0，感谢其作者及贡献者。
 - [Aliothmoon/MaaFwApp](https://github.com/Aliothmoon/MaaFwApp/tree/1736e50deef562dc7bc0addf7c232a64897b55ac) 的 InputDeviceProbe、TouchStreamParser、UnlockGestureCodec、GestureRecorder 和 UnlockGestureReplay。参考范围涉及设备筛选、触摸解析、轨迹处理及录制回放。

@@ -206,6 +206,19 @@ final class HudFrame {
         return entry=focused.equals("进入游戏") && Math.abs(center.x("进入游戏")-x)<=12
                 ?EntryModal.WARFARE:EntryModal.UNCERTAIN;
     }
+    int departmentEntry()throws Exception{
+        int base=lobby();
+        if(base<0)return -1;
+        // Three menu positions left of 特勤处. Locate the actual label on this frame.
+        int x=base-374;
+        String label=at("lobby.department",x-60,646,120,42,0);
+        if(!unique(label,"部门"))return -1;
+        int hit=center.x("部门");
+        return Math.abs(hit-x)<=48?hit:x;
+    }
+    boolean departmentPage()throws Exception{
+        return left()>=0 && unique(at("department.title",52,13,78,39,left()),"部门");
+    }
     int lobby()throws Exception{
         if(lobby!=UNCHECKED)return lobby;
         String band=at("lobby.entry",414,646,445,42,0);

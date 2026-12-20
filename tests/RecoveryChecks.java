@@ -48,17 +48,21 @@ public final class RecoveryChecks {
         test(new Scene(Page.REWARD).same(new Scene(Page.REWARD)));
         test(decide(Page.STATION,Target.OVERVIEW,null,false)==Action.BACK);
         for(Target target:new Target[]{Target.IDLE,Target.PROGRESS}){
-            test(decide(Page.OVERVIEW,target,null,false)==Action.RESCAN);
+            test(decide(Page.OVERVIEW,target,null,false)==(target==Target.PROGRESS?Action.WAIT:Action.RESCAN));
             test(decide(Page.STATION,target,null,false)==Action.BACK);
         }
         test(decide(Page.SHEET,Target.OVERVIEW,null,false)==Action.CLOSE_SHEET);
         test(decide(Page.REWARD,Target.OVERVIEW,null,false)==Action.DISMISS_REWARD);
-        test(decide(Page.OVERVIEW,Target.CLAIM,Send.CLAIM,false)==Action.RESCAN);
+        test(decide(Page.OVERVIEW,Target.CLAIM,Send.CLAIM,false)==Action.WAIT);
+        test(decide(Page.OVERVIEW,Target.CLAIM,Send.CLAIM,true)==Action.RESCAN);
         test(decide(Page.STATION,Target.BUY,Send.BUY,false)==Action.RESCAN);
         test(decide(Page.STATION,Target.QUOTE,null,false)==Action.RESCAN);
         test(decide(Page.SHEET,Target.BUY,Send.BUY,false)==Action.WAIT);
         test(decide(Page.SHEET,Target.BUY,Send.BUY,true)==Action.RESCAN);
         test(decide(Page.STATION,Target.START,Send.START,true)==Action.RESCAN);
+        test(decide(Page.STATION,Target.START,Send.START,false)==Action.WAIT);
+        test(decide(Page.RUNNING,Target.START,Send.START,false)==Action.WAIT);
+        test(FlowRecovery.decide(new Scene(Page.STATION,1),Target.START,0,Send.START,false)==Action.RESCAN);
         test(decide(Page.OVERVIEW,Target.START,Send.START,false)==Action.RESCAN);
         for(Target target:new Target[]{Target.RECIPE,Target.STATION}){
             test(decide(Page.STATION,target,null,false)==Action.WAIT);
@@ -84,7 +88,8 @@ public final class RecoveryChecks {
         for(Send a:new Send[]{Send.CLAIM,Send.BUY,Send.START}){
             test(g.begin(a,false));
             g.confirm(a);
-            test(!g.begin(a,false));
+            if(a==Send.BUY){test(g.begin(a,false));g.confirm(a);}
+            else test(!g.begin(a,false));
         }
         Guard cancelled=new Guard();cancelled.interrupted(Target.QUOTE);
         test(cancelled.skipCraft);

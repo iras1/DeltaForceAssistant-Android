@@ -74,16 +74,18 @@ final class HomePermissions {
                 if(on)loadIfAuthorized();
             }
         });
-        hint(details,"开启后，助手会在获得 Shizuku 或 Root 授权并连接服务后，尝试配置下列权限和后台运行权限。无障碍辅助需手动开启。关闭开关不会撤销已有授权。");
+        hint(details,"开启后，助手会在获得 Shizuku 或 Root 授权并连接服务后，尝试配置下列权限和后台运行权限。关闭开关不会撤销已有授权。");
         result=desk.label(details,"",12,desk.accent);
         showResult();
         desk.gap(details,5);
+        String backgroundHint="清理后台也能按时上号的核心权限";
+        autoState=setting(details,"后台自启动",backgroundHint+"。请务必手动确认是否开启。",this::autoStart);
+        if(AutoStartTargets.popupSettings(Build.MANUFACTURER,Build.BRAND))
+            popupState=setting(details,"后台弹出界面",backgroundHint,this::backgroundWindow);
+        updateExtra();
         overlay = setting(details, "悬浮窗","在部分使用情况提供悬浮窗口",
                 () -> openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri())));
         battery = setting(details, "电池优化豁免","减少系统省电限制，降低助手在后台等待时被中断的可能。", this::showBatterySettings);
-        autoState=setting(details,"后台自启动","助手被系统回收后，允许定时任务再次启动助手。",this::autoStart);
-        if(MI)popupState=setting(details,"后台弹出界面","允许助手从后台打开界面，以便按时启动游戏。",this::backgroundWindow);
-        updateExtra();
         notifications = setting(details, "本机通知","显示任务进度，方便从通知栏停止任务。", this::showNotificationSettings);
         alarms=setting(details,"精确闹钟","让定时任务尽量准时唤醒手机，未开启时可能延迟。",
                 Build.VERSION.SDK_INT<31?null:()->openSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,packageUri())));
@@ -130,6 +132,9 @@ final class HomePermissions {
 
     private void styleToggle() {
         toggle.setText(expandLabel());
+        styleDrawer(desk,toggle,expanded);
+    }
+    static void styleDrawer(Console desk,Button toggle,boolean expanded){
         toggle.setTextColor(desk.muted);
         toggle.setGravity(Gravity.CENTER_VERTICAL);
         toggle.setPadding(0,0,0,0);
@@ -162,9 +167,9 @@ final class HomePermissions {
     }
     private void vendor(Button button,int bit){
         if(button==null)return;
-        if(!MI || checked==null || app.service!=checked || (verified&(bit<<8))==0)
-            choice(button,"去设置",true);
-        else permission(button,(verified&bit)!=0);
+        boolean known=MI && checked!=null && app.service==checked && (verified&(bit<<8))!=0;
+        boolean allowed=known && (verified&bit)!=0;
+        renderStatus(button,PermissionOptions.autoAction(known,allowed,options.automatic()),allowed,true);
     }
     private void updateExtra(){
         vendor(autoState,HelperSetup.AUTO);
@@ -268,15 +273,20 @@ final class HomePermissions {
 
     // Drop only our legacy sample-tree grant. Existing files stay untouched.
     static void retireSampleTree(Main app){
-        String old=app.getPreferences(0).getString(SAMPLE_TREE,"");
+        String old=app.devicePrefs().getString(SAMPLE_TREE,"");
         if(old.isEmpty())return;
         try{app.getContentResolver().releasePersistableUriPermission(Uri.parse(old),TREE_ACCESS);}
         catch(SecurityException ignored){}
-        app.getPreferences(0).edit().remove(SAMPLE_TREE).apply();
+        app.devicePrefs().edit().remove(SAMPLE_TREE).apply();
     }
 
     void openAppDetails(){openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,packageUri()));}
     private void backgroundWindow(){
+        if(!MI){
+            app.msg("请在权限管理或特殊应用权限中查找“后台弹出界面”或“后台弹窗”");
+            openSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,packageUri()));
+            return;
+        }
         try{
             app.startActivity(new Intent("miui.intent.action.APP_PERM_EDITOR")
                     .setPackage("com.miui.securitycenter").putExtra("extra_pkgname",app.getPackageName()));
@@ -292,6 +302,8 @@ final class HomePermissions {
                 android.content.pm.ActivityInfo info=app.getPackageManager().getActivityInfo(component,0);
                 if(!info.exported || (info.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM)==0)continue;
                 app.startActivity(new Intent().setComponent(component));
+                if(MI && checked!=null && checked==app.service && (verified&HelperSetup.AUTO)!=0)
+                    android.widget.Toast.makeText(app,"系统已允许自启动，请同时核对手机管家里的开关",android.widget.Toast.LENGTH_SHORT).show();
                 return;
             }catch(PackageManager.NameNotFoundException | RuntimeException ignored){}
         }
@@ -314,9 +326,9 @@ final class HomePermissions {
     private void showNotificationSettings() {
         if (Build.VERSION.SDK_INT >= 33
                 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                && (!app.getPreferences(0).getBoolean(NOTIFICATIONS_REQUESTED, false)
+                && (!app.devicePrefs().getBoolean(NOTIFICATIONS_REQUESTED, false)
                 || app.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
-            app.getPreferences(0).edit().putBoolean(NOTIFICATIONS_REQUESTED, true).apply();
+            app.devicePrefs().edit().putBoolean(NOTIFICATIONS_REQUESTED, true).apply();
             app.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
             return;
         }

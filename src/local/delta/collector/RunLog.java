@@ -9,6 +9,11 @@ final class RunLog {
     private static final Pattern DATES=Pattern.compile("(?m)^\\d{2}-\\d{2} \\d{2}:\\d{2}(:\\d{2})?$");
     private static final Pattern ERRORS=Pattern.compile("(?m)^(?:已暂停[：:]|等级不足：|消息推送失败).*");
     private static final int LIMIT=20000;
+    private static final String INPUT_HINT="小米／Redmi 用户请在『开发者选项』中开启『USB 调试（安全设置）』，若仍无效请重启手机后再试。";
+    // Match the permission and the denial on the same line, including nested input command errors.
+    private static final Pattern INPUT_DENIED=Pattern.compile(
+            "(?im)^(?=.*\\bINJECT_EVENTS\\b)(?=.*\\b(?:SecurityException|Permission Denial|Permission denied"
+            +"|requires? (?:the )?(?:android\\.permission\\.)?INJECT_EVENTS|INJECT_EVENTS denied)\\b)");
     private final SharedPreferences storage;
     private String text;
     private int generation;
@@ -26,6 +31,9 @@ final class RunLog {
     }
     void save(){storage.edit().putString("lastRun",text).apply();}
     void add(String stamp,String message){
+        if(message!=null && message.startsWith("已暂停") && message.contains("INJECT_EVENTS")
+                && !text.contains(INPUT_HINT) && !message.contains(INPUT_HINT) && INPUT_DENIED.matcher(message).find())
+            message+="\n"+INPUT_HINT;
         String combined=stamp+"\n"+message+"\n\n"+text;
         int end=Math.min(LIMIT,combined.length());
         if(Character.isHighSurrogate(combined.charAt(end-1)))end--;

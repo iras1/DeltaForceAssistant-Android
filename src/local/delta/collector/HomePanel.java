@@ -11,6 +11,7 @@ import android.view.View;
 import android.widget.*;
 
 final class HomePanel {
+
     private final Main app;
     private final Console desk;
     final HomePermissions permissions;
@@ -91,6 +92,7 @@ final class HomePanel {
         desk.heading(controller,"安卓控制器","phone");
         desk.gap(controller,16);
         desk.displayChoices(controller);
+
         desk.gap(controller,8);
         gameRows=desk.column();
         controller.addView(gameRows,-1,-2);
@@ -129,22 +131,24 @@ final class HomePanel {
         desk.divide(access,0);
         rootAuthorize=permissions.setting(access,"Root",null,app::authorizeRoot);
         if(ScreenCompat.showRootHint(Build.VERSION.SDK_INT)){
-            TextView rootHint=desk.label(access,"Android 13 使用虚拟屏时，请选择 Shizuku 模式。",12,desk.muted);
+            TextView rootHint=desk.label(access,"若 Root 创建虚拟屏失败，可尝试通过无线调试或电脑 ADB 启动 Shizuku。",12,desk.muted);
             rootHint.setPadding(0,0,0,desk.d(8));
         }
         desk.divide(access,0);
         permissions.show(access);
         desk.divide(access,0);
-        permissions.showAccessibility(access);
+        TextView keepAlive=desk.label(access,"即使已授予全部权限，系统仍可能在清理后台时终止助手进程，导致手机无法按时唤醒。建议在系统的「最近任务」中锁定本应用。",12,desk.muted);
+        keepAlive.setLineSpacing(desk.d(2),1f);
+        keepAlive.setPadding(0,desk.d(10),0,0);
 
         LinearLayout wakeCard=desk.card(parent);
         LinearLayout wakeHeader=desk.row(wakeCard);
         TextView title=desk.flex(wakeHeader,"自动唤醒",17,desk.ink);
         title.setTypeface(null,Typeface.BOLD);
         desk.leading(title,"moon",19,desk.accent);
-        unlockButton=desk.compact(wakeHeader,"唤醒解锁",()->new WakePanel(desk).show());
+        unlockButton=desk.compact(wakeHeader,"解锁设置",()->new WakePanel(desk).show());
         desk.label(wakeCard,"后台调度与锁屏手势设计参考 Aliothmoon/MaaFwApp",12,desk.muted);
-        SharedPreferences prefs=app.getPreferences(0);
+        SharedPreferences prefs=app.devicePrefs();
         TextView wakeInfo=desk.label(wakeCard,"到点上号时，助手会自动唤醒屏幕。开启「自动解锁」后，助手还会尝试解锁。上号操作中途息屏会影响脚本运行，其余时间无需亮屏。",12,desk.muted);
         wakeInfo.setLineSpacing(desk.d(2),1f);
         wakeInfo.setPadding(0,desk.d(5),0,desk.d(10));
@@ -155,6 +159,9 @@ final class HomePanel {
             app.patrolWakeSettingsChanged();
         });
         wakeHint=desk.label(wakeCard,"",12,desk.muted);
+        desk.gap(wakeCard,10);
+        desk.divide(wakeCard,0);
+        permissions.showAccessibility(wakeCard);
         refresh();
     }
 
@@ -200,7 +207,7 @@ final class HomePanel {
         serviceButton.setEnabled(canChange);
         serviceButton.setAlpha(canChange?1f:.64f);
         if(unlockButton!=null){
-            SharedPreferences p=app.getPreferences(0);
+            SharedPreferences p=app.devicePrefs();
             boolean editable=canChange && !app.testWaiting();
             unlock.setEnabled(editable);
 
@@ -240,9 +247,10 @@ final class HomePanel {
         int ordinal=desk.prefs.getInt("pickerOrdinal",0);
         String current=entry+"#"+desk.prefs.getBoolean("confirmDirect",false)+"#"+editable+"#"+byOrder+"#"+app.catalog.revision()
                 +"#"+app.catalog.scanning()+"#"+app.usingRoot()+"#"+granted
-                +"#"+count+"#"+ordinal+"#"+app.searching;
+                +"#"+count+"#"+ordinal+"#"+app.searching+"#"+Profiles.index(app).getString("enabled","");
         if(!current.equals(shownEntry)){
             gameRows.removeAllViews();
+
             if(byOrder)renderPicker(count,ordinal,editable);
             else renderEntries(entry,editable,granted);
         }
@@ -258,17 +266,10 @@ final class HomePanel {
         }
         for(int i=1;i<=count;i++){
             if(i>1)desk.divide(gameRows,52);
-            final int index=i;
             String name="三角洲行动 · "+number(i);
-            boolean selected=i==ordinal;
-            Button button=gameButton(GuidePolicy.GAME,name,"",()->{
-                if(!app.canChangeEntry())return;
-                desk.prefs.edit().putInt("pickerOrdinal",index).apply();
-                refresh();
-            });
-            button.setSelected(selected);
-            button.setTag(name);
-            permissions.renderStatus(button,selected?"已选择":"选择",selected,!selected&&editable);
+            String signature=desk.prefs.getString("pickerSignature","");
+            String key=ProfileEntries.picker(count,signature,i);
+            copySwitch(new ProfileEntries.Entry(Pinky.component(app.entry),key,name,i,count,signature),i,editable);
         }
         LinearLayout footer=desk.row(gameRows);
         desk.flex(footer,"按系统弹窗顺序排列",12,desk.muted);
@@ -276,7 +277,7 @@ final class HomePanel {
         desk.gap(gameRows,8);
     }
 
-    private static String number(int i){
+    static String number(int i){
         String digits="零一二三四五六七八九";
         if(i>=100)return String.valueOf(i);
         if(i<10)return digits.substring(i,i+1);
@@ -302,13 +303,33 @@ final class HomePanel {
             desk.label(gameRows,"请前往「设置」选择游戏启动入口",13,desk.muted);
             return;
         }
-        boolean hasCopies=rows.size()>1 || !Pinky.user(entry).isEmpty();
-        for(int i=0;i<rows.size();i++){
+        if(rows.size()==1){
+            String value=rows.get(0);
+            LinearLayout single=gameRow(value,label);
+            if(!entry.isEmpty() && !entry.equals(value))
+                single.setOnClickListener(v->app.chooseDirect(value,"三角洲行动"));
+            // A scan that hasn't finished must not replace a previously selected clone.
+            if(editable && (entry.isEmpty() || desk.prefs.getBoolean("confirmDirect",false)
+                    && !app.catalog.scanning() && (app.catalog.known() || Pinky.user(entry).isEmpty()))){
+                String title=label;
+                gameRows.post(()->{
+                    if(app.desk==desk && app.canChangeEntry() && entry.equals(app.entry)
+                            && !desk.prefs.getBoolean("visualPicker",false) && app.catalog.rows(value).size()==1)
+                        app.chooseDirect(value,title);
+                });
+            }
+        }
+        if(rows.size()>1)for(int i=0;i<rows.size();i++){
             String value=rows.get(i);
-            String name=hasCopies?label+" · "+number(i+1):label;
+            String name=label+" · "+number(i+1);
             String savedLabel=i==0?label:label+"（分身"+(i==1?"":" "+i)+"）";
+
             boolean picked=value.equals(entry) && !desk.prefs.getBoolean("confirmDirect",false);
             if(i>0)desk.divide(gameRows,52);
+            if(GuidePolicy.GAME.equals(pkg)){
+                copySwitch(new ProfileEntries.Entry(value,ProfileEntries.direct(value),name,0,0,""),i+1,editable);
+                continue;
+            }
             Button pick=gameButton(value,name,"",()->app.chooseDirect(value,savedLabel));
             pick.setSelected(picked);
             pick.setTag(name+(i==0?"，本体":"，分身"));
@@ -325,7 +346,27 @@ final class HomePanel {
         if(!app.catalog.known()&&!Pinky.user(entry).isEmpty())
             desk.label(gameRows,"上次选择："+desk.prefs.getString("entryLabel",label),12,desk.muted);
     }
+    private void copySwitch(ProfileEntries.Entry item,int order,boolean editable){
+        boolean checked=Profiles.selected(app,item.key);
+        if(checked)Profiles.rememberOrder(app,item.key,order);
+        LinearLayout row=gameRow(item.component,item.label);
+        Switch button=desk.toggle(row,"",checked);
+        button.setLayoutParams(new LinearLayout.LayoutParams(-2,desk.d(44)));
+        button.setContentDescription(item.label);
+        button.setEnabled(editable && !item.key.isEmpty());
+        row.setOnClickListener(v->{if(button.isEnabled())button.performClick();});
+        button.setOnClickListener(v->{
+            Profiles.toggle(app,item,order,button.isChecked());
+            button.setChecked(Profiles.selected(app,item.key));
+        });
+    }
+
     private Button gameButton(String entry,String name,String text,Runnable action){
+        Button result=desk.compact(gameRow(entry,name),text,action);
+        result.setMinimumWidth(desk.d(76));
+        return result;
+    }
+    private LinearLayout gameRow(String entry,String name){
         // Direct rows carry a launcher component and optional Android user ID.
         // Resolver rows only carry the common package name.
         int slash=entry.indexOf('/');
@@ -345,8 +386,6 @@ final class HomePanel {
         TextView subtitle=desk.label(info,user.isEmpty()?pkg:pkg+"@"+user,12,desk.muted);
         subtitle.setSingleLine(true);
         subtitle.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        Button result=desk.compact(game,text,action);
-        result.setMinimumWidth(desk.d(76));
-        return result;
+        return game;
     }
 }

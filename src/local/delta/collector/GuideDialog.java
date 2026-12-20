@@ -173,12 +173,12 @@ final class GuideDialog extends Dialog {
         int color=ui.dark?0xffffdfa0:0xff774906;
         ui.leading(ui.strong(box,"账号与软件风险",16,color),"shield",18,color);
         ui.gap(box,9);
-        paragraph(box,"特勤处助手是第三方非官方工具。助手会在虚拟屏或原生屏上识别游戏画面，模拟点击和滑动。使用原生屏时，游戏会占用手机前台。",color);
+        paragraph(box,"特勤处助手通过 Shizuku 或 Root 读取画面，在本机识别并模拟点击和滑动。原生屏运行会占用手机前台。",color);
         ui.gap(box,10);
         paragraph(box,"自动化操作可能违反游戏规则。账号可能进入观察期、受到限制，甚至被封禁。具体处理以游戏方为准。",color);
         ui.gap(box,10);
-        paragraph(box,"本软件完全免费。助手需要读取屏幕、模拟操作等敏感权限。为保护设备和账号安全，请仅从项目 GitHub 发布页或更新与反馈 QQ 群下载，切勿安装来源不明的修改版。",color);
-        ui.gap(box,5);
+        paragraph(box,"Shizuku 和 Root 授权风险较高，恶意应用可能借此窃取个人信息或篡改系统设置。请务必从项目 GitHub 发布页或「更新与反馈」QQ 群下载助手。请勿向他人提供密码或验证码。",color);
+        ui.gap(box,10);
         copyLine(box,"GitHub","https://github.com/"+AppUpdates.REPO,color);
         copyLine(box,"更新与反馈 QQ 群",FeedbackPanel.GROUP,color);
         if(agreed)return;
@@ -190,7 +190,7 @@ final class GuideDialog extends Dialog {
         consent.setSingleLine(false);
         consent.setTextSize(14);
         consent.setTextColor(ui.ink);
-        consent.setText("我已了解软件来源、权限用途及账号风险，自愿继续。");
+        consent.setText("我已了解权限用途、账号和消费风险，自愿继续。");
         consent.setPadding(dp(6),dp(10),dp(10),dp(10));
         consent.setBackground(ui.shape(ui.soft,12));
         body.addView(consent,-1,-2);
@@ -228,6 +228,7 @@ final class GuideDialog extends Dialog {
         ui.strong(body,"常见问题",16,ui.accent);
         ui.gap(body,8);
         modeGuide("运行时为什么没有声音？","「任务台 → 更多选项 → 静音」默认开启。助手优先只静音游戏，设备不支持或无法区分分身时会静音全部媒体，包括音乐和视频。游戏仍可能让其他播放器暂停。进入等待或停止时解除本轮静音。强制停止后如仍无声，请检查媒体音量或重启游戏。");
+        modeGuide("怎样托管多个分身？","在首页确认各入口对应的账号，打开两个或更多游戏开关。任务台会按入口分别显示余额、四站、制造策略和产出日志。在任务计划中选择参与循环的分身，或分别设置定时任务。多个分身依次运行。分身重建或顺序变化后请重新核对。");
         modeGuide("分身功能出现问题怎么办？","使用分身功能时，首先保证您开了分身功能。先停止任务。开启兼容模式，点「搜索分身」，搜索时不要操作手机。核对入口后再打开游戏。若入口名称重复，可关闭兼容模式，按系统用户选择直启。");
         modeGuide("服务连不上怎么办？","先等自动重试结束。使用 Shizuku 时确认服务已启动且助手已获授权，使用 Root 时到管理器检查授权。再回首页点「加载所有服务」。");
         modeGuide("画面卡住或同步失败怎么办？","保持亮屏解锁，检查登录验证和活动弹窗。原生屏运行时请留在游戏中。任务结束后核对四站状态和购买结果，确认没有重复操作风险再试。");

@@ -7,10 +7,11 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 
 final class BudgetPanel extends Panel {
-    BudgetPanel(Console ui){super(ui,"补料预算");}
+    private final StrategyPanel strategy;
+    BudgetPanel(Console ui,StrategyPanel strategy){super(ui,"补料预算");this.strategy=strategy;}
 
     void open(Runnable saved){
-        StationBudget budget=new StationBudget(ui.prefs);
+        StationBudget budget=new StationBudget(strategy.prefs);
         Switch limit=ui.toggle(content,"限制每站补料预算",budget.limited);
         TextView info=ui.label(content,"",13,ui.muted);
         ui.gap(content,12);
@@ -36,7 +37,7 @@ final class BudgetPanel extends Panel {
         }
         Runnable refresh=()->{
             boolean enabled=limit.isChecked();
-            info.setText(enabled?"每轮各站独立计算，单位为哈夫币。填 0 跳过购买。":"补料不限额，已设置的金额会保留。");
+            info.setText(enabled?"每轮各站独立计算，单位为哈夫币。填 0 仍可用库存合成，跳过付费购买。":"补料不限额，已设置的金额会保留。");
             group.setAlpha(enabled?1f:.6f);
             for(int i=0;i<fields.length;i++){
                 names[i].setTextColor(enabled?ui.ink:ui.muted);
@@ -54,8 +55,8 @@ final class BudgetPanel extends Panel {
         LinearLayout buttons=ui.row(footer);
         ui.action(buttons,"取消",dialog::dismiss);
         primary(ui.action(buttons,"保存",()->{
-            if(!ui.strategy.canEdit())return;
-            SharedPreferences.Editor edit=ui.prefs.edit().putBoolean("budgetLimited",limit.isChecked());
+            if(!strategy.canEdit())return;
+            SharedPreferences.Editor edit=strategy.prefs.edit().putBoolean("budgetLimited",limit.isChecked());
             for(int i=0;i<fields.length;i++){
                 long value=StationBudget.parse(fields[i].getText().toString());
                 if(value<0 && limit.isChecked()){

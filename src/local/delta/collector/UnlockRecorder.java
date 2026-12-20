@@ -108,7 +108,7 @@ final class UnlockRecorder {
     }
 
     private static void save(Main app,byte[] value){
-        SharedPreferences prefs=app.getPreferences(0);
+        SharedPreferences prefs=app.devicePrefs();
         try{
             WakeSecret.store(prefs,WakeSecret.GESTURE,value);
             finish(app,"已录制并加密保存，请点「测试唤醒解锁」确认");

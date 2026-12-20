@@ -8,7 +8,7 @@ function Get-ControlCode([string]$start,[string]$end){
     if($a -lt 0 -or $b -le $a){throw $start}
     $main.Substring($a,$b-$a).Replace('@Override ','').Replace('android.util.Log.w','Log.w')
 }
-$bind=Get-ControlCode '    private void startBinding(' '    private void saveControl('
+$bind=Get-ControlCode '    private void startIndependent(' '    private void saveControl('
 $callbacks=Get-ControlCode '        void release(){' '    private void closeBoundGame('
 $clear=Get-ControlCode '    private void cancelBindTimeout(' '    private ScreenConnection detachScreenService('
 $java=@"
@@ -36,6 +36,8 @@ public class DoubleTimeoutReplay{
         static void unbindUserService(Object a,ScreenConnection p,boolean remove){}
     }
     static class CompatLink{
+        static CompatLink independent(DoubleTimeoutReplay app,Listener l){return new CompatLink(app,Shizuku.provider,l);}
+        boolean canFallback(){return Shizuku.provider!=null && Shizuku.provider.alive;}
         interface Listener{void ready(IBinder b);void lost(String s);}
         final DoubleTimeoutReplay app;final IBinder source;final Listener listener;
         boolean closed;
@@ -73,10 +75,13 @@ $clear
     final class ScreenConnection{
         boolean root,retry,released;long connectedAt;Object args;
         IBinder firstTimeout;CompatLink compat;
+        RootBootstrap<Object> rootBoot;
+        void closeShell(Object session){throw new AssertionError("unexpected Root session in timeout replay");}
         ScreenConnection(boolean r,boolean again){root=r;retry=again;}
         void requestRoot(){roots++;}void attempt(){standard++;}
 $callbacks
     DoubleTimeoutReplay(boolean root){Shizuku.provider=new IBinder();startBinding(new ScreenConnection(root,false));}
+    DoubleTimeoutReplay(){Shizuku.provider=new IBinder();startIndependent();}
     void event(int type){
         if(type==0)bindTimeout.run();
         if(type==1)binding.onServiceDisconnected(null);
@@ -88,6 +93,31 @@ $callbacks
         DoubleTimeoutReplay a=new DoubleTimeoutReplay(false);a.event(0);a.event(0);return a;
     }
     public static void main(String[] args){
+        DoubleTimeoutReplay direct=new DoubleTimeoutReplay();
+        CompatLink d=direct.binding.compat;
+        d.listener.ready(new IBinder());
+        d.listener.ready(new IBinder());
+        check(direct.opens==1 && direct.standard==0 && direct.errors==0);
+        d.listener.lost("remote death");
+        check(direct.opens==1 && direct.standard==0 && direct.errors==1 && d.closed);
+        DoubleTimeoutReplay fallback=new DoubleTimeoutReplay();
+        CompatLink f=fallback.binding.compat;
+        f.listener.lost("unsupported");
+        f.listener.ready(new IBinder());
+        f.listener.lost("stale");
+        check(fallback.standard==1 && fallback.opens==0 && f.closed);
+        fallback.event(3);
+        check(fallback.opens==1 && fallback.errors==0);
+        DoubleTimeoutReplay cancelled=new DoubleTimeoutReplay();
+        CompatLink c=cancelled.binding.compat;
+        cancelled.cancelBinding();
+        c.listener.ready(new IBinder()); c.listener.lost("late");
+        check(cancelled.opens==0 && cancelled.standard==0 && c.closed);
+        DoubleTimeoutReplay revoked=new DoubleTimeoutReplay();
+        Shizuku.provider=null;
+        revoked.binding.compat.listener.lost("denied");
+        check(revoked.opens==0 && revoked.standard==0 && revoked.errors==1);
+        System.out.println("PASS independent: single launch, no replay, unsupported fallback, stale, cancel, revoke");
         int cases=0;
         for(int first=0;first<5;first++)for(int second=0;second<5;second++){
             DoubleTimeoutReplay a=new DoubleTimeoutReplay(false);
@@ -137,7 +167,7 @@ $callbacks
 }
 "@
 [IO.File]::WriteAllText("$Work/DoubleTimeoutReplay.java",$java)
-& "$Jdk/bin/javac.exe" --release 8 -encoding UTF-8 -d $Work "$Work/DoubleTimeoutReplay.java"
+& "$Jdk/bin/javac.exe" --release 8 -encoding UTF-8 -d $Work "$Work/DoubleTimeoutReplay.java" "$PSScriptRoot/../src/local/delta/collector/RootBootstrap.java"
 if($LASTEXITCODE){throw 'compile'}
 & "$Jdk/bin/java.exe" -cp $Work local.delta.collector.DoubleTimeoutReplay
 if($LASTEXITCODE){throw 'replay'}

@@ -32,10 +32,11 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         volatile IScreen roundService;
         volatile boolean cancelled;
         boolean flowTest, inspectOnly;
+        int singleMode=-1;
         volatile VirtualStart opening;
         TaskPlan timerPlan;
         DailyExclusions exclusions=DailyExclusions.OFF;
-        long plannedStart;
+        long plannedStart=System.currentTimeMillis();
         private Thread thread;
         synchronized void attach(){thread=Thread.currentThread();}
         synchronized void detach(){thread=null;}
@@ -43,6 +44,118 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             cancelled=true;
             if(thread!=null)thread.interrupt();
         }
+    }
+    private volatile String activeProfile;
+    String profileId(){
+        if(activeProfile==null)activeProfile=Profiles.id(this);
+        return activeProfile;
+    }
+    SharedPreferences devicePrefs(){return getSharedPreferences("Main",0);}
+    String notificationPrefix(){
+        return Profiles.visible(this).size()>1?Profiles.name(this)+" · ":"";
+    }
+    boolean hasWork(String id){
+        return taskActive() && (profileId().equals(id) || rotating && Profiles.prefs(this,id).contains("rotationDue"));
+    }
+    void withProfile(String id,Runnable action){
+        if(!profileId().equals(id)){
+            if(!canChangeEntry()){msg("请先停止当前任务并关闭游戏，再切换分身");return;}
+            if(!Profiles.visible(this).contains(id))return;
+            int tab=desk.active,section=desk.section;
+            switchProfile(id);
+            desk.section=section;
+            desk.tab(tab);
+        }
+        action.run();
+    }
+    SharedPreferences profileFile(String name){return getSharedPreferences(ProfileQueue.file(name,profileId()),0);}
+    String secretAlias(){return ProfileQueue.file(GameSecret.ALIAS,profileId());}
+    @Override public SharedPreferences getPreferences(int mode){return profileFile("Main");}
+
+    private boolean rotating, rotatingClose;
+    void selectProfile(String id){
+        if(!canChangeEntry() || !Profiles.ids(this).contains(id))return;
+        switchProfile(id);
+    }
+    private void switchProfile(String id){
+        if(profileId().equals(id))return;
+        if(!Profiles.index(this).edit().putString("active",id).commit())
+            throw new IllegalStateException("切换计划失败");
+        desk.timer.removeCallbacks(desk.tick);
+        feedback.destroy();
+        activeProfile=id;
+        entry=getPreferences(0).getString("entry","");
+        desk=new Console(this);page=desk.body;
+        mountProfile(null);
+    }
+    private void stopRotation(){
+        rotating=false;rotatingClose=false;
+        Profiles.index(this).edit().remove("running").apply();
+    }
+    void advanceProfiles(){
+        if(destroying)return;
+        if(live || busy || closingGame){stopRotation();finishTask();msg("请先确认上一分身已关闭");return;}
+        if(task!=null)finishTask();
+        Profiles.Next selection=Profiles.next(this,rotating?profileId():null);
+        String next=selection==null?null:selection.id;
+        if(next==null){stopRotation();msg("托管结束，请查看各计划状态");return;}
+        try{
+            int tab=desk.active,section=desk.section;
+            boolean changed=!profileId().equals(next);
+            switchProfile(next);
+            if(changed){
+                desk.section=section;
+                desk.tab(tab);
+            }
+            rotating=true;
+            Profiles.index(this).edit().putBoolean("running",true).apply();
+            TaskPlan plan=new TaskPlan(getPreferences(0));
+            task=new TaskRun();
+            task.exclusions=plan.schedule();
+            if(plan.mode==TaskPlan.TIMER)task.timerPlan=plan;
+            sleeping=true;repeat=true;trackPlan(true);
+            armPatrol();
+            schedulePatrolWait(Math.max(0,selection.time-System.currentTimeMillis()),false);
+            desk.log("轮转 · "+Profiles.name(this));
+            desk.refreshRunControl();
+        }catch(RuntimeException error){
+            stopRotation();finishTask();msg("无法安排分身轮转");
+        }
+    }
+    private boolean recheckProfile(){
+        SharedPreferences p=getPreferences(0);
+        if(!Profiles.ready(p) || !profileId().equals(Profiles.id(this))){
+            launchFailed("入口已变化，请检查游戏入口");return false;
+        }
+        long now=System.currentTimeMillis();
+        long allowed=Profiles.allowed(p,now);
+        if(allowed>now){
+            if(allowed==Long.MAX_VALUE)p.edit().remove("rotationDue").apply();
+            advanceProfiles();return false;
+        }
+        return true;
+    }
+    private void recordNext(long delay){
+        if(!rotating){schedulePatrolWait(delay,false);return;}
+        long at=System.currentTimeMillis()+delay;
+        getPreferences(0).edit().putLong("rotationDue",at)
+                .putString("rotationStatus","下次 "+Console.stamp(at)).apply();
+    }
+
+    private void mountProfile(Bundle b){
+        frame=new FrameLayout(this);page.addView(frame,-1,dp(196));
+        frame.addOnLayoutChangeListener((v,l,t,r,bot,ol,ot,or,ob)->{int h=(r-l)*H/W;if(h>0 && frame.getLayoutParams().height!=h){ViewGroup.LayoutParams lp=frame.getLayoutParams();lp.height=h;frame.setLayoutParams(lp);}});
+        preview=new TextureView(this);preview.setOpaque(true);frame.addView(preview,-1,-1);preview.setSurfaceTextureListener(this);
+        expanded=new ExpandedPreview(this);
+        preview.setContentDescription("放大虚拟屏");
+        preview.setOnClickListener(v->{if(live && !nativeMode())expanded.show();});
+        desk.buildTaskPanels();
+        status=desk.label(page,"",13,desk.muted);
+        status.setPadding(dp(2),dp(5),dp(2),dp(5));
+        HomePermissions.retireSampleTree(this);
+        feedback=new FeedbackPanel(this,desk);
+        feedback.restore(b);
+        desk.finish();
     }
     final CloneCatalog catalog=new CloneCatalog(this);
     boolean catalogVisible(){
@@ -55,6 +168,12 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     void chooseDirect(String value,String label){
         if(!canChangeEntry()||value.isEmpty())return;
         cancelPendingGameClose();
+        if(getPreferences(0).contains("boundTarget") || Profiles.ids(this).size()>1){
+            String key=ProfileEntries.direct(value);
+            Profiles.select(this,new ProfileEntries.Entry(value,key,label,0,0,""),
+                    Math.max(1,catalog.rows(Pinky.component(value)).indexOf(value)+1),true,true);
+            return;
+        }
         entry=value;
         getPreferences(0).edit().putString("entry",entry).putString("entryLabel",label).remove("confirmDirect").apply();
         desk.home.refresh();
@@ -65,6 +184,11 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     private boolean unfinished(){return getPreferences(0).getBoolean(PatrolState.TRACKED,false);}
     private void trackPlan(boolean value){
         if(unfinished()!=value)getPreferences(0).edit().putBoolean(PatrolState.TRACKED,value).apply();
+    }
+    String planLabel(){
+        // A missing clone can reappear in the stored selection while a task is active.
+        if(task!=null && task.singleMode>=0)return TaskPlan.MODES[task.singleMode];
+        return Profiles.planLabel(this,Profiles.visible(this));
     }
     PatrolState patrolState(){
         if(task==null)return PatrolState.idle(restoringPlan,unfinished(),busy || testWaiting());
@@ -148,6 +272,12 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         });
     }
     private boolean resumed, checkingPatrolWake, waitingForUnlock, requestedTrustedDismissal, openedPatrolWindow;
+    private long serverWaitUntil;
+    private final Shizuku.OnBinderReceivedListener serverReady=()->runOnUiThread(()->{
+        if(this.destroying || this.rootSelected || service!=null || bound || waitingPass==null)return;
+        if(waitingPass.due())retryPatrolWait();
+        else planRemoteWake();
+    });
     private final BroadcastReceiver patrolUserPresent=new BroadcastReceiver(){
         @Override public void onReceive(Context context,Intent intent){
             if(waitingPass!=null && waitingPass.due())
@@ -204,11 +334,12 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     @Override public void onCreate(Bundle b){
         super.onCreate(b);
         Diagnostics.attach(this);
-        guideFinished=getPreferences(0).getBoolean(GuidePolicy.COMPLETE,false);
+        PushStore.upgrade(this);
+        guideFinished=devicePrefs().getBoolean(GuidePolicy.COMPLETE,false);
         getPreferences(0).edit().remove("taskScreenSaver").remove("keepAwake").apply();
-        WakeSecret.retireWakeSwitch(getPreferences(0));
+        WakeSecret.retireWakeSwitch(devicePrefs());
         RecipeAccess.migrateAmmo(getPreferences(0));
-        rootSelected=getPreferences(0).getBoolean("useRoot",false);
+        rootSelected=devicePrefs().getBoolean("useRoot",false);
         updateKeepAwake();
         if(sharedMarket==null){
             MarketFiles<ProfitPlan> files=new MarketFiles<>(getNoBackupFilesDir().toPath(),plan->plan.payload,ProfitPlan::new);
@@ -234,25 +365,14 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             trackPlan(false);
         }
 
-        frame=new FrameLayout(this);page.addView(frame,-1,dp(196));
-        frame.addOnLayoutChangeListener((v,l,t,r,bot,ol,ot,or,ob)->{int h=(r-l)*H/W;if(h>0 && frame.getLayoutParams().height!=h){ViewGroup.LayoutParams lp=frame.getLayoutParams();lp.height=h;frame.setLayoutParams(lp);}});
-        preview=new TextureView(this);preview.setOpaque(true);frame.addView(preview,-1,-1);preview.setSurfaceTextureListener(this);
-        expanded=new ExpandedPreview(this);
-        preview.setContentDescription("放大虚拟屏");
-        preview.setOnClickListener(v->{if(live && !nativeMode())expanded.show();});
-        desk.buildTaskPanels();
-        status=desk.label(page,"",13,desk.muted);
-        status.setPadding(dp(2),dp(5),dp(2),dp(5));
-        HomePermissions.retireSampleTree(this);
-        feedback=new FeedbackPanel(this,desk);
-        feedback.restore(b);
-        desk.finish();
+        mountProfile(b);
         if(guideFinished && Diagnostics.started())feedback.show();
         if(!guideFinished){
             guideDialog=new GuideDialog(this,true,b);
             guideDialog.show();
         }
         Shizuku.addRequestPermissionResultListener(permission);
+        Shizuku.addBinderReceivedListener(serverReady);
         catalog.start();
         patrolActivity=new java.lang.ref.WeakReference<>(this);
         IntentFilter userPresent=new IntentFilter(Intent.ACTION_USER_PRESENT);
@@ -277,7 +397,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     boolean canShowInstaller(){return resumed && !destroying && guideFinished;}
     boolean completeGuide(){
         if(!resumed || destroying || isFinishing())return false;
-        if(!getPreferences(0).edit().putBoolean(GuidePolicy.COMPLETE,true).remove("seenGuide").commit()){
+        if(!devicePrefs().edit().putBoolean(GuidePolicy.COMPLETE,true).remove("seenGuide").commit()){
             Toast.makeText(this,"无法保存首次设置，请重试",Toast.LENGTH_SHORT).show();
             return false;
         }
@@ -466,7 +586,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     void refreshGameAudio(){
         if(!destroying && roundLock!=null && task!=null && live && service!=null
                 && GuidePolicy.GAME.equals(activePackage) && entry.equals(activeEntry)
-                && getPreferences(0).getBoolean(RoundAudio.KEY,true))roundSound.start(service);
+                && devicePrefs().getBoolean(RoundAudio.KEY,true))roundSound.start(service);
         else roundSound.stop();
     }
     private void beginRound(){beginRound(false);}
@@ -478,6 +598,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         roundLock.setReferenceCounted(false);
         renewScreenLock.run();
         updateKeepAwake();
+        if(task!=null && !task.inspectOnly && !task.flowTest)PatrolService.starting(this);
         progress("开始执行本轮任务 · 保持设备唤醒");
     }
     private final NativeStop nativeStop=new NativeStop();
@@ -523,6 +644,11 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     // Only the unattended plan has exclusions. Test, timer and explicit single runs use OFF.
     private boolean deferAutoLogin(){
         if(task==null || !task.exclusions.blockedNow())return false;
+        if(rotating){
+            recordNext(0);
+            if(live)closeGameAfterRound(0);else advanceProfiles();
+            return true;
+        }
         if(!task.exclusions.error.isEmpty() || entry.isEmpty()){
             String problem=entry.isEmpty()?"请先在「设置」中选择游戏启动入口":task.exclusions.error;
             finishTask();msg(problem);return true;
@@ -542,14 +668,17 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         if(!guideFinished || waitingPass!=null || taskActive())return;
         PatrolAlarmReceiver.Pass pass=PatrolAlarmReceiver.pending(this);
         if(pass==null)return;
-        if(!pass.test && !pass.flowTest)trackPlan(true);
+        if(!pass.test && !pass.flowTest){
+            rotating=Profiles.index(this).getBoolean("running",false) && getPreferences(0).contains("rotationDue");
+            trackPlan(true);
+        }
         TaskPlan restored=null;
         if(!pass.test){
             try{
                 if(entry.isEmpty() || !entry.equals(pass.entry))throw new IllegalArgumentException();
                 if(!pass.flowTest){
                     restored=new TaskPlan(getPreferences(0));
-                    if((restored.mode!=TaskPlan.TIMER && restored.mode!=TaskPlan.AUTO)
+                    if((!rotating && restored.mode!=TaskPlan.TIMER && restored.mode!=TaskPlan.AUTO)
                             || !restored.error().isEmpty())throw new IllegalArgumentException();
                 }
             }catch(RuntimeException invalid){
@@ -561,6 +690,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         if(!pass.test){
             task=new TaskRun();
             task.flowTest=pass.flowTest;
+            if(restored!=null && !rotating)task.singleMode=restored.mode;
             task.exclusions=pass.exclusions(this);
             if(restored!=null && restored.mode==TaskPlan.TIMER)task.timerPlan=restored;
             repeat=true;sleeping=true;nextPass=pass.wall;
@@ -578,10 +708,29 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     }
     private void handlePatrolAlarm(PatrolAlarmReceiver.Pass pass){
         if(!guideFinished || destroying || waitingPass==null || !waitingPass.token.equals(pass.token))return;
+        if(PatrolHandoff.owns(pass))return;
         if(unlockInFlight)return;
         if(!pass.due()){retryPatrolWait();return;}
         if(!pass.test && (!repeat || !taskActive())){cancelPatrolWait();return;}
+        if(rotating && !recheckProfile())return;
         if(!pass.test && deferAutoLogin())return;
+        // A cold process can receive the alarm before the SDK receives its
+        // server Binder. Keep the ticket unclaimed during this bounded wait.
+        if(!rootSelected && !pass.test && service==null && !bound && !shizukuRunning()){
+            long now=SystemClock.elapsedRealtime();
+            if(serverWaitUntil==0){
+                serverWaitUntil=now+15000;
+                progress("定时任务已到时，等待 Shizuku 连接");
+            }
+            if(now<serverWaitUntil){
+                timer.removeCallbacks(scheduledPass);
+                timer.postDelayed(scheduledPass,500);
+                return;
+            }
+            wakeFailure("等待 Shizuku 连接超时，请检查服务是否运行");
+            return;
+        }
+        serverWaitUntil=0;
         long late=pass.wallTimer?System.currentTimeMillis()-pass.wall:SystemClock.elapsedRealtime()-pass.elapsed;
         if(pass.token.equals(armedWake) && late<500 && !getSystemService(PowerManager.class).isInteractive()){
             timer.removeCallbacks(scheduledPass);
@@ -605,12 +754,23 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                 return;
             }
             if(!pass.test){
-                if(task.timerPlan!=null)task.plannedStart=pass.wall;
+                if(service==null && controlAvailable()){
+                    connectService(ServiceAction.WAKE);
+                    return;
+                }
+                if(rotating && !recheckProfile())return;
+                task.plannedStart=rotating?getPreferences(0).getLong("rotationDue",pass.wall):pass.wall;
                 progress("屏幕已亮，系统已解锁");
                 boolean inUse=PatrolAlarmReceiver.alreadyInUse(this,pass);
                 if(!PatrolAlarmReceiver.claim(this,pass)){
                     launchFailed("无法确认本次预约仍有效，已停止以避免重复执行");
                     return;
+                }
+                if(rotating){
+                    if(!getPreferences(0).edit().remove("rotationDue").putString("rotationStatus","执行中").commit()){
+                        launchFailed("无法保存轮转进度");return;
+                    }
+                    repeat=TaskPlan.mode(getPreferences(0))!=TaskPlan.ONCE;
                 }
                 beginRound(inUse);
             }
@@ -626,7 +786,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             return;
         }
         if(checkingPatrolWake || waitingForUnlock)return;
-        if(WakeSecret.automatic(getPreferences(0))){
+        if(WakeSecret.automatic(devicePrefs())){
             unlockScheduled(pass);
             return;
         }
@@ -638,7 +798,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             worker.execute(()->{
                 PatrolAlarmReceiver.Pass current=waitingPass;
                 if(current!=null && current.token.equals(pass.token) && remote==service){
-                    try{remote.wakeForPatrol(WakeSecret.enabled(getPreferences(0)));}
+                    try{remote.wakeForPatrol(WakeSecret.enabled(devicePrefs()));}
                     catch(Exception error){android.util.Log.d("DeltaTask","Trusted keyguard dismissal unavailable",error);}
                 }
                 timer.postDelayed(()->{
@@ -660,11 +820,11 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         requestPatrolUnlock(pass);
     }
     private void primePatrolUnlock(Intent intent){
-        if(WakeSecret.automatic(getPreferences(0)))return;
+        if(WakeSecret.automatic(devicePrefs()))return;
         if(intent==null || !PatrolWake.ACTION_OPEN_DUE.equals(intent.getAction()) || checkingPatrolWake ||
                 PatrolWake.isReady(this))return;
         PatrolAlarmReceiver.Pass pass=PatrolAlarmReceiver.pending(this);
-        if(pass!=null && pass.due() && pass.token.equals(intent.getStringExtra(PatrolWake.EXTRA_PASS))
+        if(pass!=null && !PatrolHandoff.owns(pass) && pass.due() && pass.token.equals(intent.getStringExtra(PatrolWake.EXTRA_PASS))
                 && !pass.exclusions(this).blockedNow())
             requestPatrolUnlock(pass);
     }
@@ -680,7 +840,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         });
     }
     private void reportWakeTest(String result){
-        getPreferences(0).edit().putString("wakeResult",result).apply();
+        devicePrefs().edit().putString("wakeResult",result).apply();
         android.util.Log.i("DeltaTask",result);
         msg(result);
         desk.home.refresh();
@@ -705,7 +865,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             wakeFailure("本轮解锁已尝试，已取消重复输入");return;
         }
         IScreen remote=service;
-        SharedPreferences prefs=getPreferences(0);
+        SharedPreferences prefs=devicePrefs();
         int method=WakeSecret.mode(prefs);
         unlockInFlight=true;
         progress("正在唤醒并确认系统锁屏");
@@ -741,6 +901,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         });
     }
     private void cancelPatrolWait(){
+        serverWaitUntil=0;
         cancelRemoteWake();
         if(unlockInFlight && service!=null){
             try{service.cancelUnlock();}catch(Exception ignored){}
@@ -777,8 +938,8 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     private int wakeTestDelay;
     void testPatrolWake(){
         if(!canStartTask() || waitingPass!=null){msg("请先停止任务并完成当前操作");return;}
-        if(!WakeSecret.enabled(getPreferences(0))){msg("请先开启自动解锁");return;}
-        if(!WakeSecret.automatic(getPreferences(0)) && getSystemService(KeyguardManager.class).isDeviceSecure()){
+        if(!WakeSecret.enabled(devicePrefs())){msg("请先开启自动解锁");return;}
+        if(!WakeSecret.automatic(devicePrefs()) && getSystemService(KeyguardManager.class).isDeviceSecure()){
             msg("本机设有安全锁，请先配置解锁方式");return;
         }
         new AlertDialog.Builder(this).setTitle("测试唤醒解锁")
@@ -799,7 +960,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         IScreen remote=service;
         try{startForegroundService(new Intent(this,PatrolService.class).setAction("test_wake"));}
         catch(RuntimeException e){wakeFailure("无法启动唤醒测试服务");return;}
-        getPreferences(0).edit().putString("wakeResult","正在测试唤醒解锁…").apply();
+        devicePrefs().edit().putString("wakeResult","正在测试唤醒解锁…").apply();
         worker.execute(()->{
             boolean off=false;
             try{
@@ -840,13 +1001,23 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     void startFromConsole(){
         if(taskActive()){stopFromConsole();return;}
         if(!canStartTask()){msg("请等待当前操作结束");return;}
+        stopRotation();
         cancelPatrolWait();
         cancelPendingGameClose();
+        List<String> selected=Profiles.visible(this);
+        if(selected.size()>1){
+            if(!canChangeEntry()){msg("请先关闭当前游戏，再开始多分身任务");return;}
+            try{Profiles.prepare(this,selected);}
+            catch(RuntimeException error){msg(error.getMessage());return;}
+            advanceProfiles();
+            return;
+        }
         TaskPlan plan=new TaskPlan(getPreferences(0));
         if(!plan.error().isEmpty()){msg(plan.error());return;}
         if(plan.mode==TaskPlan.TIMER && entry.isEmpty()){msg("请先在「设置」中选择游戏启动入口");return;}
         desk.clearRunLog();
         task=new TaskRun();repeat=plan.mode!=TaskPlan.ONCE;
+        task.singleMode=plan.mode;
         trackPlan(repeat);
         task.exclusions=plan.schedule();
         if(Diagnostics.enabled())Diagnostics.event("task.start mode="+plan.mode);
@@ -875,7 +1046,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         if(task==null || roundLock==null)return;
         if(!task.inspectOnly && !task.flowTest)Diagnostics.complete();
         long remaining=repeat && waitingPass!=null?waitingPass.remaining():Long.MAX_VALUE;
-        boolean lock=lockPolicy.shouldLock(getPreferences(0).getBoolean(RoundLockPolicy.KEY,false),
+        boolean lock=lockPolicy.shouldLock(devicePrefs().getBoolean(RoundLockPolicy.KEY,false),
                 task.inspectOnly,task.flowTest,remaining);
         if(repeat){
             endRound();
@@ -885,6 +1056,9 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             desk.log(task.inspectOnly?"四站状态已同步":task.flowTest?"流程测试已结束":"任务已完成");
             finishTask();
         }
+        lockAfterRound(lock);
+    }
+    private void lockAfterRound(boolean lock){
         if(!lock || destroying || !PatrolWake.isReady(this))return;
         IScreen remote=service;
         worker.execute(()->{
@@ -929,6 +1103,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                 state=run.trace.state();
             }
         }
+        stopRotation();
         desk.log("任务已停止");
         if(state!=null)Diagnostics.observation(run.trace.id,IncidentPolicy.Kind.STOP,captureState(state),null);
         finishTask();
@@ -968,7 +1143,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         SharedPreferences prefs=getPreferences(0);
         if(task.timerPlan!=null){
             long next=task.timerPlan.next(now,task.plannedStart,java.time.ZoneId.systemDefault());
-            schedulePatrolWait(next-now,false);
+            recordNext(next-now);
             return true;
         }
         boolean online="联机最高时薪".equals(prefs.getString("manufacturingPreset",""));
@@ -990,7 +1165,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         }
         long delay=first==Long.MAX_VALUE?300000L:LoginTiming.delay(first-now,timing.seconds,timing.late);
         if(unknown)delay=Math.min(delay,300000L);
-        schedulePatrolWait(delay,false);
+        recordNext(delay);
         return true;
     }
     private void cancelPendingGameClose(){
@@ -1018,6 +1193,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     void closeGameNow(){
         if(binding!=null && connection!=null)return;
         if(destroying || closingService || closingGame || closeAfterBind!=null)return;
+        stopRotation();
         String component=live?activeEntry:entry;
         if(component.isEmpty()){msg("请先选择要关闭的游戏。");return;}
         finishTask();
@@ -1055,12 +1231,22 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                 if(failure.isEmpty()){
                     desk.serviceAdvice("游戏已关闭");
                     msg("游戏已关闭");
+                    if(rotating){
+                        boolean success=!rotatingClose;
+                        rotatingClose=false;
+                        advanceProfiles();
+                        long remaining=waitingPass==null?Long.MAX_VALUE:waitingPass.remaining();
+                        if(success)lockAfterRound(lockPolicy.shouldLock(devicePrefs().getBoolean(
+                                RoundLockPolicy.KEY,false),false,false,remaining));
+                        return;
+                    }
                     if(taskActive()){
                         sleeping=repeat;
                         completeRound();
                         if(repeat)retryPatrolWait();
                     }
                 }else{
+                    if(rotating)stopRotation();
                     String report="关闭游戏失败 · "+failure;
                     if(!taskActive())desk.serviceAdvice(report);
                     launchFailed(report);
@@ -1135,8 +1321,13 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             choosingApp=false;
             if(live || busy || closingGame || (taskActive() && !openOnSelect)){msg("请先完成当前操作。");return;}
             cancelPendingGameClose();
-            entry=entries.get(i);
             String label=labels.get(i);
+            if(!openOnSelect && !usePicker(GuidePolicy.GAME)){
+                chooseDirect(entries.get(i),label);
+                msg("已选择 "+label+"。");
+                return;
+            }
+            entry=entries.get(i);
             getPreferences(0).edit().putString("entry",entry).putString("entryLabel",label).remove("confirmDirect").apply();
             desk.home.refresh();
             if(openOnSelect)open();
@@ -1175,7 +1366,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             if(retry>0)progress("等待游戏画面超时 · 正在重新检测画面（"+retry+"/"+FRAME_RETRIES+"）");
             TaskRun current=workerTask.get();
             boolean early=current!=null && current.opening!=null;
-            Bitmap frame=waitForFrame(stamp,early);
+            Bitmap frame=waitForFrame(stamp,early,SystemClock.elapsedRealtime()+FRAME_WAIT_MS);
             if(early && frame==null)throw new StartupGap();
             if(frame!=null){
                 if(privatePayment.get()==null)Diagnostics.frame(activePackage,frame,stamp,false);
@@ -1185,8 +1376,11 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         }
         throw new IOException("等待游戏画面超时，已重试 3 次");
     }
-    private Bitmap waitForFrame(long[] stamp,boolean early) throws Exception {
-        long deadline=SystemClock.elapsedRealtime()+FRAME_WAIT_MS;
+    // Optional navigation has its own short deadline and no startup retry messages.
+    Bitmap balanceFrame(long[] stamp,long deadline)throws Exception{
+        return nativeMode()?taskFrame(stamp):waitForFrame(stamp,false,deadline);
+    }
+    private Bitmap waitForFrame(long[] stamp,boolean early,long deadline) throws Exception {
         while(SystemClock.elapsedRealtime()<deadline){
             checkTaskCancellation();
             CompletableFuture<Bitmap> grab=new CompletableFuture<>();
@@ -1220,16 +1414,21 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     void paymentPrivacy(boolean active){
         if(active)privatePayment.set(true);else privatePayment.remove();
     }
+    boolean matchesProfile(SharedPreferences prefs){
+        return prefs==getPreferences(0) && entry.equals(activeEntry) && profileId().equals(Profiles.id(this))
+                && (!prefs.contains("boundTarget") && Profiles.ids(this).size()==1 || Profiles.bindCurrent(this,prefs));
+    }
     boolean hasGameSecret(){
-        return getSharedPreferences("secondary_game",0).contains("sealed");
+        return matchesProfile(getPreferences(0))
+                && profileFile("secondary_game").contains("sealed");
     }
     int fillGameEditor()throws Exception{
         TaskRun run=workerTask.get();
         IScreen remote=service;
-        if(run==null || remote==null)return 0;
+        if(run==null || run!=task || remote==null || !hasGameSecret())return 0;
         requireRoundService(run.roundService,remote);
         byte[] data;
-        try{data=GameSecret.read(getSharedPreferences("secondary_game",0));}
+        try{data=GameSecret.read(profileFile("secondary_game"),secretAlias());}
         catch(Exception invalid){return 0;}
         try{
             java.nio.CharBuffer decoded=java.nio.charset.StandardCharsets.UTF_8.decode(java.nio.ByteBuffer.wrap(data));
@@ -1292,6 +1491,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         refreshGameAudio();
         TaskRun run=task;
         run.roundService=service;
+        HaffBalance.Observer balance=new HaffBalance.Observer(getPreferences(0),activeEntry);
         timer.removeCallbacks(scheduledPass);busy=true;msg("正在读取游戏画面…");desk.refreshRunControl();
         executeTaskWork(run,()->{
             String result="";
@@ -1305,7 +1505,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                 try(LineReader reader=new LineReader(this)){
                     checkTaskCancellation();
                     progress("文字识别引擎已就绪");
-                    CollectTask collector=new CollectTask(this,reader,run.trace);
+                    CollectTask collector=new CollectTask(this,reader,run.trace,balance);
                     result=collector.run(inspectOnly,run.flowTest);
                     stopped=collector.failureFrame;
                     epoch=collector.failureEpoch;
@@ -1365,7 +1565,10 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                 repeat=continuePatrol;
                 if(!inspectOnly && !run.flowTest)PatrolService.roundCompleted(this);
                 if(inspectOnly)msg("四站状态已同步");
-                if(!inspectOnly && timing.autoClose && LoginTiming.canClose(timing.closeSeconds,
+                if(rotating){
+                    if(!repeat)getPreferences(0).edit().putString("rotationStatus","已完成").apply();
+                    closeGameAfterRound(0);
+                }else if(!inspectOnly && timing.autoClose && LoginTiming.canClose(timing.closeSeconds,
                         continuePatrol?nextPass-System.currentTimeMillis():Long.MAX_VALUE)){
                     closeGameAfterRound(timing.closeSeconds);
                 }else{
@@ -1406,6 +1609,14 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         if(taskActive()){
             String report=text.startsWith("已暂停")?text:"已暂停："+text;
             desk.log(report);
+            if(rotating){
+                getPreferences(0).edit().remove("rotationDue").putString("rotationStatus",report).apply();
+                PatrolService.problem(this,report);
+                if(live && service!=null && !rotatingClose){
+                    rotatingClose=true;closeGame(service,activeEntry);
+                }else advanceProfiles();
+                return;
+            }
             boolean interrupted=repeat && !task.flowTest && !task.inspectOnly;
             finishTask();
             if(interrupted){trackPlan(true);desk.refreshRunControl();}
@@ -1489,7 +1700,8 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             pickAfterBind=action==ServiceAction.PICK;
             openAfterBind|=action==ServiceAction.OPEN;
             if(binding!=null)return;
-            startBinding(new ScreenConnection(root,false));
+            if(root)startBinding(new ScreenConnection(true,false));
+            else startIndependent();
         }catch(Exception e){
             Diagnostics.error("service.connect",e);
             permissionAction=null;
@@ -1498,13 +1710,43 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             else launchFailed("服务启动失败 · "+e);
         }
     }
+    // Only bootstrap may fall back. Once connected, the peer may already
+    // have accepted a launch, input, or purchase; never replay it here.
+    private void startIndependent(){
+        ScreenConnection attempt=new ScreenConnection(false,false);
+        binding=attempt;
+        bound=true;
+        msg("正在连接独立控制服务…");
+        attempt.compat=CompatLink.independent(this,new CompatLink.Listener(){
+            public void ready(IBinder binder){
+                if(binding!=attempt || attempt.released || destroying)return;
+                attempt.onServiceConnected(null,binder);
+            }
+            public void lost(String reason){
+                if(attempt.released || destroying)return;
+                if(connection==attempt){
+                    bindingFailed(attempt,"独立控制服务已断开 · "+reason);
+                }else if(binding==attempt){
+                    attempt.release();
+                    if(!attempt.compat.canFallback()){
+                        bindingFailed(attempt,"无法连接独立控制服务 · "+reason);
+                        return;
+                    }
+                    Diagnostics.event("bind.direct.fallback "+reason);
+                    progress("正在改用 Shizuku 标准连接");
+                    startBinding(new ScreenConnection(false,false));
+                }
+            }
+        });
+        attempt.compat.start();
+    }
     private void startBinding(ScreenConnection pending){
         if(Diagnostics.enabled())Diagnostics.event("bind.begin root="+pending.root+" retry="+pending.retry);
         binding=pending;
         bound=true;
         bindTimeout=()->{
             if(binding!=pending || destroying)return;
-            if(pending.root)bindingFailed(pending,"Root 服务连接超时，请检查授权后重试。");
+            if(pending.root)bindingFailed(pending,"等待 Root 授权超时，请检查授权后重试。");
             else if(pending.retry && pending.firstTimeout!=null && pending.firstTimeout==Shizuku.getBinder())
                 afterTwoTimeouts(pending);
             else shizukuBindFailed(pending,"连接超时");
@@ -1569,7 +1811,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     private void saveControl(boolean root){
         rootSelected=root;
         rootVerified=root;
-        getPreferences(0).edit().putBoolean("useRoot",root).apply();
+        devicePrefs().edit().putBoolean("useRoot",root).apply();
     }
     // Keep the idle service available until the replacement binder is ready.
     private final class ScreenConnection implements ServiceConnection {
@@ -1577,6 +1819,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         final Shizuku.UserServiceArgs args;
         IBinder firstTimeout;
         CompatLink compat;
+        RootBootstrap<Shell> rootBoot;
         boolean released;
         long connectedAt;
         ScreenConnection(boolean root,boolean retry){
@@ -1592,13 +1835,69 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                 try{
                     Shell shell=Shell.Builder.create().setContext(getApplicationContext()).setTimeout(24).build("su");
                     if(!shell.isRoot()){shell.close();throw new IOException();}
-                    runOnUiThread(()->bindRoot(shell));
+                    runOnUiThread(()->startRootWorker(shell));
                 }catch(Exception | LinkageError e){
                     Diagnostics.error("root.request",e);
                     android.util.Log.w("DeltaControl","Root permission: "+e.getClass().getSimpleName());
                     runOnUiThread(()->bindingFailed(this,"未获得 Root，请在超级用户管理器中允许特勤处助手。"));
                 }
             });
+        }
+        void closeShell(Shell shell){
+            if(shell==null)return;
+            Runnable close=()->{
+                try{shell.close();}catch(IOException error){Diagnostics.event("bind.root.close.failed");}
+            };
+            try{Shell.EXECUTOR.execute(close);}
+            catch(java.util.concurrent.RejectedExecutionException rejected){
+                new Thread(close,"root-session-close").start();
+            }
+        }
+        void startRootWorker(Shell shell){
+            if(binding!=this || destroying || released){closeShell(shell);return;}
+            // Authorization is complete. CompatLink owns the handshake deadline.
+            cancelBindTimeout();
+            rootBoot=new RootBootstrap<>(shell);
+            compat=CompatLink.root(Main.this,new CompatLink.Listener(){
+                @Override public void ready(IBinder binder){
+                    if(binding!=ScreenConnection.this || released || destroying)return;
+                    Shell verified=rootBoot.take();
+                    if(verified==null)return;
+                    closeShell(verified);
+                    onServiceConnected(null,binder);
+                }
+                @Override public void lost(String reason){
+                    if(released || destroying)return;
+                    if(connection==ScreenConnection.this){
+                        bindingFailed(ScreenConnection.this,"Root 控制服务已断开 · "+reason);
+                        return;
+                    }
+                    if(binding!=ScreenConnection.this)return;
+                    Shell verified=rootBoot.take();
+                    if(verified==null)return;
+                    // No service was handed out. Reuse this grant once, without
+                    // asking for su again or changing the selected backend.
+                    compat=null;
+                    if(!verified.isRoot() || !verified.isAlive()){
+                        closeShell(verified);
+                        bindingFailed(ScreenConnection.this,"Root 会话已结束，请重新授权。");
+                        return;
+                    }
+                    Diagnostics.event("bind.root.legacy "+reason);
+                    progress("独立进程未就绪，正在连接原 Root 服务");
+                    bindTimeout=()->{
+                        if(binding==ScreenConnection.this && !destroying)
+                            bindingFailed(ScreenConnection.this,"已获 Root 授权，原控制服务连接超时。");
+                    };
+                    if(!timer.postDelayed(bindTimeout,15000)){
+                        closeShell(verified);
+                        bindingFailed(ScreenConnection.this,"Root 服务已取消连接。");
+                        return;
+                    }
+                    bindRoot(verified);
+                }
+            });
+            compat.start(shell);
         }
         void bindRoot(Shell shell){
             Shell.Task start=null;
@@ -1624,6 +1923,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             if(Diagnostics.enabled())Diagnostics.event("bind.release root="+root);
             if(released)return;
             released=true;
+            if(rootBoot!=null)closeShell(rootBoot.take());
             if(compat!=null){compat.close();return;}
             try{
                 if(root)RootService.unbind(this);
@@ -1720,6 +2020,19 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         Diagnostics.step("ERROR bind.failed",message);
         if(destroying || (failed!=binding && failed!=connection))return;
         if(failed.root)rootVerified=false;
+        if(failed==connection && waitingPass!=null && !waitingPass.test
+                && sleeping && !live && !busy && !unlockInFlight && !closingService
+                && !closingGame && pendingGameClose==null && binding==null){
+            // The previous round has closed its game. Keep the scheduled pass,
+            // never reconnect by replaying the last round's business operations.
+            detachScreenService();
+            failed.release();
+            progress("等待期间控制服务断开，已保留定时计划");
+            retryPatrolWait();
+            // Do not reopen a Root prompt in the middle of an idle wait.
+            if(!failed.root && !waitingPass.due())planRemoteWake();
+            return;
+        }
         if(failed==binding && waitingPass!=null && !waitingPass.due() && !openAfterBind && closeAfterBind==null){
             cancelBinding();
             progress("独立唤醒暂不可用，保留系统闹钟 · "+message);
@@ -1755,7 +2068,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         });
     }
     boolean nativeMode(){
-        try{return "native".equals(getPreferences(0).getString("runDisplay","virtual"));}
+        try{return "native".equals(devicePrefs().getString("runDisplay","virtual"));}
         catch(ClassCastException invalid){return false;}
     }
     boolean changeMode(boolean nativeScreen){
@@ -1763,7 +2076,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         if(!canStartTask() || live || closingGame || pendingGameClose!=null || waitingPass!=null){
             msg("请先停止任务并关闭游戏，再切换运行方式");return false;
         }
-        getPreferences(0).edit().putString("runDisplay",nativeScreen?"native":"virtual").apply();
+        devicePrefs().edit().putString("runDisplay",nativeScreen?"native":"virtual").apply();
         return true;
     }
     private volatile long nativeToken;
@@ -1906,11 +2219,15 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         Diagnostics.event("game.launch.request");
         if(!guideFinished)return;
         if(busy || service==null)return;
+        if(rotating && (!Profiles.ready(getPreferences(0)) || !entry.equals(getPreferences(0).getString("entry","")))){
+            launchFailed("分身入口已变化，请检查游戏入口");return;
+        }
         if(deferAutoLogin())return;
         String component=entry;
         ComponentName targetApp=ComponentName.unflattenFromString(Pinky.component(component));
         Intent launcher=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(targetApp);
         if(targetApp==null || (Pinky.user(component).isEmpty() && launcher.resolveActivity(getPackageManager())==null)){
+            if(rotating){launchFailed("未找到已绑定入口");return;}
             chooseApp(true);return;
         }
         String name=targetApp.getPackageName();
@@ -2060,6 +2377,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         desk.timer.removeCallbacks(desk.tick);
         catalog.close();
         Shizuku.removeRequestPermissionResultListener(permission);
+        Shizuku.removeBinderReceivedListener(serverReady);
         ScreenConnection previous=detachScreenService();
         if(previous!=null)previous.release();
         roundSound.destroy();

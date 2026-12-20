@@ -379,9 +379,9 @@ public final class PlanChecks {
         check(WakeSecret.reserveAttempt(prefs,"next"));
         String ap="4.6x30mm AP SX",m62="7.62x51mm M62";
         // Different winners of the same hourly queue must never share a tally.
-        Production.confirmed(prefs,1,ap,Production.TOP,150);
+        Production.confirmed(prefs,1,ap,Production.TOP,150,18000L);
         check(Production.TOP.equals(map.get("recipe1")));
-        Production.confirmed(prefs,1,m62,Production.TOP,120);
+        Production.confirmed(prefs,1,m62,Production.TOP,120,null);
         check(Production.NONE.equals(map.get("recipe1")));
         JSONObject starts=Production.counts(prefs).getJSONObject("1");
         check(starts.length()==2 && starts.getLong(ap)==1 && starts.getLong(m62)==1);
@@ -390,23 +390,25 @@ public final class PlanChecks {
         check(Production.estimate(first,ap,1).equals("预计产出 150 件"));
         check(Production.estimate(first,m62,1).equals("预计产出 120 件"));
         // A later explicit order for the same product belongs with just that product.
-        Production.confirmed(prefs,1,ap,ap,150);
+        Production.confirmed(prefs,1,ap,ap,150,20000L);
         starts=Production.counts(prefs).getJSONObject("1");
         check(starts.length()==2 && starts.getLong(ap)==2 && starts.getLong(m62)==1);
         first=Production.quantities(prefs).getJSONObject("1");
         check(first.getJSONObject(ap).getLong("batches")==2);
+        check(first.getJSONObject(ap).getLong("net")==38000 && first.getJSONObject(ap).getLong("priced")==2);
+        check(!first.getJSONObject(m62).has("net"));
         check(Production.estimate(first,ap,2).equals("预计产出 300 件"));
         check(Production.estimate(first,m62,1).equals("预计产出 120 件"));
-        Production.confirmed(prefs,2,"A","A",0);
+        Production.confirmed(prefs,2,"A","A",0,null);
         check(Production.counts(prefs).getJSONObject("2").getLong("A")==1);
         check(!Production.quantities(prefs).has("2"));
         check(Production.estimate(null,"A",1).isEmpty());
-        Production.confirmed(prefs,2,"A","A",4);
+        Production.confirmed(prefs,2,"A","A",4,0L);
         check(Production.counts(prefs).getJSONObject("2").getLong("A")==2);
         check(Production.estimate(Production.quantities(prefs).getJSONObject("2"),"A",2).equals("预计产出 4 件（仅 1 次有数量）"));
         String validPlans=map.put(Production.SAVED,"{");
         try{
-            Production.confirmed(prefs,0,"B","B",12);
+            Production.confirmed(prefs,0,"B","B",12,-80L);
             throw new AssertionError("corrupt queue went unnoticed");
         }catch(org.json.JSONException expected){
             check(map.get(Production.SAVED).equals("{"));

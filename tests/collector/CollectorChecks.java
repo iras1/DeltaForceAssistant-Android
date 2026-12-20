@@ -21,8 +21,9 @@ class Production {
     static final String SAVED="manufacturingPresets";
     static int confirmed,units;
     static String NONE="不进行制造";
-    static void confirmed(SharedPreferences p,int i,String item,String requested,int quantity){
+    static void confirmed(SharedPreferences p,int i,String item,String requested,int quantity,Long net){
         Main m=Main.active;
+        if(m.market!=null && !Long.valueOf(600000L).equals(net))throw new AssertionError("wrong opening profit");
         if(i!=m.dept || !item.equals(m.item) || !requested.equals(m.fields.get("recipe"+m.dept)))
             throw new AssertionError("wrong station or queue confirmation");
         confirmed++;units+=quantity;
@@ -69,7 +70,7 @@ class LineReader {
             if(y==54)return "【补齐清单】";
             if(x==523){
                 m.quotes++;
-                if(s.equals("quoteChanging"))return m.quotes%2==0?"90":"100";
+                if(s.equals("quoteBlur") && m.quotes==1)return "";
                 return s.equals("badQuote")?"100?":"100";
             }
         }
@@ -146,7 +147,7 @@ class Main {
     int fillGameEditor(){throw new AssertionError("unexpected editor");}
     boolean nativeMode(){return false;}
     static final String[] DEPT=FlowRecovery.STATIONS;
-    String activePackage="game";
+    String activePackage="game",activeEntry="game/Launcher";
     boolean waitForGame;
     Map<String,Object> fields=new HashMap<>();
     SharedPreferences prefs=(SharedPreferences)Proxy.newProxyInstance(Main.class.getClassLoader(),
@@ -163,6 +164,7 @@ class Main {
                 throw new UnsupportedOperationException(method);
             });
     SharedPreferences getPreferences(int x){return prefs;}
+    boolean matchesProfile(SharedPreferences candidate){return candidate==prefs && this==active;}
     Object getAssets(){return null;}
     List<List<String>> recipeCatalog(){
         if(!scenario.equals("available"))throw new AssertionError("known target queried the catalog");
@@ -182,7 +184,7 @@ class Main {
     boolean pending(){return pendingReconnect;}
     boolean pendingReconnect;
     void recovered(){pendingReconnect=false;}
-    void confirmReconnect(int x,int y){if(x!=742||y!=525)throw new AssertionError("reconnect center");pendingReconnect=true;page="HOME";}
+    void confirmReconnect(int x,int y)throws Exception{if(x!=742||y!=525)throw new AssertionError("reconnect center");pendingReconnect=true;page="HOME";}
     void checkTaskCancellation()throws InterruptedException{if(scenario.equals("cancelUnknown") && frame>=2)throw new InterruptedException();}
     int stalls;
     void reportStall(TaskTrace t,int e,Bitmap b,String s){if(b==null||e<0)throw new AssertionError("stall");stalls++;Diagnostics.release(b);}
@@ -230,6 +232,7 @@ class Main {
         if(++swipes>1)throw new AssertionError("extra gesture");
         page="MOVED";
     }
+    Bitmap balanceFrame(long[] stamp,long deadline)throws Exception{return taskFrame(stamp);}
     Bitmap taskFrame(long[] stamp)throws Exception{
         if(++frame>230)throw new AssertionError("loop "+scenario+" "+page);
         if(scenario.equals("delayed")&&page.equals("DELAYED")&&frame-created>13)page="LIST";
@@ -242,6 +245,9 @@ class Main {
         return new Bitmap(blocked?"UNKNOWN":page);
     }
     void taskTap(int x,int y)throws CollectTask.FrameChanged{
+        if(scenario.equals("recoverFocus") && page.equals("HOME") && x==28+Bitmap.off && y==31){
+            actions++;page="UNKNOWN";return;
+        }
         if(blocked)throw new AssertionError("input on unknown frame");
         if(rejectRow && page.equals("LIST") && x==200+Bitmap.off && refused==0){
             refused++;hiddenFrames=1;throw new CollectTask.FrameChanged();
@@ -279,7 +285,7 @@ class Main {
             switch(scenario){
                 case "locked":page="LOCK";break;
                 case "restricted":page="RESTRICT";break;
-                case "batch":case "zero":case "under":case "exact":case "badQuote":case "quoteChanging":case "lostTitle":case "wrongAfter":case "afterChange":page="REFILL";break;
+                case "batch":case "zero":case "under":case "exact":case "badQuote":case "quoteBlur":case "lostTitle":case "wrongAfter":case "afterChange":page="REFILL";break;
                 case "available":page=choices==1?"REFILL":"START";break;
                 default:page="START";
             }
@@ -305,16 +311,17 @@ public class CollectorChecks{
         CollectTask c=new CollectTask(m,new LineReader(),new TaskTrace());
         String result=c.run(false,false);
         String fail=dept+"/"+off+"/"+scenario+" -> "+result+" page="+m.page+" last="+m.last+" opens="+m.opens+" choices="+m.choices+" swipes="+m.swipes+" paid="+m.paid+" orders="+m.orders+" count="+Production.confirmed+" "+m.steps;
-        if(m.paid!=(scenario.matches("batch|exact|wrongAfter|afterChange")?1:0))throw new AssertionError(fail);
-        boolean shouldStart=scenario.matches("empty|scroll|rewind|preselected|delayed|noBorder|noArrow|available|queue|exact|viaMode|viaLobby|reconnect|batch|mixedRows|narrow|newRecipe|unitsDisagree|afterChange");
+        if(m.paid!=(scenario.matches("batch|exact|wrongAfter|afterChange|quoteBlur")?1:0))throw new AssertionError(fail);
+        boolean shouldStart=scenario.matches("empty|scroll|rewind|preselected|delayed|noBorder|noArrow|available|queue|exact|viaMode|viaLobby|reconnect|batch|mixedRows|narrow|newRecipe|unitsDisagree|afterChange|quoteBlur");
         if(Production.units!=(scenario.matches("batch|mixedRows")?150:scenario.equals("newRecipe")?4:0))throw new AssertionError("quantity="+Production.units+" "+fail);
         if(m.orders!=(shouldStart?1:0)||Production.confirmed!=m.orders)throw new AssertionError(fail);
         if(shouldStart&&(result.startsWith("已暂停") || m.opens!=1 || m.choices!=(scenario.equals("available")?2:1)))throw new AssertionError(fail);
         if(scenario.matches("busy|timerOnly|wrong|loading|conflict|duplicate|cover|jitter|multiple|ambigVariant|variant|unlistedPrefix")&&m.choices>0)throw new AssertionError(fail);
         if(scenario.matches("scroll|rewind")&&m.swipes!=1)throw new AssertionError(fail);
         if(scenario.startsWith("via")&&(m.adTitleChecks>0 || m.closed!=1))throw new AssertionError(fail);
-        if(scenario.equals("under")&&m.closed!=1)throw new AssertionError(fail);
-        if(scenario.equals("zero")&&m.quotes>0)throw new AssertionError(fail);
+        if(scenario.matches("zero|under") && (m.quotes!=1 || m.closed!=1 || !result.contains("防具台")
+                || !result.contains(scenario.equals("zero")?"预算为 0，已跳过补料":"超过本站剩余预算")))
+            throw new AssertionError(fail);
         if(scenario.equals("locked")&&!StationLevel.LOCKED.equals(m.fields.get("state"+dept)))throw new AssertionError(fail);
         if(scenario.equals("restricted")&&!RecipeAccess.blocked(m.prefs,m.activePackage,3,dept,m.item))throw new AssertionError(fail);
         if(scenario.equals("lostTitle")&&m.closed!=0)throw new AssertionError(fail);
@@ -349,13 +356,15 @@ public class CollectorChecks{
         System.out.println("PASS separated suffixes, soft edges and scratch reuse");
     }
     public static void main(String[] args)throws Exception{
+        HaffChecks.run();
+        DepartmentChecks.run();
         separatedSuffix();
         SheetRetryChecks.run();
         StartPointChecks.run();
         for(String scenario:new String[]{"staleFocus","disconnectFocus","recoverFocus"}){
             Main host=new Main(scenario,0);
             String result=new CollectTask(host,new LineReader(),new TaskTrace()).run(false,true);
-            if(host.actions!=0 || host.paid!=0 || host.orders!=0 ||
+            if(host.actions!=(scenario.equals("recoverFocus")?1:0) || host.paid!=0 || host.orders!=0 ||
                     (scenario.equals("recoverFocus")?(!result.contains("成功") || host.frame<2):
                     !result.contains(scenario.equals("staleFocus")?"新画面":"已断开")))throw new AssertionError(scenario+result);
         }
@@ -384,12 +393,13 @@ public class CollectorChecks{
         CompletionChecks.run();
         ColdStartChecks.run();
         PriceChangeChecks.run();
+        RefillChecks.run();
         String[] cases={
             "empty","scroll","rewind","preselected","delayed","noBorder","noArrow",
             "available","queue","exact","viaMode","viaLobby","reconnect","variant",
             "locked","restricted","zero","under","busy","timerOnly","wrong","loading",
             "conflict","duplicate","cover","jitter","multiple","ambigVariant",
-            "wrongDetail","longer","badQuote","quoteChanging","lostTitle","wrongAfter",
+            "wrongDetail","longer","badQuote","quoteBlur","lostTitle","wrongAfter",
             "batch","wrongAmmo","mixedRows","mixedDetail","narrow","negative","ambigAction","startStopped","doubleAction",
             "unlistedPrefix","newRecipe","lostSelection","dualSelection","wrongSelected","unitsDisagree","afterChange"
         };

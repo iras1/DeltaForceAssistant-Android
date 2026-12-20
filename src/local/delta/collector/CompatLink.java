@@ -7,10 +7,11 @@ import java.util.UUID;
 import java.util.zip.*;
 import java.security.MessageDigest;
 import java.util.concurrent.atomic.AtomicBoolean;
+import com.topjohnwu.superuser.Shell;
 import moe.shizuku.server.IShizukuService;
 import rikka.shizuku.Shizuku;
 
-/** Owns one foreground rish client until release. The ordinary route never starts this process. */
+/** One authenticated IScreen endpoint, bootstrapped directly or via legacy rish. */
 final class CompatLink {
     interface Listener {
         void ready(IBinder service);
@@ -26,6 +27,8 @@ final class CompatLink {
     private final Context app;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private final Listener listener;
+    private final IndependentProcess direct;
+    private final boolean root;
     private final String nonce=UUID.randomUUID().toString().replace("-","");
     private final AtomicBoolean failed=new AtomicBoolean();
     private final AtomicBoolean claimed=new AtomicBoolean(),registered=new AtomicBoolean(),closed=new AtomicBoolean();
@@ -33,8 +36,14 @@ final class CompatLink {
     private volatile int uid=-1,pid;
     private volatile java.lang.Process process;
     private volatile IBinder peer;
+    private boolean handedOff;
+    private IBinder fallbackServer;
+    boolean canFallback(){
+        return fallbackServer!=null && fallbackServer==Shizuku.getBinder() && fallbackServer.isBinderAlive();
+    }
     private final IBinder.DeathRecipient death=()->fail("服务进程已退出");
     private final IBinder.DeathRecipient stopped=()->fail("Shizuku 已停止");
+    private final Runnable handshakeTimeout=()->fail("独立控制服务握手超时");
     private final Runnable watch=new Runnable(){
         public void run(){
             if(closed.get())return;
@@ -45,19 +54,44 @@ final class CompatLink {
         }
     };
     CompatLink(Context app,IBinder source,Listener listener){
+        this(app,source,listener,false,false);
+    }
+    static CompatLink independent(Context app,Listener listener){
+        return new CompatLink(app,Shizuku.getBinder(),listener,true,false);
+    }
+    static CompatLink root(Context app,Listener listener){
+        return new CompatLink(app,null,listener,false,true);
+    }
+    private CompatLink(Context app,IBinder source,Listener listener,boolean independent,boolean root){
         this.app=app.getApplicationContext();this.source=source;this.listener=listener;
+        this.root=root;
+        direct=independent?new IndependentProcess():null;
     }
     private void log(String stage){
-        String event="bind.compat "+stage+" ms="+(SystemClock.elapsedRealtime()-start);
+        String event=(root?"bind.root.shell ":direct!=null?"bind.direct ":"bind.compat ")+stage+" ms="+(SystemClock.elapsedRealtime()-start);
         android.util.Log.i("DeltaControl",event);
         if(Diagnostics.enabled())Diagnostics.event(event);
     }
-    boolean available(){return !closed.get() && !failed.get() && source==Shizuku.getBinder();}
-    boolean authorized(){return !closed.get() && !failed.get() && granted(source) && !closed.get() && !failed.get();}
+    boolean available(){return !closed.get() && !failed.get() && (root || direct!=null || source==Shizuku.getBinder());}
+    boolean authorized(){
+        if(!available())return false;
+        // This link can only be created by a verified su session. The
+        // invitation, UID, PID and owner binder bind each RPC to that launch.
+        if(root)return uid==RootBootstrap.SHELL_UID;
+        if(direct==null)return granted(source) && available();
+        ServerLease.Result result=direct.authorize();
+        if(result!=ServerLease.Result.ALLOW){
+            if(result==ServerLease.Result.REVOKED)fail("Shizuku 授权已撤回");
+            else if(result==ServerLease.Result.CHANGED)fail("Shizuku 运行身份已切换");
+            else if(result==ServerLease.Result.EXPIRED)fail("等待 Shizuku 恢复超时");
+            return false;
+        }
+        return available();
+    }
     boolean claim(int caller,int processId,String token){
         if(caller!=uid || processId<=0 || !nonce.equals(token) || closed.get() || failed.get() ||
                 !claimed.compareAndSet(false,true))return false;
-        pid=processId;log("lease");return true;
+        pid=processId;log("lease uid="+caller);return true;
     }
     final Binder owner=new Binder(){
         @Override protected boolean onTransact(int code,Parcel data,Parcel reply,int flags)throws RemoteException{
@@ -66,8 +100,9 @@ final class CompatLink {
             data.enforceInterface(CompatProvider.OWNER);
             long id=Binder.clearCallingIdentity();
             try{
+                long generation=direct==null?0:direct.generation();
                 boolean ok=authorized();
-                if(!ok)fail("Shizuku 服务或授权已失效");
+                if(!ok)fail(root?"Root 控制连接已失效":"Shizuku 服务或授权已失效");
                 if(code==CompatProvider.REGISTER && ok){
                     IBinder remote=data.readStrongBinder();
                     if(remote==null || remote instanceof Binder || !registered.compareAndSet(false,true)
@@ -81,7 +116,8 @@ final class CompatLink {
                         new Thread(()->verify(remote),"compat-confirm").start();
                     }
                 }else if(code!=CompatProvider.VALID && code!=CompatProvider.REGISTER)return false;
-                reply.writeNoException();reply.writeInt(ok?1:0);return true;
+                boolean resumed=direct!=null && generation!=direct.generation();
+                reply.writeNoException();reply.writeInt(!ok?0:resumed?2:1);return true;
             }finally{Binder.restoreCallingIdentity(id);}
         }
     };
@@ -94,28 +130,64 @@ final class CompatLink {
             log("confirmed");
             ui.post(()->{
                 if(closed.get() || failed.get())return;
-                if(remote.isBinderAlive())listener.ready(remote);
+                ui.removeCallbacks(handshakeTimeout);
+                if(remote.isBinderAlive()){handedOff=true;listener.ready(remote);}
                 else fail("兼容服务握手中断");
             });
         }catch(Exception e){fail("兼容服务双向校验失败");}
     }
-    void start(){
+    void start(){start(null);}
+    void start(Shell session){
+        if(root!=(session!=null))throw new IllegalArgumentException();
         if(closed.get())return;
-        if(!CompatProvider.active.compareAndSet(null,this)){fail("已有兼容连接");return;}
-        if(closed.get()){CompatProvider.active.compareAndSet(this,null);return;}
-        new Thread(this::run,"compat-rish").start();
+        if(CompatProvider.active.putIfAbsent(nonce,this)!=null){fail("连接已登记");return;}
+        if(closed.get()){CompatProvider.active.remove(nonce,this);return;}
+        if(root || direct!=null)ui.postDelayed(handshakeTimeout,8000);
+        if(root){
+            new Thread(()->runRoot(session),"control-root").start();
+            return;
+        }
+        new Thread(this::run,direct==null?"compat-rish":"control-spawn").start();
+    }
+    private String launcher(boolean detach){
+        return RootBootstrap.launcher(app.getApplicationInfo().nativeLibraryDir,
+                app.getPackageCodePath(),CompatService.class.getName(),detach);
+    }
+    private void runRoot(Shell session){
+        try{
+            if(closed.get() || failed.get())return;
+            if(!session.isRoot()){fail("Root 授权已失效");return;}
+            uid=RootBootstrap.SHELL_UID;
+            log("start uid="+uid);
+            byte[] script=RootBootstrap.job(launcher(true),nonce);
+            int status=session.newJob().add(new ByteArrayInputStream(script)).exec().getCode();
+            log("launcher exit="+status);
+            if(status!=0 && !registered.get())fail("Shell 工作进程启动失败 · "+status);
+        }catch(Exception | LinkageError error){
+            log("launcher error="+error.getClass().getSimpleName());
+            if(!registered.get())fail("Shell 工作进程未启动");
+        }
     }
     private void run(){
         File dex=null;
         try{
-            source.linkToDeath(stopped,0);
-            if(!authorized()){fail("Shizuku 服务或授权已失效");return;}
-            uid=IShizukuService.Stub.asInterface(source).getUid();
-            dex=File.createTempFile("control-", ".dex",app.getCodeCacheDir());
-            loader(dex);
+            if(direct==null)source.linkToDeath(stopped,0);
+            if(closed.get() || !granted(source)){fail("Shizuku 服务或授权已失效");return;}
+            int serverUid=IShizukuService.Stub.asInterface(source).getUid();
+            uid=RootBootstrap.workerUid(serverUid,direct!=null);
             String path=app.getPackageCodePath();
             String command="exec /system/bin/env CLASSPATH='"+path.replace("'","'\\''")+
                 "' /system/bin/app_process /system/bin --nice-name=delta_compat local.delta.collector.CompatService";
+            if(direct!=null){
+                // The grant belongs to the Shizuku server, not the worker.
+                if(serverUid==0)command="exec "+launcher(false);
+                log("start server="+serverUid+" worker="+uid);
+                direct.start(source,serverUid,command,nonce);
+                if(!closed.get())ui.postDelayed(watch,3000);
+                return;
+            }
+            dex=File.createTempFile("control-", ".dex",app.getCodeCacheDir());
+            loader(dex);
             ProcessBuilder builder=new ProcessBuilder("/system/bin/app_process","-Djava.class.path="+dex.getAbsolutePath(),
                 "/system/bin","--nice-name=delta_compat_client","rikka.shizuku.shell.ShizukuShellLoader","-c",command);
             builder.environment().put("RISH_APPLICATION_ID",app.getPackageName());
@@ -136,11 +208,11 @@ final class CompatLink {
             int status=child.waitFor();
             log("exit="+status);
             fail(registered.get()?"兼容服务已退出":"兼容进程未完成连接");
-        }catch(Exception e){
+        }catch(Exception | LinkageError e){
             log("error="+e.getClass().getSimpleName());
-            fail("无法启动兼容通道");
+            fail(direct!=null?"独立进程启动不可用":"无法启动兼容通道");
         }finally{
-            unlink(source,stopped);
+            if(direct==null)unlink(source,stopped);
             terminate(process);
             if(dex!=null && dex.exists() && !dex.delete())log("cache.cleanup.failed");
         }
@@ -179,7 +251,28 @@ final class CompatLink {
     private void fail(String reason){
         if(closed.get() || !failed.compareAndSet(false,true))return;
         log("failed "+reason);
-        ui.post(()->{if(!closed.get()){close();listener.lost(reason);}});
+        ui.post(()->{
+            if(closed.get())return;
+            close();
+            if(direct==null || handedOff){listener.lost(reason);return;}
+            // Permission IPC can itself be the failing call. A late check
+            // must not start another backend or block the UI.
+            AtomicBoolean done=new AtomicBoolean();
+            Runnable expired=()->{
+                if(done.compareAndSet(false,true))listener.lost(reason);
+            };
+            ui.postDelayed(expired,3500);
+            new Thread(()->{
+                IBinder server=Shizuku.getBinder();
+                boolean allowed=granted(server);
+                ui.post(()->{
+                    if(!done.compareAndSet(false,true))return;
+                    ui.removeCallbacks(expired);
+                    if(allowed)fallbackServer=server;
+                    listener.lost(reason);
+                });
+            },"control-fallback").start();
+        });
     }
     private static void unlink(IBinder b,IBinder.DeathRecipient d){
         if(b!=null)try{b.unlinkToDeath(d,0);}catch(RuntimeException ignored){}
@@ -189,9 +282,11 @@ final class CompatLink {
     }
     void close(){
         if(!closed.compareAndSet(false,true))return;
-        CompatProvider.active.compareAndSet(this,null);
+        CompatProvider.active.remove(nonce,this);
+        ui.removeCallbacks(handshakeTimeout);
         ui.removeCallbacks(watch);
         IBinder b=peer;
+        if(direct!=null)direct.close(b!=null);
         unlink(b,death);
         log("release");
         if(b==null){terminate(process);return;}

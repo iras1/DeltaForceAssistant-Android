@@ -4,19 +4,22 @@ import android.content.*;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.*;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** Only a live, one-use invitation can obtain the app-side lease. No service is published. */
 public final class CompatProvider extends ContentProvider {
     static final String AUTH="local.delta.collector.control.compat";
     static final String OWNER=AUTH+".owner";
     static final int REGISTER=IBinder.FIRST_CALL_TRANSACTION, VALID=REGISTER+1;
-    static final AtomicReference<CompatLink> active=new AtomicReference<>();
+    // A short catalog scan and a controller swap can overlap. Invitations
+    // must be consumed by their own process, not the last one to start.
+    static final ConcurrentHashMap<String,CompatLink> active=new ConcurrentHashMap<>();
     public boolean onCreate(){return true;}
     @Override public Bundle call(String method,String nonce,Bundle extras){
-        CompatLink link=active.get();
+        CompatLink link=nonce==null?null:active.get(nonce);
         int uid=Binder.getCallingUid(),pid=Binder.getCallingPid();
         if(link==null || !"lease".equals(method) || !link.claim(uid,pid,nonce))throw new SecurityException();
+        active.remove(nonce,link);
         Bundle result=new Bundle();
         result.putBinder("owner",link.owner);
         result.putInt("uid",android.os.Process.myUid());

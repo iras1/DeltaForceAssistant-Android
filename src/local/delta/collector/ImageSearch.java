@@ -54,6 +54,9 @@ final class ImageSearch {
     }
 
     Hit find(Bitmap frame,int minimumCenterX){
+        return find(frame,minimumCenterX,minimum);
+    }
+    Hit find(Bitmap frame,int minimumCenterX,double minimum){
         if(frame==null || frame.isRecycled() || variance<=0 || pairs<4)return Hit.NONE;
         int from=Math.max(0,minimumCenterX-w/2),width=frame.getWidth()-from,height=frame.getHeight();
         if(width<w || height<h)return Hit.NONE;

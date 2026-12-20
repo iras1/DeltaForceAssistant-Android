@@ -4,6 +4,10 @@ final class AutoStartTargets {
     static boolean xiaomi(String maker,String brand){
         return (maker+" "+brand).toLowerCase(java.util.Locale.ROOT).matches(".*(xiaomi|redmi|poco).*");
     }
+    static boolean popupSettings(String maker,String brand){
+        return xiaomi(maker,brand) || (maker+" "+brand).toLowerCase(java.util.Locale.ROOT)
+                .matches(".*(vivo|iqoo|oppo|oneplus|realme).*");
+    }
     static String[] forBrand(String maker,String brand){
         String names=(maker+" "+brand).toLowerCase(java.util.Locale.ROOT);
         if(xiaomi(maker,brand))

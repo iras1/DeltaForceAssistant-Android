@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="local.delta.collector" android:versionCode="21" android:versionName="1.1.21">
+    package="local.delta.collector" android:versionCode="24" android:versionName="1.2.0">
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="33"/>
     <uses-permission android:name="android.permission.INTERNET"/>
@@ -34,6 +34,7 @@
         <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="local.delta.collector.shizuku" android:exported="true" android:multiprocess="false" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
         <service android:name=".RoundAudio" android:exported="false" android:process=":round_audio"/>
         <service android:name=".PatrolService" android:exported="false"/>
+        <service android:name=".PatrolHandoff" android:exported="false"/>
         <service android:name=".WakeSupport" android:exported="true" android:label="特勤处助手 · 唤醒辅助"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
