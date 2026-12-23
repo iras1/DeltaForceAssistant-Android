@@ -55,11 +55,14 @@ final class FlowRecovery {
         boolean skipCraft, dispatched;
         Send pending;
         boolean sent(Send action){return (sent & (1<<action.ordinal()))!=0;}
-        boolean canClaim(){return pending==null && sent==0;}
+        boolean canClaim(){return pending==null;}
         boolean begin(Send action,boolean readOnly){
-            if(readOnly || pending!=null || (action!=Send.BUY && sent(action)) || sent(Send.START) || (skipCraft && action!=Send.CLAIM)
-                    || action==Send.CLAIM && sent(Send.BUY))return false;
-            sent|=1<<action.ordinal();
+            if(readOnly || pending!=null)return false;
+            // The current card decides eligibility to claim. Only crafting carries a lock across scans.
+            if(action!=Send.CLAIM){
+                if(sent(Send.START) || skipCraft)return false;
+                sent|=1<<action.ordinal();
+            }
             pending=action;
             dispatched=false;
             return true;
@@ -74,7 +77,7 @@ final class FlowRecovery {
                     || target==Target.SHEET || target==Target.CLOSE_SHEET)skipCraft=true;
             pending=null;
         }
-        boolean retry(){return pending==null && ++retries<=2;}
+        boolean retry(){return pending==null && ++retries<=1;}
         boolean move(){return ++moves<=6;}
     }
 

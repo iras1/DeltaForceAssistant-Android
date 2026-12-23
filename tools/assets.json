@@ -1,21 +1,5 @@
 [
   {
-    "name": "disconnect_prompt.png",
-    "sha256": "6a016c2d39411f961c2767717ae6d3ee4c99bb204f159538293d2b222c53aef2"
-  },
-  {
-    "name": "event_close.png",
-    "sha256": "f94cd7017fdc72d9df67a9241a25f19bc35bfe6cadd12a3c593356c5256c2a9e"
-  },
-  {
-    "name": "event_left.png",
-    "sha256": "f97fb57bc4e31fa3dbb14783c5477bd66293cff3f822758bdfea5381e11f3f51"
-  },
-  {
-    "name": "event_right.png",
-    "sha256": "0a910520aad4a358863c36fd4065eddb1552a863b7fd124c38e5519f05e61cc3"
-  },
-  {
     "name": "keys.txt",
     "sha256": "b5f2bfe2bdd9448429e3e82b51c789775d9b42f2403d082b00662eb77e401c5d"
   },
@@ -48,12 +32,8 @@
     "sha256": "5d2a23af1178db8df26d46a45d9bb3588e3130c8ada90f8108038931b78abc92"
   },
   {
-    "name": "reconnect_button.png",
-    "sha256": "9c6966095e82bd9ffb915b8ddebb3b28ee684f6c951d7a5d2ce6a3e58997d9f3"
-  },
-  {
     "name": "THIRD-PARTY.md",
-    "sha256": "a86f316f4156ce5d252fa4e105fc9a63bae465fa61ebec330a44a7f6023837fa"
+    "sha256": "960ca49393f134104b7421ca7d5de3bf84be49b0ff9ac2ab4d7f82a8c4ea47eb"
   },
   {
     "name": "MaaCommonAssets-LICENSE.txt",
@@ -74,5 +54,93 @@
   {
     "name": "Pinky-LICENSE.txt",
     "sha256": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6"
+  },
+  {
+    "name": "maa_clock.png",
+    "sha256": "d0ac3c42b9b3e66f88dd4fd9ddae46812b1834f96847e45e6666a92d54e78b21"
+  },
+  {
+    "name": "maa_craft_stop.png",
+    "sha256": "955d36044ea69582410f9c3856372490fcc0900c8687009716be4ef54b2c44fa"
+  },
+  {
+    "name": "maa_idle.png",
+    "sha256": "09d0f19f2a342ef81591d0d490f53319aaf4314523502fd22bea70ed5a183d3e"
+  },
+  {
+    "name": "maa_nav_back.png",
+    "sha256": "1d771bf12c2dbd8c87a7f57e04afae7f871fd37c726f28e5a8fece5d46a978af"
+  },
+  {
+    "name": "maa_nav_close_large.png",
+    "sha256": "3522d23a67bae163a535113910afee0cb4286e11b57631fdb593d54b03b4ad60"
+  },
+  {
+    "name": "maa_nav_close.png",
+    "sha256": "e3731e1407ae0d4e3f65487da38e3c2dc35cf7645ff292009d8fb188bc14081c"
+  },
+  {
+    "name": "maa_nav_dialog.png",
+    "sha256": "faa0c9dd22fefa41fc7ba269f3e8bd929b419421843013ba95017075f6954a6f"
+  },
+  {
+    "name": "maa_nav_duty.png",
+    "sha256": "aaf5c381b580c63642e960f384c74f269c2bb3f2b2f24d79e49691b1b71f61f5"
+  },
+  {
+    "name": "maa_nav_enter.png",
+    "sha256": "6d01a84563a544f57320eb8b7a70831665ac9b5f69b07d9c6b8129910228aa3b"
+  },
+  {
+    "name": "maa_nav_fishing_cancel.png",
+    "sha256": "357978843328b0726738836f247839f7813c91caef2fff99c715743f3c549693"
+  },
+  {
+    "name": "maa_nav_fishing_title.png",
+    "sha256": "cfa6dcd47966a296378fbd4c6ac416afa421b6e411330f73fe95379ab9caebfb"
+  },
+  {
+    "name": "maa_nav_news.png",
+    "sha256": "9a2a8bb020eca2f1526f73c064339bb425cd4b444d1929b60bf8431949972b81"
+  },
+  {
+    "name": "maa_nav_play.png",
+    "sha256": "b074be073cf87ebc3ca2eb15d8ca4d5cc9e4bd4c1747c09be3c9f3cdc9a3d6fa"
+  },
+  {
+    "name": "maa_nav_service.png",
+    "sha256": "cac2ef855c778c65e7f837e6ceec9f1d90eb54630ff59b0b2c4724996a740a6e"
+  },
+  {
+    "name": "maa_nav_sheet.png",
+    "sha256": "27889766658bcb067845c33d19c107a8b3240c69c3630d4e171605404e2ca236"
+  },
+  {
+    "name": "maa_nav_title.png",
+    "sha256": "6bb52050f1cdbd214df452edf6cf67230a3b763864d5d22e731b837871f0f216"
+  },
+  {
+    "name": "maa_nav_upgrade.png",
+    "sha256": "43d8206eeca80c0a1d1f7499e552b14dfde818c65fd100420f7da4bf765fee6b"
+  },
+  {
+    "name": "maa_reconnecting.png",
+    "sha256": "96977bc61f7d3c671dee3348a257b91eb83764d978f717304d4b2e58448fad5b"
+  },
+  {
+    "name": "maa_tech.png",
+    "sha256": "12cec75350f2a7265a7fc8796cc5ef2786a64bf67534a2dd2bea55f202934f35"
+  },
+  {
+    "name": "maa_triangle.png",
+    "sha256": "a9b9e4e6187dc53e3c7d2cf62f319431874eb54ed57fd75748d9333a5d6b6a8e"
+  },
+  {
+    "name": "maa_claims.json",
+    "sha256": "13fd834aac711172c86c0fe4b40a46f656bfc46318e791bf3c84c1c8e155f65e"
+  },
+  {
+    "name": "maa.index",
+    "sha256": "6e6169d65a6b9a6faae6cac63bda4cc21169b0c32b4194d230a4bce0b97cb095"
   }
 ]

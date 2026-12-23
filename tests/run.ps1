@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 $p = Join-Path $PSScriptRoot '../src/local/delta/collector'
 $dest = Join-Path $env:TEMP ('df-checks-' + [guid]::NewGuid())
 New-Item -Type Directory "$dest/classes" | Out-Null
-& "$Jdk/bin/javac.exe" -source 8 -target 8 -encoding UTF-8 -bootclasspath "$Platform/android.jar;$BuildTools/core-lambda-stubs.jar" -d "$dest/classes" "$p/StationBudget.java" "$p/RunLog.java" "$p/StationLevel.java" "$p/StationStatus.java" "$p/Webhook.java" "$p/PushChannel.java" "$p/Smtp.java" "$p/MarketGate.java" "$p/AmmoNames.java" "$p/ProfitPlan.java" "$p/FeedbackReport.java" "$p/IncidentArchive.java" "$p/IncidentPolicy.java" "$p/GameArea.java" "$p/ImageSearch.java" "$p/HudGeometry.java" "$p/HudFrame.java" "$p/FlowRecovery.java" "$PSScriptRoot/GeometryChecks.java" "$p/RoundLockPolicy.java" "$p/LoginTiming.java" "$p/ControlAccess.java" "$p/RecipeAccess.java" "$p/Production.java" "$p/TaskPlan.java" "$p/DailyExclusions.java" "$p/WakeSecret.java" "$PSScriptRoot/PlanChecks.java" "$p/NativeCapture.java" "$p/NativeLayers.java" "$PSScriptRoot/NativeScreenChecks.java" "$p/ReconnectPrompt.java" "$p/EventNotice.java" "$PSScriptRoot/EventChecks.java"
+& "$Jdk/bin/javac.exe" -source 8 -target 8 -encoding UTF-8 -bootclasspath "$Platform/android.jar;$BuildTools/core-lambda-stubs.jar" -d "$dest/classes" "$p/StationBudget.java" "$p/RunLog.java" "$p/StationLevel.java" "$p/StationStatus.java" "$p/Webhook.java" "$p/PushChannel.java" "$p/Smtp.java" "$p/MarketGate.java" "$p/AmmoNames.java" "$p/ProfitPlan.java" "$PSScriptRoot/reference/FeedbackReport.java" "$p/IncidentArchive.java" "$p/IncidentPolicy.java" "$p/GameArea.java" "$p/ImageSearch.java" "$p/HudGeometry.java" "$p/HudFrame.java" "$p/FlowRecovery.java" "$PSScriptRoot/GeometryChecks.java" "$p/RoundLockPolicy.java" "$p/LoginTiming.java" "$p/ControlAccess.java" "$p/RecipeAccess.java" "$p/Production.java" "$p/TaskPlan.java" "$p/DailyExclusions.java" "$p/WakeSecret.java" "$PSScriptRoot/PlanChecks.java" "$p/NativeCapture.java" "$p/NativeLayers.java" "$PSScriptRoot/NativeScreenChecks.java" "$PSScriptRoot/reference/ReconnectPrompt.java" "$PSScriptRoot/reference/EventNotice.java" "$PSScriptRoot/EventChecks.java"
 if ($LASTEXITCODE) { throw 'javac failed' }
 & "$Jdk/bin/jar.exe" cf "$dest/check.jar" -C "$dest/classes" .
 if ($LASTEXITCODE) { throw 'jar failed' }
@@ -30,7 +30,7 @@ try {
     if ($LASTEXITCODE) { throw 'GeometryChecks failed' }
     & $Adb shell "CLASSPATH=$remote app_process /system/bin local.delta.collector.NativeScreenChecks"
     if ($LASTEXITCODE) { throw 'NativeScreenChecks failed' }
-    $templates=@('event_close','event_left','event_right','disconnect_prompt','reconnect_button') | ForEach-Object {Join-Path $PSScriptRoot "../assets/$_.png"}
+    $templates=@('event_close','event_left','event_right','disconnect_prompt','reconnect_button') | ForEach-Object {Join-Path $PSScriptRoot "reference/$_.png"}
     foreach($file in @($templates)+$PosterFrames+$OtherFrames){
         $type=if($PosterFrames -contains $file){'poster'}else{'other'}
         $image="$remote-$($images.Count)-$type.png"

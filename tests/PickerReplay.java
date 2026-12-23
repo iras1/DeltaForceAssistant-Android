@@ -24,7 +24,7 @@ class AccessibilityNodeInfo {
     boolean isEnabled(){return true;}
     boolean isClickable(){return n!=0;}
     boolean isVisibleToUser(){return true;}
-    String getText(){return n==0?heading:n==1?"三角洲行动":"Ⅱ·三角洲行动";}
+    String getText(){return n==0?heading:(n==1 || heading.equals("选择应用分身"))?"三角洲行动":"Ⅱ·三角洲行动";}
     String getContentDescription(){return null;}
     void getBoundsInScreen(Rect r){r.x=n*100;}
     int getChildCount(){return n==0?2:0;}
@@ -85,6 +85,8 @@ class PickerReplay {
         run(49,49,"",true,false,found,2);
         run(0,0,"",true,false,found,2);
         run(49,49,"",true,true,SystemPicker.CHANGED,3);
-        System.out.println("8 picker routes passed: nodes first, visual fallback, unrelated, wrong display, changed signature, zero input");
+        run(49,49,"选择应用分身",true,false,found,2);
+        run(0,0,"请选择",true,false,found,2);
+        System.out.println("10 picker routes passed: nodes first, visual fallback, unrelated, wrong display, changed signature, zero input");
     }
 }

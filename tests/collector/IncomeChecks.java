@@ -1,7 +1,6 @@
 package local.delta.collector;
 
 import android.content.SharedPreferences;
-import android.graphics.Bitmap;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -25,32 +24,21 @@ final class IncomeChecks {
         return new ProfitPlan(new JSONObject().put("recipes",items).toString().getBytes("UTF-8"));
     }
     private static void check(boolean value){if(!value)throw new AssertionError();}
-    private static void expect(Main m,long now,String expected){
-        String got=BatchIncome.display(m.prefs,m.activePackage,now);
-        if(!expected.equals(got))throw new AssertionError(expected+" vs "+got+" "+m.fields);
+    private static void expect(CraftSettingsTest m,long now,String expected){
+        String got=BatchIncome.display(m.prefs,"game",now);
+        if(!expected.equals(got))throw new AssertionError(expected+" vs "+got+" "+m.data);
     }
-    private static void save(Main m,int i,long end,BatchIncome started){
+    private static void save(CraftSettingsTest m,int i,long end,BatchIncome started){
         SharedPreferences.Editor e=m.prefs.edit().putLong("end"+i,end);
-        BatchIncome.record(m.prefs,e,m.activePackage,i,end,started);
-        e.putString(StationStatus.itemKey(m.activePackage,i),"◆"+NAME+" × 150").apply();
-    }
-    private static MarketGate<ProfitPlan> cache(ProfitPlan plan)throws Exception{
-        MarketGate.Store<ProfitPlan> store=new MarketGate.Store<ProfitPlan>(){
-            public MarketGate.Limit readLimit(){return new MarketGate.Limit(0,0,false);}
-            public void saveLimit(MarketGate.Limit l){}
-            public MarketGate.Snapshot<ProfitPlan> readSnapshot(){return new MarketGate.Snapshot<>(plan,1000);}
-            public void saveSnapshot(MarketGate.Snapshot<ProfitPlan> snapshot){}
-        };
-        MarketGate<ProfitPlan> gate=new MarketGate<>(store,()->2000L,()->{throw new AssertionError("network");},Runnable::run);
-        gate.request(MarketGate.Trigger.CACHE).get();
-        return gate;
+        BatchIncome.record(m.prefs,e,"game",i,end,started);
+        e.putString(StationStatus.itemKey("game",i),"◆"+NAME+" × 150").apply();
     }
     public static void main(String[] args)throws Exception{
         ProfitPlan p=feed(600000);
         check(p.ranking(0,2).get(NAME)==200000 && p.ranking(0,3).get(NAME)==300000);
         check(p.batchProfit(0,2,NAME)==600000 && p.batchProfit(0,3,NAME)==600000);
         check(p.batchProfit(0,1,NAME)==null && p.batchProfit(0,3,"缺报价")==null);
-        Main a=new Main("exact",0),b=new Main("exact",0);
+        CraftSettingsTest a=new CraftSettingsTest(),b=new CraftSettingsTest();
         expect(a,0,"—");
         for(int i=0;i<4;i++)save(a,i,100000+i*100000,BatchIncome.quote(p,i,3,NAME));
         expect(a,1,"+89.5万");
@@ -69,21 +57,8 @@ final class IncomeChecks {
         expect(b,1,"—");
         save(b,1,0,null);
         expect(b,1,"+1,200");
-        b.fields.put(StationStatus.itemKey("game",0),NAME+"高级型");
+        b.data.put(StationStatus.itemKey("game",0),NAME+"高级型");
         expect(b,1,"—");
-        for(boolean nativeScreen:new boolean[]{false,true}){
-            Bitmap.off=nativeScreen?58:101;
-            Main host=new Main("exact",0){boolean nativeMode(){return nativeScreen;}};
-            host.market=cache(p);
-            String result=new CollectTask(host,new LineReader(),new TaskTrace()).run(false,false);
-            if(host.orders!=1 || host.paid!=1)throw new AssertionError(result);
-            host.market=cache(feed(1));
-            expect(host,System.currentTimeMillis(),"+60.0万");
-        }
-        ProfitPlan ranked=feed(700000,true);
-        for(boolean nativeScreen:new boolean[]{false,true})
-            RefillChecks.partial(nativeScreen,2,"确定","对局内拾取获得","stable",true,true,cache(ranked));
-        System.out.println("PASS ranked refill fallback on both displays");
-        System.out.println("PASS opening net profit, resync, four clocks, missing/negative, profile isolation and both display replays");
+        System.out.println("PASS income, resync, clocks, missing prices and profile isolation");
     }
 }

@@ -1,0 +1,150 @@
+// Real PatrolAlarmReceiver and system alarm adapter, in-memory preferences, no device data.
+    static final class PatrolRecords {
+        static class System{static long wall;static long currentTimeMillis(){return wall;}}
+        static class Settings{
+            static class Global{
+                static int boot=7;static String BOOT_COUNT="boot";
+                static int getInt(Object resolver,String key,int fallback){return boot;}
+            }
+        }
+        static class RecordContext extends Context {
+            final Map<String,SharedPreferences> files=new HashMap<>();
+            @Override SharedPreferences getSharedPreferences(String name,int mode){
+                return files.computeIfAbsent(name,k->new SharedPreferences());
+            }
+        }
+        static class DailyExclusions {
+            static final DailyExclusions OFF=new DailyExclusions();
+            long resume;
+            long next(long now){return Math.max(now,resume);}
+        }
+        static class Profiles {
+            static class Next{String id;long time;}
+            static SharedPreferences index(Context c){return c.getSharedPreferences("profiles",0);}
+            static String id(Context c){return index(c).getString("active","one");}
+            static SharedPreferences current(Context c){return c.getSharedPreferences(id(c),0);}
+            static boolean ready(SharedPreferences p){return true;}
+            static long allowed(SharedPreferences p,long now){return TaskPlan.schedule.next(now);}
+            static Next next(Context c,String id){
+                Next n=new Next();n.id="two";n.time=TaskPlan.schedule.resume;
+                return n;
+            }
+        }
+        static class TaskPlan {
+            static DailyExclusions schedule;
+            static int mode(SharedPreferences p){return p.getInt("mode",1);}
+            static DailyExclusions autoSchedule(SharedPreferences p){return schedule;}
+        }
+        static class PatrolState{static final String TRACKED="tracked";static final int NO_ALARM=0;}
+        static class WakeSecret{
+            static boolean reserveAttempt(SharedPreferences p,String token){throw new AssertionError();}
+        }
+        static class Main {
+            static boolean deliverPatrolAlarm(PatrolAlarmReceiver.Pass p){if(warm)deliveries++;return warm;}
+        }
+        static class PatrolHandoff {
+            static void cancelPending(){}
+            static boolean dispatch(Context c,Object pass){starts++;return true;}
+        }
+        static class PatrolWake {
+            static int wakes,notices;
+            static boolean isReady(Context c){return screen;}
+            static void wake(Context c){wakes++;}
+            static void notifyDue(Context c,Object pass){notices++;}
+            static void clearNotice(Context c){}
+            static void releaseWake(){}
+            static void openDue(Context c,Object pass){opens++;}
+        }
+
+        /* production receiver */
+
+        static RecordContext setup(boolean nativeMode){
+            reset();
+            alarms=new AlarmManager();
+            System.wall=10_000_000L;
+            SystemClock.t=500_000L;
+            PatrolWake.wakes=PatrolWake.notices=0;
+            TaskPlan.schedule=new DailyExclusions();
+            RecordContext c=new RecordContext();
+            c.getSharedPreferences("Main",0).putBoolean(GuidePolicy.COMPLETE,true)
+                    .putString("runDisplay",nativeMode?"native":"virtual");
+            Profiles.current(c).putString("entry","first");
+            c.getSharedPreferences("two",0).putString("entry","second");
+            return c;
+        }
+        static PatrolAlarmReceiver.Pass arm(RecordContext c,long delay,boolean wall){
+            PatrolAlarmReceiver.Pass pass=PatrolAlarmReceiver.createAt(c,"first",
+                    System.wall+delay,false,false,wall,false);
+            check(PatrolAlarmReceiver.arm(c,pass)==ScheduleAlarmManager.EXACT);
+            return pass;
+        }
+        static void run(){
+            PatrolAlarmReceiver receiver=new PatrolAlarmReceiver();
+            for(boolean nativeMode:new boolean[]{true,false}){
+                RecordContext c=setup(nativeMode);
+                PatrolAlarmReceiver.Pass old=arm(c,2000L,false);
+                Intent stale=PendingIntent.current.intent;
+                check(!PatrolAlarmReceiver.claim(c,old));
+                System.wall+=60_000L; // Changing the wall clock never brings an elapsed trigger forward.
+                receiver.onReceive(c,stale);
+                check(PatrolWake.wakes==0 && starts==0 && PatrolAlarmReceiver.pending(c).remaining()==2000L);
+                PatrolAlarmReceiver.cancel(c);
+                check(!PatrolAlarmReceiver.recorded(c) && PendingIntent.current==null);
+                SystemClock.t+=2000L;
+                receiver.onReceive(c,stale);
+                check(!PatrolAlarmReceiver.claim(c,old) && starts==0);
+                PatrolAlarmReceiver.Pass due=arm(c,1_000L,true);
+                check(PatrolAlarmReceiver.arm(c,old)==ScheduleAlarmManager.NO_ALARM);
+                check(PendingIntent.current.intent.token.equals(due.token));
+                System.wall+=1_000L;
+                receiver.onReceive(c,stale);
+                check(PatrolWake.wakes==0 && starts==0 && PatrolAlarmReceiver.current(c,due));
+                Intent current=PendingIntent.current.intent;
+                receiver.onReceive(c,current);receiver.onReceive(c,current);
+                check(PatrolWake.wakes==1 && starts==1 && !PatrolAlarmReceiver.alreadyInUse(c,due));
+                check(PatrolAlarmReceiver.claim(c,due) && !PatrolAlarmReceiver.claim(c,due));
+                receiver.onReceive(c,current);
+                check(starts==1 && PatrolAlarmReceiver.pending(c)==null);
+                PatrolAlarmReceiver.cancel(c);
+
+                c=setup(nativeMode);arm(c,0,false);warm=true;
+                receiver.onReceive(c,PendingIntent.current.intent);
+                check(deliveries==1 && starts==0 && PatrolWake.wakes==0);
+                PatrolAlarmReceiver.cancel(c);
+
+                c=setup(nativeMode);old=arm(c,0,true);
+                TaskPlan.schedule.resume=System.wall+60_000L;
+                receiver.onReceive(c,PendingIntent.current.intent);
+                due=PatrolAlarmReceiver.pending(c);
+                check(!due.token.equals(old.token) && due.deferred && due.remaining()==60_000L);
+                check(PatrolWake.wakes==0 && starts==0);
+                PatrolAlarmReceiver.cancel(c);
+
+                c=setup(nativeMode);arm(c,0,true);
+                Profiles.index(c).putBoolean("running",true);
+                TaskPlan.schedule.resume=System.wall+120_000L;
+                receiver.onReceive(c,PendingIntent.current.intent);
+                due=PatrolAlarmReceiver.pending(c);
+                check(due!=null && due.deferred && "second".equals(due.entry) && due.remaining()==120_000L);
+                check(PatrolWake.wakes==0 && starts==0);
+                PatrolAlarmReceiver.cancel(c);
+
+                for(int change=0;change<6;change++){
+                    c=setup(nativeMode);arm(c,0,false);
+                    switch(change){
+                        case 0:Profiles.current(c).putString("entry","changed");break;
+                        case 1:Profiles.current(c).putInt("mode",2);break;
+                        case 2:Profiles.index(c).putString("active","two");break;
+                        case 3:c.getSharedPreferences("Main",0).putString("runDisplay",nativeMode?"virtual":"native");break;
+                        case 4:Settings.Global.boot++;break;
+                        case 5:PendingIntent.current=null;break;
+                    }
+                    check(PatrolAlarmReceiver.pending(c)==null && !PatrolAlarmReceiver.recorded(c));
+                    String[] why={"游戏入口","任务模式","分身","屏幕模式","重启","系统预约"};
+                    check(Profiles.current(c).getString(PatrolAlarmReceiver.INTERRUPTION,"").contains(why[change]));
+                    check(starts==0 && PatrolWake.wakes==0);
+                }
+            }
+            java.lang.System.out.println("PASS production records both modes, cancel/replace, elapsed/wall, warm/cold, one claim, exclusions, rotation, entry/mode/profile/display/boot/force-stop invalidation");
+        }
+    }

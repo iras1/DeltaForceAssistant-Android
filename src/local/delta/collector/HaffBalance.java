@@ -57,41 +57,20 @@ final class HaffBalance {
     static final class Observer {
         private final SharedPreferences profile;
         private final String slot;
-        private final HaffEvidence evidence=new HaffEvidence();
-        private final int[] pixels=new int[HaffEvidence.W*HaffEvidence.H];
-        private long seen=-1,next;
-        void afterPurchase(){next=0;evidence.reset();}
-        private int height=12;
         Observer(SharedPreferences profile,String entry){
             this.profile=profile;
             slot=entry==null || entry.isEmpty()?null:key(profile,entry);
         }
-        boolean sample(Bitmap frame,LineReader reader,long id,long at)throws InterruptedException{
-            if(slot==null || id<=seen || at<next)return false;
-            next=at+180;
-            seen=id;
-            try{
-
-                int start=frame.getWidth()-HaffEvidence.W;
-                frame.getPixels(pixels,0,HaffEvidence.W,start,0,HaffEvidence.W,HaffEvidence.H);
-                String text=evidence.detect(pixels,(x,y,w,h)->{
-                    height=height==12?14:12;
-                    return reader.read(frame,start+x,y+h/2-height,w,2*height);
-                });
-                long now=SystemClock.elapsedRealtime();
-                if(evidence.confirm(id,at,now,text)){
-                    next=now+10000;
-                    long capture=System.currentTimeMillis()-(now-at);
-                    String old=profile.getString(slot,"");
-                    long before=amount(old.substring(old.indexOf('/')+1)),nowAmount=amount(text);
-                    SharedPreferences.Editor edit=profile.edit().putString(slot,capture+"/"+text);
-                    if(before>=0 && nowAmount>=0 && before!=nowAmount)edit.putLong(slot+"/previous",before);
-                    edit.apply();
-                    return true;
-                }
-            }catch(InterruptedException stop){throw stop;}
-            catch(Exception unavailable){evidence.confirm(id,at,SystemClock.elapsedRealtime(),null);}
-            return false;
+        // Two fresh readings have already been confirmed by BalanceReader.
+        void saveConfirmed(String text,long at){
+            long now=SystemClock.elapsedRealtime();
+            if(slot==null || at<=0 || at>now || !HaffEvidence.valid(text))return;
+            long capture=System.currentTimeMillis()-(now-at);
+            String old=profile.getString(slot,"");
+            long before=amount(old.substring(old.indexOf('/')+1)),nowAmount=amount(text);
+            SharedPreferences.Editor edit=profile.edit().putString(slot,capture+"/"+text);
+            if(before>=0 && nowAmount>=0 && before!=nowAmount)edit.putLong(slot+"/previous",before);
+            edit.apply();
         }
     }
 }

@@ -42,7 +42,9 @@ final class StrategyPanel {
     private Runnable refreshRecipePicker;
     private QueuePanel queuePanel;
 
-    StrategyPanel(Main app, Console desk,SharedPreferences prefs) {
+    final String profileId;
+    StrategyPanel(Main app, Console desk,SharedPreferences prefs,String profileId) {
+        this.profileId=profileId;
         this.app = app;
         this.desk = desk;
         this.prefs = prefs;
@@ -111,10 +113,16 @@ final class StrategyPanel {
 
         LinearLayout extras = new LinearLayout(app);
         parent.addView(extras);
-        String budget = StationBudget.isLimited(prefs) ? "补料预算" : "补料预算不限";
-        desk.action(extras, budget, () -> {
-            if (canEdit()) new BudgetPanel(desk,this).open(() -> show(parent));
+        boolean allRanked=CraftBudget.rankMask(prefs)==15;
+        String budget = !allRanked && StationBudget.isLimited(prefs) ? "补料预算" : "补料预算不限";
+        Button budgetButton=desk.action(extras, budget, () -> {
+            if (!allRanked && canEdit()) new BudgetPanel(desk,this).open(() -> show(parent));
         });
+        budgetButton.setEnabled(!allRanked);
+        if(allRanked){
+            budgetButton.setAlpha(.45f);
+            budgetButton.setContentDescription("最高时薪补料不限额");
+        }
         Button queue = desk.action(extras, "队列模式", () -> toggleQueue(parent));
         queue.setSelected(queued);
         if(queued) {
@@ -430,7 +438,8 @@ final class StrategyPanel {
 
     String[] catalog(int dept) {
         int level=StationLevel.current(prefs,dept);
-        return Arrays.stream(RecipeAccess.catalog(prefs, dept, bundled.get(dept)))
+        return Arrays.stream(ManualRecipes.catalog(app.getSharedPreferences(ManualRecipes.FILE,0),dept,
+                RecipeAccess.catalog(prefs, dept, bundled.get(dept))))
                 .filter(name->StationLevel.allowed(prefs,dept,level,name)).toArray(String[]::new);
     }
 

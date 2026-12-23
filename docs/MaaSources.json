@@ -1,0 +1,730 @@
+{
+  "repository": "https://github.com/Aliothmoon/MaaFwApp",
+  "tag": "v0.3.0",
+  "commit": "66ba63ed6f7beb5bfaa712737f8a30715388c227",
+  "license": "AGPL-3.0",
+  "assistantBase": "7721b12e9cbc4410509fe3ee590084058e7686c2",
+  "date": "2026-12-21",
+  "files": [
+    {
+      "path": "maa/com/aliothmoon/maafw/bridge/InputControlUtils.java",
+      "kind": "adapted",
+      "sha256": "0a3beb1cacfbe3222f7bf71c93096492b871c2934cf7173d064930d0c8082188",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/bridge/InputControlUtils.java",
+          "blob": "5d270fb4f8197d804ebee032fea4d8e688df4b0a",
+          "sha256": "e2ab413776b6c43240d3262fa68b9edeae9939a67d0e495037f011a6448db4c2"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/bridge/TouchPointerSequence.kt",
+      "kind": "verbatim",
+      "sha256": "c7dd3ed849dd97017bf2ec286f05812771c4e4f10691bb6b40f6c892169254a8",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/bridge/TouchPointerSequence.kt",
+          "blob": "447475b54e256229f155e728292b8c9ce01e5455",
+          "sha256": "c7dd3ed849dd97017bf2ec286f05812771c4e4f10691bb6b40f6c892169254a8"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/constant/DefaultDisplayConfig.kt",
+      "kind": "verbatim",
+      "sha256": "b1f46ba7dc58ab3fbd73f685304584d9c49d889f1b0d97340c710ca07513c494",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/constant/DefaultDisplayConfig.kt",
+          "blob": "d12de6db99b09536f0ac1cf349e332e58531b94e",
+          "sha256": "b1f46ba7dc58ab3fbd73f685304584d9c49d889f1b0d97340c710ca07513c494"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/domain/RemoteBackend.kt",
+      "kind": "verbatim",
+      "sha256": "bf066d385a871847a88c1f56bebb831c3eb81921a79943a5a26a895b569c56ea",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/domain/RemoteBackend.kt",
+          "blob": "380aa5f1fe0eee18f865d33e134b1483b2494fa8",
+          "sha256": "bf066d385a871847a88c1f56bebb831c3eb81921a79943a5a26a895b569c56ea"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/domain/UnlockGesture.kt",
+      "kind": "adapted",
+      "sha256": "649635c324e51e4bb8a117d64058f873ee26345bd5769f856583d0f25a9a6cab",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/domain/UnlockGesture.kt",
+          "blob": "c9c33fa0a8905cfcbc19c2e75bad4b15a7276b62",
+          "sha256": "e0193cd800beedfa7cb47feb2014a739cc3c47f2f4f213d47743f790058a56e0"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/privileged/ProcessServiceConnectorBackend.kt",
+      "kind": "adapted",
+      "sha256": "360330ce0c5a777f4568d319a5fb27efe3d39ba690c2a4ea56d269b0dfcfe975",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/privileged/ProcessServiceConnectorBackend.kt",
+          "blob": "49833fcbb2043c87f63344eb5e90a7fa0f2bd5a1",
+          "sha256": "cb43995162dabc89a91921cf9ff4d7a3b66333456ef7b9631df41672a9973782"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/privileged/ProcessSpawner.kt",
+      "kind": "adapted",
+      "sha256": "cc4b61e8c2b6e6188880ff779e6772356a6304beb39bfb1f0b6b6b6b8aec8992",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/privileged/ProcessSpawner.kt",
+          "blob": "81d1dbaf3973858be1229e8f136d3a0a23a483ad",
+          "sha256": "620d21f0b2fa9a62269ddd92ca3a12662d3aa9c0375d32518856339d5459bcd3"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/privileged/RemoteAccessCoordinator.java",
+      "kind": "adapted",
+      "sha256": "6cafb3ef3290d6ad8135eaa1b33e783a43f5834b3b57c090fc96171c7b93d687",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/privileged/RemoteAccessCoordinator.kt",
+          "blob": "d125e451f61abe74e4ff8fac6e5dc4b85b7816c9",
+          "sha256": "e7de55d6d075972379699a9c9ab81e021c790e132ae891a5d0e851802ef70766"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/privileged/RemoteServiceConnectorBackend.kt",
+      "kind": "verbatim",
+      "sha256": "19c31bd1251556b58ae036b733e21eee8362975d2b20bd47306541f814c4fcd3",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/privileged/RemoteServiceConnectorBackend.kt",
+          "blob": "005b7ca161ed1c7f68df91e918712fd838314c5f",
+          "sha256": "19c31bd1251556b58ae036b733e21eee8362975d2b20bd47306541f814c4fcd3"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/privileged/RemoteServiceHost.java",
+      "kind": "adapted",
+      "sha256": "e13c5826e480b0e70a3363035a324c897a9f2b85ed75eb2b3f5b94c36ffc67ba",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/privileged/RemoteServiceManager.kt",
+          "blob": "f73b8f6e433c125209027d14c6136fa5bcc0baa1",
+          "sha256": "2ac2088d988a0422adde51ad13ac5110809532bf456117c7e86e70d6efe71904"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/privileged/RemoteServiceManager.java",
+      "kind": "adapted",
+      "sha256": "994df4160f8fc32cdc9bdfbb4165337d3eb9acfce37dddca3eaa3995df0d28d3",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/privileged/RemoteServiceManager.kt",
+          "blob": "f73b8f6e433c125209027d14c6136fa5bcc0baa1",
+          "sha256": "2ac2088d988a0422adde51ad13ac5110809532bf456117c7e86e70d6efe71904"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/privileged/RootBootstrap.java",
+      "kind": "local",
+      "sha256": "85b445624588df80b96ce860ea7cec027fd24681a25223d685d9f7088235cf48",
+      "upstream": []
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/privileged/ServerLease.java",
+      "kind": "local",
+      "sha256": "aae86626d7130adf689d9bdc2424014c3c1c1827d8681a76c575b676223c977b",
+      "upstream": []
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/privileged/ShizukuManager.java",
+      "kind": "adapted",
+      "sha256": "1beac9542ce307edb054859d134b4085239eb06b1419cbee278903c18b383b27",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/privileged/ShizukuManager.kt",
+          "blob": "5238b46bab8ca4280413afbdffa81ee8c2be95cf",
+          "sha256": "e3720a5bc046a56e6c621f5c6a91c3732750b95347935617ff11b8f9c121369f"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/privileged/ShizukuReadiness.java",
+      "kind": "adapted",
+      "sha256": "1463df5a45798e15fbb2d37390db47bccb8625cd72e5cdf69596d575422fe011",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/privileged/ShizukuReadiness.kt",
+          "blob": "7f0b9686c2f6ba92c82e7d37f0fac05367c5124b",
+          "sha256": "e1837bd7fc4b379b6a1a89d47fe55681e24667365de9df23763c00c6cb4dace8"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/privileged/ShizukuSpawner.kt",
+      "kind": "adapted",
+      "sha256": "a707dba59c13c249f7c7a9e4169fe022884976e7b33d73fd8399efcf63e9a3c1",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/privileged/ShizukuSpawner.kt",
+          "blob": "173d479e1dd6ddd11f7b70209998cf1873c5006f",
+          "sha256": "17d303a1f1ef1ab741f0a6965f16a954cc6a2b7be1dc2647238f719370148883"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/privileged/SuSpawner.kt",
+      "kind": "adapted",
+      "sha256": "f21ecf6d8e074ee8fe9a84d00711cbda0e40bc931727f87b889394a7b2c7ec6a",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/privileged/SuSpawner.kt",
+          "blob": "7f7c303a904749bd58eae6f71cb51de68b2a313d",
+          "sha256": "483fd10d2003153d2da6138890c813866ff06fe182dfa52e2509c7cd272e1db2"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/privileged/WorkerConnector.java",
+      "kind": "adapted",
+      "sha256": "aa912e775d92a26d742723164c60b0f8bc34a65b116cdc25336a430991498ebd",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/privileged/ProcessServiceConnectorBackend.kt",
+          "blob": "49833fcbb2043c87f63344eb5e90a7fa0f2bd5a1",
+          "sha256": "cb43995162dabc89a91921cf9ff4d7a3b66333456ef7b9631df41672a9973782"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/ActivityManagerBridge.java",
+      "kind": "adapted",
+      "sha256": "e86264e9e5a7741e5eef28d65cbd5541a237d3d802e7ebaeaf8775912bf363de",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/third/wrappers/ActivityManager.java",
+          "blob": "fd357c47f44ae124381e9867a33af7e4efb7f859",
+          "sha256": "b835fd31428c923e528790bf00d12b44369fbe1fb9ff4384a773a0ac54867a86"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/ActivityUtils.java",
+      "kind": "adapted",
+      "sha256": "2678bccd00b49cd74f67f07f71669fd694f92d67d392276280992fc73e635171",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/ActivityUtils.kt",
+          "blob": "26259b8f772002646a78946d37be5e4118c26a10",
+          "sha256": "75dfb774c726fe5d5ce3b8724ce33d127a8ebea26f31814b21e357c55a819575"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/AppOpsHelper.java",
+      "kind": "adapted",
+      "sha256": "10117c8b01ad44c5d883e570ac9a162ee23fe9d3b32bbb431bbbef92b205f8b8",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/AppOpsHelper.kt",
+          "blob": "de358603d07a2a64d03cd869b0df608b53dde83b",
+          "sha256": "ab3ced262e2ac7c38f484df097bf155a1d39d8034256f40e17bd19c2c249224e"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/BoundedCommand.java",
+      "kind": "local",
+      "sha256": "007f0e0b655ac7fd7fda91c10f66e6ecd21aa68111f1b3499bfed7ee169b18f1",
+      "upstream": []
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/DisplayHelper.kt",
+      "kind": "adapted",
+      "sha256": "49aaabd04da1f9c238b88c6aff058781c2763d55ccc91f44131cf7e9760d64d1",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/DisplayHelper.kt",
+          "blob": "4198d77e5bb9fe459e6e3d46387fd36a0bf57a51",
+          "sha256": "48ccfe59564efd84fd0c533cda575ab088165d997e3d2dadd140e25b20866dcb"
+        },
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/third/wrappers/DisplayManager.java",
+          "blob": "b8befddd17ce7d0776a6ee28001b4d12632813dc",
+          "sha256": "a8922bbfacfc26d957e7060d944da88c670801aa513d2b6873068760543d253c"
+        },
+        {
+          "path": "app/src/main/native/bridge_frame_buffer.cpp",
+          "blob": "02fcf06d25408e4c9a9943c8cee3346d7708cf16",
+          "sha256": "3e139c0743692ee6a475965c5a93481d7064741ed942c43c0e0217db033a3847"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/DisplayLifecycle.kt",
+      "kind": "adapted",
+      "sha256": "5ba90f2c6f73883d1583c11816e6f1e46fc9c1c5e172fb2ef486334cf07260b3",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/DisplayLifecycle.kt",
+          "blob": "11e6b32b3bf3e93abda38315ee482fa1686c65f3",
+          "sha256": "881b0a0852bc9824a4004714778e8c5664f67f5b01d49e43ce6b0934af39bce0"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/DisplayWindows.kt",
+      "kind": "adapted",
+      "sha256": "86617fc808a95739e078d1e3a7fa4febf7b27900e41c942882fe0d9583ded074",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/third/wrappers/WindowManager.java",
+          "blob": "a24c6c43c5ece89c009d383d9c027cfa2209c5d2",
+          "sha256": "6bfa8316872d6230844b9a20d05499b411449622a14d9b31a72a806738e05a02"
+        },
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/third/wrappers/DisplayManager.java",
+          "blob": "b8befddd17ce7d0776a6ee28001b4d12632813dc",
+          "sha256": "a8922bbfacfc26d957e7060d944da88c670801aa513d2b6873068760543d253c"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/FrameCaptureHelper.kt",
+      "kind": "adapted",
+      "sha256": "cbd65939aa6c6b6cb2cc8c138e0f5af682755a30e9cb1ad263c22bae5ed8a71e",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/FrameCaptureHelper.kt",
+          "blob": "1204bb42183546a5aa38aada378dff30df460802",
+          "sha256": "d1f0af80181660fb860aeb5bbbabe86e41688c90dcb32b539efc7fd284351e49"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/PermissionGrantHelper.java",
+      "kind": "adapted",
+      "sha256": "e68f5dd5a8200b47178f673d319d232195eed70ff544c5c1f3d3f332fda9f2fa",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/PermissionGrantHelper.kt",
+          "blob": "c3a65a090fb24af99cd8fba8b327c9b7a5f1f12d",
+          "sha256": "d34c90618782850cadca532a689bed976097e4e30cbe13a250566bd6c67f1eb4"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/Polling.kt",
+      "kind": "verbatim",
+      "sha256": "9c1c6a94700adb9f7bde464af05a4dc7bbd55b60b4280629e117341cfd211e2b",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/Polling.kt",
+          "blob": "00b25439b0f3a6ccb5e7347670ead9cb978d44c5",
+          "sha256": "9c1c6a94700adb9f7bde464af05a4dc7bbd55b60b4280629e117341cfd211e2b"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/PowerController.kt",
+      "kind": "adapted",
+      "sha256": "7cd7571d471731e4a39890a6d3e34cd98f5b0a4044a9cfcbe7aca31bfa7aaec5",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/PowerController.kt",
+          "blob": "254846e4fd58c34ac5b2084919a1b2e2b6eb80c1",
+          "sha256": "517fd3cc9a12ee6e89c53672fcc0ba7083a1d6c3c3df6fb779cfce937a0a68b3"
+        },
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/third/wrappers/PowerManager.java",
+          "blob": "ce6620f6fb9bc782fc444e2e2e2a779da40559c1",
+          "sha256": "910a498c9e7f685cd44da5f6191075e2a5b79fd8192e61b436e09f3ed6b356a1"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/PrimaryDisplayManager.kt",
+      "kind": "adapted",
+      "sha256": "8f614d731aa1a223990c11b682ef0942d6c9fed05dfa36289509e6404c9385c4",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/PrimaryDisplayManager.kt",
+          "blob": "0a72a56438334d209ac91892d4a20c2a0e7f5010",
+          "sha256": "6b5ddc949d381d0ce4d4802a08715e50dce634ac4dd9af093bab0d61d3087e4a"
+        },
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/third/wrappers/SurfaceControl.java",
+          "blob": "99e7b741d41dda4b507f2802062884508095eb62",
+          "sha256": "397a3099ed9c7153533942d9821d25994c37261fa089a44c0873673f4430fe85"
+        },
+        {
+          "path": "app/src/main/native/bridge_capture.cpp",
+          "blob": "91bad2dab7dbe3241a03237fcb386af32b02e5ba",
+          "sha256": "1d04b9501281f86ca9d0d06e7dbb33570d80bf1da33d319c9473bf464fa8e128"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/ScreenManager.kt",
+      "kind": "adapted",
+      "sha256": "f0f823e40cc7703bbd422fb18e0069888d094c33cf04d467fb2dd974a2bbb3fb",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/RemoteServiceImpl.kt",
+          "blob": "4ea90df2cc096708815853384ccd62f562ceb29e",
+          "sha256": "3311f8376e0ef4ae842f3726b7c5e656357a71d4411841719c154809998b5fe7"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/ScreenPowerAttempts.kt",
+      "kind": "verbatim",
+      "sha256": "16dd165827a13c0e9f8ce52036638b05eba2965ac9866359bdc44643739b2821",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/ScreenPowerAttempts.kt",
+          "blob": "2a6a02957e3c91f102fc8d4bd59646365f977d7c",
+          "sha256": "16dd165827a13c0e9f8ce52036638b05eba2965ac9866359bdc44643739b2821"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/TouchCoordMapper.kt",
+      "kind": "adapted",
+      "sha256": "342869cc6eec381a8e82f9bc69e15a53a1fa03b794ea7906c160b7c4ded84134",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/TouchCoordMapper.kt",
+          "blob": "bff4848e17f916e36e80aed940673805267f1abf",
+          "sha256": "c45551762d95ef0ad6b847eada6b26df3f132f961f3ea755c79515672d27f329"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/TouchStreamParser.kt",
+      "kind": "verbatim",
+      "sha256": "2c1b3f9ca79a3358f8e6c0c6b2df01d481fd4047ed1a2ad1e40a1bbc479cab10",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/TouchStreamParser.kt",
+          "blob": "024c7e182bb014ff8225be891125161cbca0cc4d",
+          "sha256": "2c1b3f9ca79a3358f8e6c0c6b2df01d481fd4047ed1a2ad1e40a1bbc479cab10"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/UnlockGestureCodec.kt",
+      "kind": "verbatim",
+      "sha256": "8fc4445727c9c90c1a3cc780233a13b9d0bc9cfbef76c02cd0f7255133aecb9a",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/UnlockGestureCodec.kt",
+          "blob": "69eac42b893166387bc161d4b5f05724bf85952a",
+          "sha256": "8fc4445727c9c90c1a3cc780233a13b9d0bc9cfbef76c02cd0f7255133aecb9a"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/VirtualDisplayManager.kt",
+      "kind": "adapted",
+      "sha256": "dc96a6d00b8e5bf801f9e6277f2a6acb2972d1b42090cf29d2b4a8de0f99ea03",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/VirtualDisplayManager.kt",
+          "blob": "0ae0a5c8fe142c490b154ba91bc6c94dcc471ceb",
+          "sha256": "0f7ab964f50ec81ed431f9bf02fd697ca7cc81947dfb63d5fc910c1c66b1a5b4"
+        },
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/RemoteServiceImpl.kt",
+          "blob": "4ea90df2cc096708815853384ccd62f562ceb29e",
+          "sha256": "3311f8376e0ef4ae842f3726b7c5e656357a71d4411841719c154809998b5fe7"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/VirtualFrameCapture.kt",
+      "kind": "adapted",
+      "sha256": "aa57229d9db6b1ba1981737e9c904e5529f420abb0e3ea6d0583e44f9e8f234a",
+      "upstream": [
+        {
+          "path": "app/src/main/native/bridge_capture.cpp",
+          "blob": "91bad2dab7dbe3241a03237fcb386af32b02e5ba",
+          "sha256": "1d04b9501281f86ca9d0d06e7dbb33570d80bf1da33d319c9473bf464fa8e128"
+        },
+        {
+          "path": "app/src/main/native/bridge_frame_buffer.cpp",
+          "blob": "02fcf06d25408e4c9a9943c8cee3346d7708cf16",
+          "sha256": "3e139c0743692ee6a475965c5a93481d7064741ed942c43c0e0217db033a3847"
+        },
+        {
+          "path": "app/src/main/native/bridge_preview.cpp",
+          "blob": "cca91712aeb3c70a101254552f2a802bb6611ea4",
+          "sha256": "36a47e5d4d156ae46cdfa71ef8cfd14fde61c90da50ecb5994f70c1767e80bdb"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/WakeUnlockController.kt",
+      "kind": "adapted",
+      "sha256": "c9deefbcf4bb76a1f258675c194756f397197c489d20befadb4bef91458c6f34",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/WakeUnlockController.kt",
+          "blob": "319f1ccb5770bb7127419b5b53750ed0f582ceba",
+          "sha256": "b82ca17063d4032362dafa1844dd3d6f1855a94271637d7807b89901514cdd02"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/OwnerHeartbeat.kt",
+      "kind": "adapted",
+      "sha256": "78a62c8e869712eb8e205718ed99ad281cce87f39949039d31b12a246521899a",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/RemoteServiceImpl.kt",
+          "blob": "4ea90df2cc096708815853384ccd62f562ceb29e",
+          "sha256": "3311f8376e0ef4ae842f3726b7c5e656357a71d4411841719c154809998b5fe7"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/root/ProcessExit.java",
+      "kind": "adapted",
+      "sha256": "778984b9db4657d348943bdec7df31ca573602a3b5560e5918899d8c273b155f",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/root/ProcessExit.java",
+          "blob": "7634ca4e9e65b848588dc98877839fc1a7ef7507",
+          "sha256": "6d93b086784bb314ed65b4469a773f7ac5da71ef6c4c371fb8c9ebf73bfc5954"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/root/RootIContentProviderCompat.java",
+      "kind": "adapted",
+      "sha256": "5a442e470c45488ccfbc90a91a9eeb308277c23ed5d4fde2e4582787dfe90120",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/root/RootIContentProviderCompat.java",
+          "blob": "cbc1ca1c1088291b707a48e281a8e0fc43f4b924",
+          "sha256": "0af919baaf773ee90bd22c278aee163f3287a154490f5549cc481b0f97e4afc1"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/root/RootServiceBootstrapClient.java",
+      "kind": "adapted",
+      "sha256": "354a1dba71aaad60d5786aa8be7e66956534a79df986f1265abeb0d260ddcb68",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/root/RootServiceBootstrapClient.java",
+          "blob": "d2bdadba452e6921fbcb40611dd4d8505cec822d",
+          "sha256": "65a24d2afc3b178887365b6fdaa31b2a6298dd72fb196075ea8b70116816d296"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/root/RootServiceBootstrapProvider.java",
+      "kind": "adapted",
+      "sha256": "0ad081c6d82b94bd2e6907e964f412cfc30f9b31558e1c10dee54be6f4237893",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/root/RootServiceBootstrapProvider.kt",
+          "blob": "a384a12d057bae669fa11befc4b99f22e571a71f",
+          "sha256": "90bb60cc5a3859e3f561e053ea92b1b1f440e973964937f34e5c44402185aed3"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/root/RootServiceBootstrapRegistry.kt",
+      "kind": "adapted",
+      "sha256": "236141b309913904d4615db24a2294bf46e67fe66fed52ea2ba94742da4fb1d9",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/root/RootServiceBootstrapRegistry.kt",
+          "blob": "2e8952ec9fd6955f930f4d50789d77a36287bdca",
+          "sha256": "cab84ff6ce48c64fc05d30e4514ba9042e3173d1c28d402d8cba5e78ffb8dbd2"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/root/RootServiceStarter.java",
+      "kind": "adapted",
+      "sha256": "6026eb8ca0d93fdfd790f820762d618f7f304f739fe55e5dccb310b9a460af1d",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/root/RootServiceStarter.java",
+          "blob": "2baa88113be569981aef935867d83c4f20397e87",
+          "sha256": "dffe482283298e8dfa0abf46bb83087b97890a528be47ae30c5867925e9bc913"
+        },
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/root/RootUserService.java",
+          "blob": "37a33d032d5699f2216b2f0e193f97a445173b96",
+          "sha256": "3b18af08873f84791f178245cbed382876e89055d6e21227181d8ea445e8fce2"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/schedule/ScheduleAlarmManager.java",
+      "kind": "adapted",
+      "sha256": "18521a47c81d43396e1639f4e10bb77405fe5b0e6d35cd44f3d48e23e596ce0b",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/schedule/ScheduleAlarmManager.kt",
+          "blob": "e4267bab3323a971e500a478e37ee0b64f46fe24",
+          "sha256": "dd692104cca3937fb8948bc34062c78c853a31e10bdbf4622e80b012f58e7d21"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/schedule/ScheduleExecutionService.java",
+      "kind": "adapted",
+      "sha256": "ec861e23df4a94602c4aa5254da6aeda39b7117bdf7e47ed9fc54586b491d770",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/schedule/ScheduleExecutionService.kt",
+          "blob": "54da54ee0c5606e1830991b2a70d299a03f6f5d7",
+          "sha256": "abd64fbc00ac1d983ca8ea57ea2e1a8c2d6f7e24dc4fb6f63df8bd5d195409a9"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/schedule/ScheduleReceiver.java",
+      "kind": "adapted",
+      "sha256": "5efe2ccaa78a92c8bcc3f229c1193ea2a65f4fd9a138805f99d8a72ea3b2bbc0",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/schedule/ScheduleReceiver.kt",
+          "blob": "a375b7db7264039874e886bf0366611bd34b57f2",
+          "sha256": "b9133fac905736e8b1da076cf6602489c27b6937b25b69ccdff0a4be9db03f5c"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/schedule/ScheduleRemoteTimer.java",
+      "kind": "local",
+      "sha256": "56bafdd1e670595dfc71a43fb288ffc631458f9a9e961e586cbd8a01cc14959e",
+      "upstream": []
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/schedule/ScheduleTimer.java",
+      "kind": "local",
+      "sha256": "08cbfd27c59326ba71c390d8e3239c20295771e72f4b1b881f4b5a2ba7cda5f2",
+      "upstream": []
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/schedule/ScheduleWakeLock.kt",
+      "kind": "adapted",
+      "sha256": "c30af6184de370fdd8f718e91b216361645f8b14172defb4ce0af2066975127b",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/schedule/ScheduleWakeLock.kt",
+          "blob": "58bae87cfb2181f9ce6787d8420b576db8678d06",
+          "sha256": "992c36ad4b4dac303149fca0a0b28471a2e499aa11d339e65aaaf8913647c1c6"
+        },
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/WakeUnlockController.kt",
+          "blob": "319f1ccb5770bb7127419b5b53750ed0f582ceba",
+          "sha256": "b82ca17063d4032362dafa1844dd3d6f1855a94271637d7807b89901514cdd02"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/service/ForegroundRunKeepAlive.kt",
+      "kind": "adapted",
+      "sha256": "d7de2d4c8ece304889390b93f5b59146c8b14c6f11e8c2fb3bc5c93d39424fe2",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/service/ForegroundRunKeepAlive.kt",
+          "blob": "0a0a8a2b62f57b82f2dfe823989e9a3aacfe15bb",
+          "sha256": "e75508c6ea0ad70f077cfad97a9e6a101f149ae58d3297bce69a51f4df9ee569"
+        },
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/runner/KeepAliveHook.kt",
+          "blob": "c08ca352d668e1fc5a8d5df7698be40da27be1ce",
+          "sha256": "acfbeddde8221eedd9a0ef5942a1bd566a9df86140763efb187f628ed271d3ff"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/service/RunForegroundService.kt",
+      "kind": "adapted",
+      "sha256": "5a93df101fc58fdc8183360e2e7271a35c1c0d7636f17d2aa53cdad263afec5b",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/service/RunForegroundService.kt",
+          "blob": "2619390ff3736a4bef9551b7169c7e3a563e7a07",
+          "sha256": "6dcb120f1b1cf12d4cae601fa6f02103e2bff7ee0c2eedc521fe34aecf9cca1d"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/service/RunLease.kt",
+      "kind": "local",
+      "sha256": "3e21a8db492b78a8df237c9ad8b1f20a85529348b5c657208a3e8b4164ae7cff",
+      "upstream": []
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/service/VirtualRoundWake.kt",
+      "kind": "adapted",
+      "sha256": "ad7e446e0590a07502456f481f03a17382bd86626f0f6d0520c47cfcd660b8fe",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/WakeUnlockController.kt",
+          "blob": "319f1ccb5770bb7127419b5b53750ed0f582ceba",
+          "sha256": "b82ca17063d4032362dafa1844dd3d6f1855a94271637d7807b89901514cdd02"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/third/wrappers/InputManager.java",
+      "kind": "adapted",
+      "sha256": "e6d19e3b63fb2d64d61bc12aa567d19e9f4eaabbf19b7c8a7e5f31f2c99b8140",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/third/wrappers/InputManager.java",
+          "blob": "47657a01119290dc1028c9aa1926a2677d059af8",
+          "sha256": "5c86bbfb2901f2c8db02d4badd9a28bb6d7a32f935dca51bfbe52ec8bc90ec4f"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/remote/internal/UnlockGestureReplay.kt",
+      "kind": "adapted",
+      "sha256": "55eb9f6ef5e2544d33d9209c0c2c8fcba4641b3b0ac8db4295cadebfa6942227",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/UnlockGestureReplay.kt",
+          "blob": "90dfb6f61942cdc92b62a279f5d0d3ec0507a044",
+          "sha256": "55e1f79cbc269b4b0ff5a611b75480f4324e72fe074321dcf722830534a3c99e"
+        }
+      ]
+    },
+    {
+      "path": "maa/com/aliothmoon/maafw/constant/WakeUnlockResult.kt",
+      "kind": "verbatim",
+      "sha256": "57d9e0c2c3fd26812bd94e510401737ba4c4369cda50ad1b4f94217808175bdd",
+      "upstream": [
+        {
+          "path": "app/src/main/java/com/aliothmoon/maafw/constant/WakeUnlockResult.kt",
+          "blob": "836c371f44e61f05b0641b2725779c4cd42d0165",
+          "sha256": "57d9e0c2c3fd26812bd94e510401737ba4c4369cda50ad1b4f94217808175bdd"
+        }
+      ]
+    }
+  ]
+}

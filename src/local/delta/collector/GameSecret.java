@@ -66,7 +66,7 @@ final class GameSecret {
         field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         boolean enabled=p.contains("sealed");
         FeedbackCard card=new FeedbackCard(ui,"lock","设置二级密码",
-                "密码仅在本机加密保存\nBeta版，如无法使用请反馈并等待更新",false);
+                "密码仅在本机加密保存",false);
         android.app.Dialog dialog=card.dialog;
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);

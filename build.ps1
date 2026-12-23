@@ -7,6 +7,10 @@ param(
     [Parameter(Mandatory)][string]$BuildTools,
     [Parameter(Mandatory)][string]$Cache,
     [string]$Ndk = $env:ANDROID_NDK_HOME,
+    [string]$KotlinCache,
+    [Parameter(Mandatory)][string]$MaaArchive,
+    [ValidateSet('Local','Beta','App')][string]$Variant='Local',
+    [string]$OutputDirectory,
     [switch]$Offline
 )
 $ErrorActionPreference='Stop'
@@ -28,7 +32,11 @@ function Run([string]$exe,[string[]]$arguments) {
     & $exe @arguments
     if ($LASTEXITCODE) { throw "$exe returned $LASTEXITCODE" }
 }
+if(!$KotlinCache){ $KotlinCache=Join-Path $Cache 'kotlin-2.3.21' }
+$compiler=& "$PSScriptRoot/tools/Get-Kotlin.ps1" -Cache $KotlinCache -Offline:$Offline
+$stdlib=$compiler.Stdlib
 $out = Join-Path $env:TEMP ('delta-apk-' + [guid]::NewGuid())
+Write-Host "Android runtime ($Variant): $out"
 $classes = Join-Path $out 'classes'
 $gen = Join-Path $out 'generated'
 New-Item -Type Directory $classes,$gen | Out-Null
@@ -48,11 +56,9 @@ foreach($part in 'api','provider','shared','aidl','libsu-core','libsu-service'){
 }
 Expand-Component "$Cache/libsu-service.aar" 'assets/main.jar' "$out/main.jar"
 $abi='arm64-v8a'
-$native=@('libonnxruntime.so','libonnxruntime4j_jni.so')
+. "$PSScriptRoot/tools/MaaNative.ps1"
 New-Item -Type Directory "$out/lib/$abi" -Force | Out-Null
-Expand-Component "$Cache/ort.aar" 'classes.jar' "$out/ort.jar"
-$libs+="$out/ort.jar"
-foreach($so in $native){Expand-Component "$Cache/ort.aar" "jni/$abi/$so" "$out/lib/$abi/$so"}
+$native=@(Expand-MaaRuntime $MaaArchive $out $abi)
 if (!$Ndk) { throw 'Set ANDROID_NDK_HOME to the Android NDK r27d directory' }
 $clang = Join-Path $Ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe'
 Run $clang @('--target=aarch64-linux-android30','-std=c11','-Oz','-fPIE','-pie','-Wall','-Wextra','-Werror',
@@ -60,21 +66,64 @@ Run $clang @('--target=aarch64-linux-android30','-std=c11','-Oz','-fPIE','-pie',
     '-Wl,--build-id=sha1','-s',"$PSScriptRoot/native/shell_worker.c",'-o',"$out/lib/$abi/libdelta_worker.so")
 $native += 'libdelta_worker.so'
 $src = Join-Path $out 'src'
-Copy-Item (Join-Path $PSScriptRoot 'src') $src -Recurse
-$interface = Join-Path $src 'local\delta\collector\IScreen.aidl'
+# App preserves the existing namespace and updater. Local and Beta each have their own identity.
+# Generate all three from the same manifest, Java code and AIDL to keep all runtime fixes shared.
+$manifest=[IO.File]::ReadAllText("$PSScriptRoot/AndroidManifest.xml")
+if(([xml]$manifest).manifest.package -cne 'local.delta.collector'){throw 'Unexpected source package'}
+$application='local.delta.collector'
+if($Variant -eq 'Local'){
+    $application='local.delta.maatest'
+    $manifest=$manifest.Replace('local.delta.collector',$application).Replace('android:versionCode="25"','android:versionCode="31"')
+}elseif($Variant -eq 'Beta'){
+    $application='local.delta.integrationtest021'
+    $manifest=$manifest.Replace('local.delta.collector',$application).Replace('android:label="特勤处助手','android:label="特勤处助手Beta')
+}
+New-MaaBridge $clang $out $abi $application
+$native += 'libstation.so'
+$client=Join-Path $src $application.Replace('.','/')
+[void][IO.Directory]::CreateDirectory($client)
+$utf8=[Text.UTF8Encoding]::new($false,$true)
+foreach($file in Get-ChildItem -File -Recurse -LiteralPath "$PSScriptRoot/src/local/delta/collector"){
+    if($file.Extension -notin @('.java','.aidl')){throw "Unexpected entry: $($file.Name)"}
+    $target=Join-Path $client ([IO.Path]::GetRelativePath("$PSScriptRoot/src/local/delta/collector",$file.FullName))
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+    $sourceFile=$file.FullName
+    if($Variant -ne 'App' -and $file.Name -ceq 'AppUpdates.java'){
+        $sourceFile=Join-Path $PSScriptRoot ("variants/"+$Variant.ToLowerInvariant()+"/AppUpdates.java")
+    }
+    $content=[IO.File]::ReadAllText($sourceFile,$utf8).Replace('local.delta.collector',$application)
+    [IO.File]::WriteAllText($target,$content,$utf8)
+}
+$maaSources=Join-Path $PSScriptRoot 'maa'
+$kotlinSources=@(Get-ChildItem -LiteralPath $maaSources -Recurse -File -Filter '*.kt' | Sort-Object FullName | ForEach-Object FullName)
+$kotlinClasses=Join-Path $out 'maa'
+[void][IO.Directory]::CreateDirectory($kotlinClasses)
+# Only the locked compiler paths are allowed. Only stdlib and coroutines go to D8.
+Run "$Jdk/bin/java.exe" (@('-cp',$compiler.Classpath,'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler',
+    '-no-reflect','-no-stdlib','-jvm-target','1.8','-module-name','maa_delta',
+    '-classpath',((@($platformJar,$stdlib,$compiler.Coroutines)+$libs) -join ';'),'-d',$kotlinClasses)+$kotlinSources)
+Run "$Jdk/bin/jar.exe" @('cf',"$out/maa.jar",'-C',$kotlinClasses,'.')
+$libs+=@("$out/maa.jar",$stdlib,$compiler.Coroutines)
+$interface = Join-Path $client 'IScreen.aidl'
 Run "$BuildTools/aidl.exe" @("-p$Platform/framework.aidl","-I$src","-o$gen",$interface)
-$picker = Join-Path $src 'local\delta\collector\IPicker.aidl'
+$picker = Join-Path $client 'IPicker.aidl'
 Run "$BuildTools/aidl.exe" @("-p$Platform/framework.aidl","-I$src","-o$gen",$picker)
-$sources = @(Get-ChildItem $src,$gen -Recurse -Filter '*.java' | ForEach-Object FullName)
-Run "$Jdk/bin/javac.exe" (@('-encoding','UTF-8','-source','8','-target','8','-bootclasspath',"$platformJar;$BuildTools/core-lambda-stubs.jar",'-classpath',($libs -join ';'),'-d',$classes) + $sources)
+$sources = @(Get-ChildItem $src,$gen,$maaSources -Recurse -Filter '*.java' | Sort-Object FullName | ForEach-Object FullName)
+# Keep the complete source list outside the Windows command-line length limit.
+$sourceList="$out/java-sources.txt"
+[IO.File]::WriteAllLines($sourceList,[string[]]($sources|ForEach-Object {'"'+$_.Replace('\','/')+'"'}),[Text.UTF8Encoding]::new($false))
+Run "$Jdk/bin/javac.exe" (@('-J-Dfile.encoding=UTF-8','-J-Duser.language=en','-encoding','UTF-8','-source','8','-target','8','-bootclasspath',"$platformJar;$BuildTools/core-lambda-stubs.jar",'-classpath',(($libs+@($compiler.Annotations)) -join ';'),'-d',$classes) + @("@$sourceList"))
 Run "$Jdk/bin/jar.exe" @('cf',"$out/app.jar",'-C',$classes,'.')
-Run "$Jdk/bin/java.exe" (@('-cp',"$BuildTools/lib/d8.jar",'com.android.tools.r8.D8','--min-api','30','--lib',$platformJar,'--output',$out,"$out/app.jar") + $libs)
-Copy-Item (Join-Path $PSScriptRoot 'AndroidManifest.xml') $out
+Run "$Jdk/bin/java.exe" (@('-cp',$compiler.D8,'com.android.tools.r8.D8','--min-api','30','--lib',$platformJar,'--output',$out,"$out/app.jar") + $libs)
+[IO.File]::WriteAllText("$out/AndroidManifest.xml",$manifest,$utf8)
 New-Item -ItemType Directory "$out/assets" | Out-Null
 foreach($item in $assets){Copy-Item -LiteralPath "$PSScriptRoot/assets/$($item.name)" -Destination "$out/assets"}
 Copy-Item (Join-Path $PSScriptRoot 'Shizuku-LICENSE.txt') "$out/assets"
 Copy-Item (Join-Path $PSScriptRoot 'libsu-LICENSE.txt') "$out/assets"
 Copy-Item (Join-Path $PSScriptRoot 'LICENSE') "$out/assets/AGPL-3.0.txt"
+foreach($notice in Get-ChildItem -LiteralPath "$PSScriptRoot/licenses" -File){
+    Copy-Item -LiteralPath $notice.FullName -Destination "$out/assets/$($notice.Name)"
+}
 Copy-Item "$out/main.jar" "$out/assets"
 Run "$BuildTools/aapt.exe" @('package','-f','-M',"$out/AndroidManifest.xml",'-S',"$PSScriptRoot/res",'-A',"$out/assets",'-I',$platformJar,'-F',"$out/base.apk")
 Push-Location $out
@@ -94,9 +143,12 @@ try {
         if(!$bundle.GetEntry($name).Length){throw "Missing: $name"}
     }
 } finally { $bundle.Dispose() }
+$dexNames=@(Get-ChildItem -LiteralPath $out -Filter 'classes*.dex' -File)
+if($dexNames.Count -ne 1){throw "Unexpected multidex or missing dex"}
 Run "$BuildTools/aapt.exe" @('dump','badging',"$out/aligned.apk")
-$dir=New-Item -ItemType Directory -Path (Join-Path "$PSScriptRoot/build" ([guid]::NewGuid().ToString()))
+if(!$OutputDirectory){$OutputDirectory=Join-Path "$PSScriptRoot/build/$Variant" ([guid]::NewGuid().ToString())}
+if(Test-Path -LiteralPath $OutputDirectory){throw 'Use a fresh output directory'}
+$dir=New-Item -ItemType Directory -Path $OutputDirectory
 $result=Join-Path $dir.FullName 'collector-arm64-v8a-unsigned.apk'
 [IO.File]::Copy("$out/aligned.apk",$result)
 Write-Output "UNSIGNED: $result"
-

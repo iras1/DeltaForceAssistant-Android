@@ -30,6 +30,21 @@ final class PatrolStateChecks {
             check(s.alert==(a==0 || off || a==1 && !r));
             check(s.detail.endsWith("00:00:08"));
         }
-        System.out.println(n+" patrol UI checks passed");
+        String reason=PatrolState.summary("已暂停：网络尚未恢复，请检查手机网络\n技术中心 已领取");
+        check(reason.equals("网络尚未恢复，请检查手机网络"));
+        check(!PatrolState.idle(false,false,false).interruptedBy(reason).detail.contains(reason));
+        check(PatrolState.idle(false,true,false).interruptedBy(reason).detail.startsWith(reason));
+        PatrolState retry=waitFor(900000,false,false,2,true,false).retrying(reason);
+        check(retry.alert && retry.status.contains("重试") && retry.button.equals("停止任务"));
+        check(retry.detail.contains("00:15:00") && retry.detail.endsWith(reason));
+        check(waitFor(900000,false,false,0,false,false).retrying(reason).status.contains("闹钟失效"));
+        check(LoginTiming.retryDelay(NOW,new long[]{0,NOW-1,NOW},0,false)==1800000);
+        check(LoginTiming.retryDelay(NOW,new long[]{NOW+3600000,NOW+600000},0,false)==600000);
+        check(LoginTiming.retryDelay(NOW,new long[]{NOW+1800000},0,false)==1800000);
+        check(LoginTiming.retryDelay(NOW,new long[]{NOW+120000},10,false)==110000);
+        check(LoginTiming.retryDelay(NOW,new long[]{NOW+2000},10,false)==2000);
+        check(LoginTiming.retryDelay(NOW,new long[]{NOW+1799000},15,true)==1800000);
+        check(LoginTiming.retryDelay(NOW,new long[]{NOW+1799000},0,true)==1799000);
+        System.out.println(n+" patrol UI and retry timing checks passed");
     }
 }

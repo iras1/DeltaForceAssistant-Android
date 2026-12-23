@@ -69,8 +69,7 @@ final class RoundSound {
                     return;
                 }
                 catch(Exception | LinkageError unavailable){result=GameGain.UNSUPPORTED;}
-                if(result==GameGain.UNSUPPORTED && release()<0)
-                    app.timer.post(()->notice("游戏音量恢复未确认，请在结束后检查"));
+                if(result==GameGain.UNSUPPORTED)release();
                 final int status=result;
                 app.timer.post(()->update(status));
             });
@@ -114,13 +113,7 @@ final class RoundSound {
         current=null;
         if(previous!=null){
             previous.finish();
-            calls.execute(()->{
-                int result=previous.release();
-                if(result!=0)app.timer.post(()->{
-                    if(current==null && !app.isDestroyed())
-                        notice(result>0?"已解除游戏静音":"未能确认游戏声音恢复，请检查游戏音量");
-                });
-            });
+            calls.execute(previous::release);
         }
         if(bound){
             bound=false;

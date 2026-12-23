@@ -25,7 +25,7 @@ public final class PlanChecks {
         log.save();
         log=new RunLog(p);
         check(log.text().contains("第二轮开始") && log.text().contains("第一轮结束"));
-        android.text.Spanned styled=(android.text.Spanned)log.styled(1,2);
+        android.text.Spanned styled=(android.text.Spanned)log.styled(1,2,3);
         android.text.style.ForegroundColorSpan[] colors=styled.getSpans(0,styled.length(),android.text.style.ForegroundColorSpan.class);
         int red=0;
         for(android.text.style.ForegroundColorSpan span:colors)if(span.getForegroundColor()==2){
@@ -256,9 +256,9 @@ public final class PlanChecks {
         check(partial.contains("甲：物品甲 · 未解锁") && partial.contains("乙：空闲") && partial.contains("丙：制造中，剩余 00:02:00") && partial.contains("丁：B · 未解锁"));
         RunLog skipLog=new RunLog(prefs);
         skipLog.add("12-15 10:20:30",StationLevel.skipMessage("甲","物品甲"));
-        android.text.Spanned formatted=(android.text.Spanned)skipLog.styled(1,2);
+        android.text.Spanned formatted=(android.text.Spanned)skipLog.styled(1,2,3);
         int at=formatted.toString().indexOf("等级不足");
-        check(formatted.getSpans(at,at+1,android.text.style.ForegroundColorSpan.class)[0].getForegroundColor()==2);
+        check(formatted.getSpans(at,at+1,android.text.style.ForegroundColorSpan.class)[0].getForegroundColor()==3);
         prefs.edit().putString("state0","未解锁").apply();
         StationLevel.choose(prefs,"game",3,2);
         check(!StationStatus.hasLevelSkip(prefs,4));

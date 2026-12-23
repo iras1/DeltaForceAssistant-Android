@@ -235,7 +235,18 @@ final class Console extends Ui {
         if(history!=null && section==2)renderHistory();
     }
     private void renderHistory(){
-        history.setText(runLog.styled(muted,danger));
+        if(accounts.size()<2){
+            history.setText(runLog.styled(muted,danger,warning));
+            return;
+        }
+        ProfileHistory merged=new ProfileHistory(stamp(System.currentTimeMillis()).substring(0,5));
+        for(Account account:accounts){
+            String id=account.id;
+            String text=id.equals(app.profileId())?runLog.text():
+                    app.getSharedPreferences(ProfileQueue.file("run_log",id),0).getString("lastRun","");
+            merged.add(Profiles.label(app,id),text);
+        }
+        history.setText(RunLog.styled(merged.text(),muted,danger,warning));
     }
     private void forAccount(Runnable action){
         List<String> ids=Profiles.visible(app);
@@ -260,14 +271,14 @@ final class Console extends Ui {
         label(panel,"更多选项",20,ink).setTypeface(null,Typeface.BOLD);gap(panel,10);
         LinearLayout first=new LinearLayout(app);panel.addView(first);
         action(first,"流程测试",()->{dialog.dismiss();chooseFlowTest();});
-        action(first,"重置配方排除记录",()->{dialog.dismiss();forAccount(()->app.desk.resetRecipeExclusions());});
+        action(first,"重置配方",()->{dialog.dismiss();ManualRecipePanel.reset(this);});
         LinearLayout second=new LinearLayout(app);panel.addView(second);
         action(second,"二级密码",()->{dialog.dismiss();forAccount(()->GameSecret.show(app.desk));});
         action(second,"登号时间",()->{dialog.dismiss();forAccount(()->app.desk.scheduleSettings());});
         LinearLayout stopRow=new LinearLayout(app);panel.addView(stopRow);
         action(stopRow,app.nativeMode()?"关闭原生屏游戏":"关闭虚拟屏并停止游戏",()->{dialog.dismiss();app.closeGameNow();}).setTextColor(danger);
         Switch mute=toggle(panel,"静音",app.devicePrefs().getBoolean(RoundAudio.KEY,true));
-        SpannableString caption=new SpannableString("静音　上号时自动为游戏静音，结束后恢复");
+        SpannableString caption=new SpannableString("静音　上号时静音，结束后保持静音");
         caption.setSpan(new android.text.style.RelativeSizeSpan(12f/14f),3,caption.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         caption.setSpan(new android.text.style.ForegroundColorSpan(muted),3,caption.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         mute.setText(caption);
@@ -275,6 +286,10 @@ final class Console extends Ui {
             app.devicePrefs().edit().putBoolean(RoundAudio.KEY,on).apply();
             app.refreshGameAudio();
         });
+        label(panel,"无法单独静音游戏时，全部媒体都会保持静音。需要声音时请手动恢复。",12,muted);
+        Switch tidy=toggle(panel,"上号自动整理仓库",app.devicePrefs().getBoolean(WarehouseSort.KEY,false));
+        label(panel,"所有账号共用。普通任务上号后整理一次，轮末再读余额。同步四站和流程测试不整理。",12,muted);
+        tidy.setOnCheckedChangeListener((v,on)->app.devicePrefs().edit().putBoolean(WarehouseSort.KEY,on).apply());
         Switch lock=toggle(panel,"任务结束后自动锁屏",app.devicePrefs().getBoolean(RoundLockPolicy.KEY,false));
         label(panel,"每轮收菜成功后锁屏。定时上线前手机已亮屏解锁，或执行中操作了助手时跳过。",12,muted);
         lock.setOnCheckedChangeListener((v,on)->app.devicePrefs().edit().putBoolean(RoundLockPolicy.KEY,on).apply());
@@ -283,12 +298,6 @@ final class Console extends Ui {
         dialog.setContentView(options);Window window=dialog.getWindow();
         window.setBackgroundDrawableResource(android.R.color.transparent);window.setGravity(Gravity.BOTTOM);
         dialog.show();window.setLayout(-1,-2);
-    }
-    private void resetRecipeExclusions(){
-        RecipeAccess.reset(prefs);
-        refreshStations();
-        refreshStrategy();
-        Toast.makeText(app,"已重置配方排除记录",Toast.LENGTH_SHORT).show();
     }
 
 
@@ -476,10 +485,11 @@ final class Console extends Ui {
             option("clock","登号时间","上线时间与收菜后的游戏关闭时间",()->forAccount(()->app.desk.scheduleSettings()));
             group("工具与通知");
             option("lock","二级密码","补齐材料时自动填写游戏二级密码",()->forAccount(()->GameSecret.show(app.desk)));
-            option("play","流程测试","模拟定时自动上号，确认进入特勤处后，前往部门读取哈夫币并返回大厅。",this::chooseFlowTest);
+            option("play","流程测试","模拟定时自动上号，确认进入特勤处后，前往仓库读取哈夫币余额，再返回大厅。不会整理或移动物品。",this::chooseFlowTest);
 
             option("bell","消息推送",(app.devicePrefs().getBoolean("localAlerts",true)?"本机通知已开启":"本机通知已关闭")+" · 已启用 "+PushStore.count(app)+" 个推送渠道",this::alerts);
-            option("refresh","重置配方排除记录","换号后可重新尝试此前明确提示未解锁的配方",()->forAccount(()->app.desk.resetRecipeExclusions()));
+            option("plus","手动添加配方","按制造站添加，所有账号共用",()->new ManualRecipePanel(this).show());
+            option("refresh","重置配方","恢复所有账号的配方目录，清除排除记录、手动配方及对应的制造目标和队列项",()->ManualRecipePanel.reset(this));
             group("帮助与关于");
             option("book","使用指南","快速上手与安全说明",app::reviewGuide);
             final String qqGroup=FeedbackPanel.GROUP;
@@ -493,15 +503,8 @@ final class Console extends Ui {
                     Toast.makeText(app,"无法复制，请手动输入群号 "+qqGroup,Toast.LENGTH_LONG).show();
                 }
             });
-            option("info","关于","特勤处助手 "+versionLabel(),()->new AlertDialog.Builder(app).setTitle("关于特勤处助手").setMessage("独立开发的安卓客户端。配方目录与 OCR 模型来自 MaaDeltaForce v1.0.3（MIT）。使用 Shizuku API、libsu 与 ONNX Runtime。行情来源为 moligod。").setPositiveButton("关闭",null).show());
-            LinearLayout star=row(overlay);
-            star.setGravity(Gravity.CENTER);
-            star.setMinimumHeight(d(54));
-            star.setPadding(d(10),d(10),d(10),d(10));
-            press(star,tint,18);
-            TextView invite=strong(star,"给项目点个star～(∠・ω< )⌒☆",15,accent);
-            leading(invite,"github",22,accent);
-            star.setOnClickListener(v->app.updates.project());
+            option("info","关于","特勤处助手 "+versionLabel(),()->new AlertDialog.Builder(app).setTitle("关于特勤处助手").setNeutralButton("爱发电",(dialog,which)->new CreatorCard(this).open()).setMessage("作者 Ciallmiu · 免费开源\n\n安卓运行层改编自 MaaFwApp。配方目录与 OCR 模型来自 MaaDeltaForce v1.0.3（MIT）。使用 Shizuku API、libsu 与 ONNX Runtime。行情来源为 moligod。").setPositiveButton("关闭",null).show());
+            new CreatorCard(this).home(overlay);
             gap(overlay,12);
         }
     }
@@ -768,6 +771,7 @@ final class Console extends Ui {
             profit.setFontFeatureSettings("tnum");
         }
         if(rank==0)label(list,"该等级暂无收益数据",14,muted);
+        new CreatorCard(this).footer(overlay);
     }
     private final class Account {
         final String id;
@@ -779,7 +783,7 @@ final class Console extends Ui {
         Account(String id){
             this.id=id;
             prefs=Profiles.prefs(app,id);
-            strategy=new StrategyPanel(app,Console.this,prefs);
+            strategy=new StrategyPanel(app,Console.this,prefs,id);
         }
         TextView heading(LinearLayout host){
             if(accounts.size()==1)return null;
@@ -1085,7 +1089,7 @@ final class Console extends Ui {
             if(section==0)refreshStations();
         }
     }
-    private void refreshStations(){
+    void refreshStations(){
         for(Account account:accounts)account.refresh();
     }
 }

@@ -1,0 +1,156 @@
+package local.delta.collector;
+import java.util.*;
+
+class SharedPreferences extends HashMap<String,Object>{
+    SharedPreferences edit(){return this;}
+    boolean contains(String k){return containsKey(k);}
+    long getLong(String k,long v){return (long)getOrDefault(k,v);}
+    int getInt(String k,int v){return (int)getOrDefault(k,v);}
+    boolean getBoolean(String k,boolean v){return (boolean)getOrDefault(k,v);}
+    SharedPreferences putString(String k,String v){put(k,v);return this;}
+    SharedPreferences putBoolean(String k,boolean v){put(k,v);return this;}
+    SharedPreferences putLong(String k,long v){put(k,v);return this;}
+    SharedPreferences putInt(String k,int v){put(k,v);return this;}
+    public SharedPreferences remove(String k){super.remove(k);return this;}
+    void apply(){}
+}
+class Settings{static class Global{
+    static int boot=1,BOOT_COUNT=10;
+    static int getInt(Object c,int k,int d){return boot;}
+}}
+class SystemClock{static long elapsedRealtime(){return 500;}}
+class FakeProcess{static long getStartElapsedRealtime(){return 300;}}
+record ApplicationExitInfo(String getProcessName,long getTimestamp,int getReason){
+    static final int REASON_PACKAGE_UPDATED=1,REASON_LOW_MEMORY=2,REASON_CRASH=3,REASON_CRASH_NATIVE=4,
+        REASON_ANR=5,REASON_USER_REQUESTED=6,REASON_USER_STOPPED=7,REASON_PERMISSION_CHANGE=8;
+}
+class ActivityManager{
+    List<ApplicationExitInfo> records=List.of();
+    List<ApplicationExitInfo> getHistoricalProcessExitReasons(String pkg,int pid,int n){return records;}
+}
+class Context{
+    ActivityManager am=new ActivityManager();
+    ActivityManager getSystemService(Class<?> c){return am;}
+    String getPackageName(){return "app";}
+    Object getContentResolver(){return this;}
+}
+class PatrolAlarmReceiver{static final String INTERRUPTION="interrupted";}
+class TaskPlan{static final int AUTO=1;static int mode(SharedPreferences p){return p.getInt("mode",AUTO);}}
+class Console{static String stamp(long time){return Long.toString(time);}}
+class PatrolService{
+    static void retrying(RetryReplay app,String reason,String next){
+        app.notices++;
+        checkReason(reason,next,app.rotating?app.prefs.getLong("rotationDue",-1):app.nextPass);
+    }
+    static void checkReason(String reason,String next,long due){
+        if(!reason.equals("未恢复") || !next.equals(due+" 重试"))throw new AssertionError(next);
+    }
+}
+
+class RetryReplay extends Context {
+    static long clock=86_400_000;
+    static String[] DEPT={"a","b","c","d"};
+    class Task{
+        boolean cancelled,inspectOnly,flowTest,retryClosing;
+        int singleMode=1;
+        TaskPlan timerPlan;
+        DailyExclusions exclusions=DailyExclusions.OFF;
+    }
+    Task task=new Task();
+    boolean destroying,repeat=true,closingGame,closingService,busy,live=true,rotating,rotatingClose;
+    boolean startOnLaunch=true,waitForGame=true,sleeping;
+    String activeEntry="game",entry="game";
+    Object waitingPass,activeLaunch=new Object(),service=new Object();
+    SharedPreferences prefs=new SharedPreferences();
+    SharedPreferences getPreferences(int ignored){return prefs;}
+    int notices,closes,ends,saves,waits;
+    long nextPass;
+    RetryReplay desk=this,runLog=this,reconnect=this;
+    void recovered(){}
+    void log(String line){}
+    void refreshRunControl(){}
+    void cancelStartup(){}
+    void closeGame(Object s,String e){if(s!=service || !entry.equals(e))throw new AssertionError();closes++;}
+    void endRound(){ends++;}
+    void save(){saves++;}
+    void schedulePatrolWait(long delay,boolean test){
+        if(test)throw new AssertionError();
+        nextPass=task.exclusions.next(clock+delay);
+        if(nextPass==Long.MAX_VALUE)throw new IllegalStateException();
+        waitingPass=new Object();waits++;
+    }
+    /* methods */
+    static int checks;
+    static void check(boolean ok){if(!ok)throw new AssertionError(++checks);checks++;}
+    boolean retry(){return scheduleRoundRetry("已暂停：未恢复\n已领取");}
+    static void scenarios(){
+        for(boolean rotate:new boolean[]{false,true}){
+            for(boolean close:new boolean[]{false,true}){
+                for(long first:new long[]{-1,0,2000,600000,1800000,3600000}){
+                    RetryReplay r=new RetryReplay();
+                    r.rotating=rotate;
+                    r.prefs.putLong("end0",clock-100).putLong("end2",clock+first)
+                            .putInt("lead",0).putBoolean("closeGameAfterRound",close);
+                    long delay=first>0?Math.min(1800000,first):1800000;
+                    check(r.retry() && r.notices==1 && !r.waitForGame && !r.startOnLaunch);
+                    check((rotate?r.prefs.getLong("rotationDue",-1):r.nextPass)==clock+delay);
+                    check(r.prefs.get(PatrolHistory.RETRY).equals("未恢复"));
+                    check(r.waits==(rotate?0:1));
+                    boolean closing=rotate || close && delay>3000;
+                    check(r.closes==(closing?1:0) && r.rotatingClose==rotate);
+                    check(r.task.retryClosing==(closing&&!rotate));
+                    check(r.ends==(closing?0:1) && r.saves==r.ends);
+                    if(!rotate)check(!r.retry() && r.notices==1);
+                }
+            }
+            RetryReplay shifted=new RetryReplay();
+            shifted.rotating=rotate;
+            shifted.task.exclusions=new DailyExclusions(List.of("00:25-01:00"));
+            check(shifted.retry());
+            check((rotate?shifted.prefs.getLong("rotationDue",-1):shifted.nextPass)==clock+3600000);
+        }
+        for(int i=0;i<14;i++){
+            RetryReplay r=new RetryReplay();
+            switch(i){
+                case 0:r.destroying=true;break;
+                case 1:r.repeat=false;break;
+                case 2:r.task.cancelled=true;break;
+                case 3:r.task.inspectOnly=true;break;
+                case 4:r.task.flowTest=true;break;
+                case 5:r.task.timerPlan=new TaskPlan();break;
+                case 6:r.task.singleMode=0;break;
+                case 7:r.rotating=true;r.prefs.putInt("mode",2);break;
+                case 8:r.activeEntry="other";break;
+                case 9:r.live=false;break;
+                case 10:r.service=null;break;
+                case 11:r.closingGame=true;break;
+                case 12:r.task.exclusions=new DailyExclusions(List.of("invalid"));break;
+                case 13:r.activeLaunch=null;break;
+            }
+            check(!r.retry() && r.notices+r.closes+r.waits==0 && !r.prefs.contains(PatrolHistory.RETRY));
+        }
+    }
+    static void history(){
+        for(int i=0;i<8;i++){
+            RetryReplay app=new RetryReplay();
+            SharedPreferences p=app.prefs;
+            PatrolHistory.track(app,p,true);
+            long since=clock;
+            clock+=1000;
+            app.am.records=List.of(new ApplicationExitInfo("app:worker",clock-220,3),
+                    new ApplicationExitInfo("app",i==0?since-1:i==1?clock-1:since+500,i==2?1:i==3?3:i==4?2:5));
+            if(i==6)Settings.Global.boot++;
+            if(i==7)PatrolHistory.interrupted(p,"明确原因");
+            PatrolHistory.explain(app,p);
+            String expected=new String[]{"未知","未知","已更新","崩溃","内存","无响应","重启","明确原因"}[i];
+            check(p.get(PatrolAlarmReceiver.INTERRUPTION).toString().contains(expected));
+            PatrolHistory.track(app,p,false);
+            PatrolHistory.explain(app,p);
+            check(!p.contains(PatrolAlarmReceiver.INTERRUPTION));
+        }
+    }
+    public static void main(String[] args){
+        scenarios();history();
+        System.out.println("PASS "+checks+" retry routing, exclusions, cooldown, owner, close, alert and interruption history checks");
+    }
+}

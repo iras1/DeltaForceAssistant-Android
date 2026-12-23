@@ -78,9 +78,10 @@ public final class RecoveryChecks {
             test(!g.begin(a,false));
             g.interrupted(a==Send.CLAIM?Target.CLAIM:a==Send.BUY?Target.BUY:Target.START);
             test(g.pending==null && g.skipCraft==(a!=Send.CLAIM));
-            test(!g.canClaim());
-            test(g.retry() && !g.begin(a,false));
-            test(g.retry() && !g.begin(a,false) && !g.retry());
+            test(g.canClaim());
+            test(g.retry() && !g.retry());
+            test(g.begin(a,false)==(a==Send.CLAIM));
+            if(a==Send.CLAIM)g.confirm(a);
             for(int i=0;i<6;i++)test(g.move());
             test(!g.move());
         }
@@ -88,7 +89,7 @@ public final class RecoveryChecks {
         for(Send a:new Send[]{Send.CLAIM,Send.BUY,Send.START}){
             test(g.begin(a,false));
             g.confirm(a);
-            if(a==Send.BUY){test(g.begin(a,false));g.confirm(a);}
+            if(a!=Send.START){test(g.begin(a,false));g.confirm(a);}
             else test(!g.begin(a,false));
         }
         Guard cancelled=new Guard();cancelled.interrupted(Target.QUOTE);
@@ -96,11 +97,11 @@ public final class RecoveryChecks {
         test(!cancelled.begin(Send.START,false) && !cancelled.begin(Send.BUY,false));
         for(int sdk=30;sdk<=37;sdk++){
             final List<List<String>> calls=new ArrayList<>();
-            int result=HelperSetup.apply(sdk,0,~0,argv->{
+            int result=HelperSetup.apply(sdk,0,~HelperSetup.READ_ONLY,argv->{
                 calls.add(Arrays.asList(argv));
                 if(argv[1].equals("deviceidle"))throw new IOException("not available");
                 return true;
-            });
+            },bit->bit!=HelperSetup.POWER);
             test(calls.size()==(sdk<31?2:sdk<33?3:4));
             test(result==(HelperSetup.supported(sdk)&~HelperSetup.POWER));
             for(List<String> c:calls){
@@ -109,10 +110,10 @@ public final class RecoveryChecks {
                 test(!c.contains("settings") && !c.contains("sh"));
             }
         }
-        test(HelperSetup.apply(35,0,0,argv->{throw new AssertionError();})==0);
-        test(HelperSetup.apply(35,-1,~0,argv->{throw new AssertionError();})==0);
-        test(HelperSetup.apply(35,10,HelperSetup.POWER,argv->{throw new AssertionError();})==0);
-        test(HelperSetup.apply(35,10,HelperSetup.OVERLAY,argv->Arrays.asList(argv).contains("10"))==HelperSetup.OVERLAY);
+        test(HelperSetup.apply(35,0,0,argv->{throw new AssertionError();},bit->false)==0);
+        test(HelperSetup.apply(35,-1,~HelperSetup.READ_ONLY,argv->{throw new AssertionError();},bit->false)==0);
+        test(HelperSetup.apply(35,10,HelperSetup.POWER,argv->{throw new AssertionError();},bit->false)==0);
+        test(HelperSetup.apply(35,10,HelperSetup.OVERLAY,argv->{test(Arrays.asList(argv).contains("10"));return true;},bit->true)==HelperSetup.OVERLAY);
         System.out.println("PASS "+n+" recovery, transaction and scoped setup checks");
     }
 }

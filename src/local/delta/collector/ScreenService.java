@@ -1,15 +1,20 @@
+// Local Delta Assistant adapter, 2026-12-21. Delegate primary and virtual display
+// ownership, capture and teardown to the service's Maa ScreenManager.
 package local.delta.collector;
 
 import android.content.Context;
 import android.content.ComponentName;
-import android.hardware.display.DisplayManager;
+import com.aliothmoon.maafw.remote.internal.ActivityUtils;
+import com.aliothmoon.maafw.remote.internal.PrimaryDisplayManager;
+import com.aliothmoon.maafw.remote.internal.ScreenManager;
+import com.aliothmoon.maafw.remote.internal.VirtualDisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.ParcelFileDescriptor;
 import android.view.Surface;
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
+import com.aliothmoon.maafw.remote.internal.BoundedCommand;
+import java.util.function.BooleanSupplier;
 import java.util.Arrays;
 import java.util.regex.Pattern;
 import java.util.concurrent.*;
@@ -21,12 +26,15 @@ public class ScreenService extends IScreen.Stub {
     private static final Pattern CLASS_NAME =
             Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
     private final Context context;
+    private final MaaInput input;
     private VirtualDisplay display;
-    private final DisplaySession session = new DisplaySession();
-    private Surface surface;
+    private final ScreenManager screens = new ScreenManager();
+    private final VirtualDisplayManager session = screens.getVirtual();
     private ComponentName activeComponent;
     private boolean selectedClone;
-    private String activeEntry="",activeUser="";
+    private String activeUser="";
+    private String activeEntry="";
+    private IBinder launchOwner;
     private static String currentUser()throws Exception{
         String id=command("/system/bin/am","get-current-user");
         if(!id.matches("[0-9]+"))throw new IllegalStateException("无法确认当前用户");
@@ -61,31 +69,46 @@ public class ScreenService extends IScreen.Stub {
     }
     private IPicker picker;
     private int ordinal,expectedCount;
-    @Override public synchronized String launchPicker(Surface target,String entry,int position,int expected,IPicker callback){
+    @Override public synchronized String launchPicker(Surface target,String entry,int position,int expected,IPicker callback,IBinder owner){
         if(!ownClient()||callback==null||position<0||expected>99||position>expected||(position==0)!=(expected==0))throw new SecurityException();
         picker=callback;ordinal=position;expectedCount=expected;
-        try{return target==null?launchNative(entry):launch(target,entry);}
+        try{return target==null?launchNative(entry,owner):launch(target,entry,owner);}
         finally{picker=null;ordinal=0;expectedCount=0;}
     }
 
-    private String startGame(ComponentName game,String user,String display,Object token)throws Exception{
+    private void startGame(ComponentName game,String entry,String user,int display,Object token,IBinder owner)throws Exception{
         checkLaunch(token);
-        if(picker==null||!GuidePolicy.GAME.equals(game.getPackageName())){
-            command(Pinky.start(user,display,game.flattenToString()));return user;
-        }
-        if(!picker.open(Integer.parseInt(display)))throw new IllegalArgumentException(SystemPicker.UNSUPPORTED);
-        // A single system entry needs no chooser observation.
-        if(expectedCount==1)return user;
+        if(owner==null)throw new IllegalArgumentException("无效启动入口");
+        boolean choose=picker!=null && GuidePolicy.GAME.equals(game.getPackageName());
         long identity=android.os.Binder.clearCallingIdentity();
         try{
-            SystemPicker.afterStart(display,ordinal,expectedCount,picker,()->{
+            if(choose){
                 checkLaunch(token);
-                if(!picker.asBinder().isBinderAlive())throw new IllegalArgumentException("选择会话已断开");
-            });
-            // A chooser ordinal is not an Android user ID.
-            return "";
-        }
-        finally{android.os.Binder.restoreCallingIdentity(identity);}
+                if(!picker.open(display))throw new IllegalArgumentException(SystemPicker.UNSUPPORTED);
+                if(expectedCount!=1){
+                    SystemPicker.afterStart(String.valueOf(display),ordinal,expectedCount,picker,()->{
+                        checkLaunch(token);
+                        if(!picker.asBinder().isBinderAlive())throw new IllegalArgumentException("选择会话已断开");
+                    });
+                    // Only a system choice with no numeric profile keeps the package-wide exit.
+                    user="";
+                }
+            }else{
+                int selected=Integer.parseInt(user);
+                if(GuidePolicy.GAME.equals(game.getPackageName()) &&
+                        ActivityUtils.changesDisplay(context,game,selected,display)){
+                    checkLaunch(token);
+                    String stopped=ActivityUtils.stopApp(game,selected,ScreenService::runCommand);
+                    if(!stopped.isEmpty())throw new IllegalArgumentException(stopped);
+                    checkLaunch(token);
+                }
+                ActivityUtils.startApp(context,game,selected,display,
+                        ()->generation!=token,ScreenService::runCommand);
+            }
+            checkLaunch(token);
+            activeComponent=game;activeUser=user;activeEntry=entry;launchOwner=owner;
+            selectedClone=(choose && expectedCount>1) || !Pinky.user(entry).isEmpty();
+        }finally{android.os.Binder.restoreCallingIdentity(identity);}
     }
     private volatile Object generation=new Object();
     private void checkLaunch(Object token){
@@ -126,7 +149,7 @@ public class ScreenService extends IScreen.Stub {
     }
 
     private final PatrolTimer patrolTimer;
-    public ScreenService(Context context) { this.context = context; patrolTimer=new PatrolTimer(context); }
+    public ScreenService(Context context) { this.context = context; input=new MaaInput(context); patrolTimer=new PatrolTimer(context); }
     @Override public boolean scheduleWake(IBinder owner,String token,long elapsed,long wall){
         if(!ownClient())throw new SecurityException();
         return patrolTimer.arm(owner,token,elapsed,wall);
@@ -159,7 +182,8 @@ public class ScreenService extends IScreen.Stub {
                 && code <= LAST_CALL_TRANSACTION && !ownClient())
             throw new SecurityException("Caller is not the controller");
         ScopedLogcat.Remote log=diagnostics;
-        boolean report=log!=null && !log.ended && code>=1 && code<=19 && (code<7 || code>12);
+        boolean report=log!=null && !log.ended && ((code>=1 && code<=19 && (code<7 || code>12))
+                || (code>=TRANSACTION_launchPicker && code<=TRANSACTION_stopSelectedGame));
         long since=report?android.os.SystemClock.elapsedRealtime():0;
         boolean ok=false;
         try{ok=super.onTransact(code,data,reply,flags);return ok;}
@@ -180,15 +204,31 @@ public class ScreenService extends IScreen.Stub {
     }
 
     static String command(String... args) throws Exception {
-        Process p = new ProcessBuilder(args).redirectErrorStream(true).start();
-        StringBuilder output = new StringBuilder();
-        try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
-            String line;
-            while ((line = r.readLine()) != null) output.append(line).append('\n');
+        return runCommand(null,args);
+    }
+
+    // Both display modes use this only if Maa did not submit an input event.
+    static void inputCommand(BooleanSupplier current,String... args) throws Exception {
+        runCommand(()->!current.getAsBoolean(),args);
+    }
+
+    private static String runCommand(BooleanSupplier cancelled,String... args) throws Exception {
+        boolean launch=args.length>1 && "/system/bin/am".equals(args[0]) && "start".equals(args[1]);
+        boolean input=args.length>0 && "/system/bin/input".equals(args[0]);
+        long ms=launch?20_000L:input?6_000L:8_000L;
+        BoundedCommand.Result r=BoundedCommand.run(args,ms,input?16*1024:8*1024*1024,cancelled);
+        if(r.status!=BoundedCommand.Status.EXITED){
+            if(input && !r.dispatched)throw new IllegalStateException("系统输入未发送");
+            throw new IllegalStateException("系统命令"+(r.dispatched?"结果不明":"未启动")+" ("+r.status+")");
         }
-        String message = output.toString().trim();
-        if (p.waitFor() != 0 || (args.length>1 && "/system/bin/am".equals(args[0]) && "start".equals(args[1]) && LaunchCheck.startFailed(message)) || message.contains("Error:") || message.contains("Exception"))
-            throw new IllegalStateException(message.isEmpty() ? Arrays.toString(args) : message);
+        String message=r.output.trim();
+        if(!r.success() || (launch && LaunchCheck.startFailed(message))
+                || message.contains("Error:") || message.contains("Exception") || (input && message.contains("Permission Denial"))){
+            // Keep the established permission classifier, never disclose argv, diagnostics or user data.
+            if(message.contains("INJECT_EVENTS") && (message.contains("SecurityException") || message.contains("Permission Denial")))
+                throw new SecurityException("SecurityException: INJECT_EVENTS permission denied");
+            throw new IllegalStateException((launch?"启动应用失败":"系统命令失败")+" (exit="+r.exitCode+")");
+        }
         return message;
     }
 
@@ -202,7 +242,7 @@ public class ScreenService extends IScreen.Stub {
         NativeScreen n=foreground;
         if(n!=null)n.cancel();
     }
-    @Override public synchronized String launchNative(String value){
+    @Override public synchronized String launchNative(String value,IBinder owner){
         Object token=generation;
         try{
             ComponentName game=parseComponent(value);
@@ -210,13 +250,13 @@ public class ScreenService extends IScreen.Stub {
             String user=targetUser(value);
             if(pkg.equals("local.delta.collector") || pkg.equals("com.android.shell"))return "请选择游戏";
             closeScreen();
-            user=startGame(game,user,"0",token);
-            checkLaunch(token);
-            activeComponent=game;activeUser=user;activeEntry=value;
-            foreground=new NativeScreen();
+            startGame(game,value,user,0,token,owner);
+            PrimaryDisplayManager primary=screens.startPrimary(context);
+            foreground=new NativeScreen(input,new NativeCapture(primary::capture,primary::stop));
+            if(generation!=token){closeScreen();return "启动已取消";}
             return "";
-        }catch(IllegalArgumentException e){return e.getMessage();}
-        catch(Exception e){return "无法启动原生屏，请检查授权和游戏入口";}
+        }catch(IllegalArgumentException e){closeScreen();return e.getMessage();}
+        catch(Exception e){closeScreen();return "无法启动原生屏，请检查授权和游戏入口";}
     }
     @Override public synchronized android.graphics.Bitmap nativeFrame(long[] stamp){
         return foreground==null?null:foreground.frame(stamp);
@@ -224,16 +264,29 @@ public class ScreenService extends IScreen.Stub {
     @Override public synchronized String nativeRecipeScroll(long token,int x,int y,int ey,int ms){
         return foreground==null?"原生屏已关闭":foreground.gesture(token,x,y,x,ey,ms,true);
     }
+    @Override public synchronized String warehouseDoubleTap(boolean primary,long token,int x,int y){
+        if(primary)return foreground==null?"原生屏已关闭":foreground.doubleTap(token,x,y);
+        Object ticket=generation;
+        long started=android.os.SystemClock.elapsedRealtime();
+        String first=gesture(x,y,x,y,0);
+        if(!first.isEmpty())return first;
+        NativeScreen.spaceTaps(started);
+        if(ticket!=generation)return "整理手势中断，结果待核对";
+        long next=android.os.SystemClock.elapsedRealtime();
+        String second=gesture(x,y,x,y,0);
+        NativeScreen.traceTaps("virtual",started,next);
+        return second.isEmpty()?"":"整理手势中断，结果待核对";
+    }
     @Override public synchronized String nativeGesture(long token,int x,int y,int ex,int ey,int ms){
         return foreground==null?"原生屏已关闭":foreground.gesture(token,x,y,ex,ey,ms);
     }
-    @Override public synchronized String launch(Surface target, String pkg) {
-        return launchInternal(target,pkg,null);
+    @Override public synchronized String launch(Surface target, String pkg, IBinder owner) {
+        return launchInternal(target,pkg,null,owner);
     }
-    @Override public synchronized String[] launchForDebug(Surface target,String pkg){
+    @Override public synchronized String[] launchForDebug(Surface target,String pkg,IBinder owner){
         StringBuilder trace=new StringBuilder("remote uid=").append(android.os.Process.myUid())
                 .append(" validSurface=").append(target!=null && target.isValid());
-        String result=launchInternal(target,pkg,trace);
+        String result=launchInternal(target,pkg,trace,owner);
         return new String[]{result,trace.toString()};
     }
     // Only on a fresh untrusted display, before any game activity has been launched.
@@ -275,10 +328,10 @@ public class ScreenService extends IScreen.Stub {
             return "unconfirmed";
         }catch(Exception error){return "unavailable "+error.getClass().getSimpleName();}
     }
-    private String launchInternal(Surface target,String pkg,StringBuilder trace){
+    private String launchInternal(Surface target,String pkg,StringBuilder trace,IBinder owner){
         Object token=generation;
         closeScreen();
-        surface = target;
+        screens.prepareVirtual(target);
         try {
             ComponentName component = parseComponent(pkg);
             String user=targetUser(pkg);
@@ -290,38 +343,18 @@ public class ScreenService extends IScreen.Stub {
                     ?"Root 服务无法访问系统 Shell 组件，请切换 Shizuku 后重试"
                     :"控制服务无法访问系统 Shell 组件，请检查当前系统用户和服务授权");
             }
-            DisplayManager dm = shell.getSystemService(DisplayManager.class);
-            if(trace!=null)trace.append("\n  create.uid=").append(android.os.Process.myUid())
-                    .append(" context=").append(shell.getPackageName());
-            ScreenCompat.Result<VirtualDisplay> created = ScreenCompat.create(Build.VERSION.SDK_INT, (flags, matchRefresh) -> {
-                if(trace!=null)trace.append("\n  create flags=0x").append(Integer.toHexString(flags)).append(" matchHz=").append(matchRefresh);
-                try{
-                if (matchRefresh && Build.VERSION.SDK_INT >= 34) {
-                    android.view.Display physical = dm.getDisplay(android.view.Display.DEFAULT_DISPLAY);
-                    if (physical != null) {
-                        if(trace!=null)trace.append(" Hz=").append(physical.getMode().getRefreshRate());
-                        android.hardware.display.VirtualDisplayConfig config =
-                                new android.hardware.display.VirtualDisplayConfig.Builder("DeltaCollector", 1280, 720, 240)
-                                        .setSurface(surface).setFlags(flags)
-                                        .setRequestedRefreshRate(physical.getMode().getRefreshRate()).build();
-                        return dm.createVirtualDisplay(config);
-                    }
-                }
-                return dm.createVirtualDisplay("DeltaCollector", 1280, 720, 240, surface, flags);
-                }catch(RuntimeException e){
-                    if(trace!=null)trace.append(" rejected ").append(DebugStore.trace(e));
-                    throw e;
-                }
-            });
-            display = created.display;
+            display = screens.startVirtual(shell);
+            if(trace!=null)trace.append("\n  MaaFwApp display tier=").append(session.getFlagTier())
+                    .append(" flags=0x").append(Integer.toHexString(session.getRequested()));
             android.view.Display screen = display.getDisplay();
             if (screen == null || !screen.isValid() || screen.getDisplayId() <= 0)
                 throw new IllegalStateException("系统未返回有效的虚拟屏");
-            String id = String.valueOf(screen.getDisplayId());
-            String mode = session.start(shell, screen, created.mode);
+            int id=screen.getDisplayId();
+            String mode=ScreenCompat.mode(Build.VERSION.SDK_INT,session.getFlagTier(),
+                    screen.getFlags(),session.getGroupId());
             if(trace!=null)trace.append("\n  display id=").append(id).append(" mode=").append(mode)
                     .append(" actualFlags=0x").append(Integer.toHexString(screen.getFlags()))
-                    .append(" group=").append(session.groupId).append(" state=").append(screen.getState())
+                    .append(" group=").append(session.getGroupId()).append(" state=").append(screen.getState())
                     .append(" rotation=").append(screen.getRotation()).append(" size=").append(screen.getWidth())
                     .append("x").append(screen.getHeight()).append(" Hz=").append(screen.getRefreshRate());
             android.util.Log.i("DeltaControl", "虚拟屏 " + id + " · " + mode
@@ -330,10 +363,7 @@ public class ScreenService extends IScreen.Stub {
             android.util.Log.i("DeltaControl","display focus "+focus);
             if(trace!=null)trace.append("\n  display.primer=").append(focus);
             checkLaunch(token);
-            user=startGame(component,user,id,token);
-            checkLaunch(token);
-            activeComponent = component;activeUser=user;activeEntry=pkg;
-            selectedClone=(picker!=null && expectedCount>1) || !Pinky.user(pkg).isEmpty();
+            startGame(component,pkg,user,id,token,owner);
             if(trace!=null)trace.append("\n  launch.accepted");
             return ScreenCompat.SUCCESS + mode;
         } catch (Exception e) {
@@ -345,6 +375,30 @@ public class ScreenService extends IScreen.Stub {
             if(mismatch)return "创建虚拟屏失败，系统拒绝了控制进程的包名校验（UID "+android.os.Process.myUid()+"）。请尝试通过无线调试或电脑 ADB 启动 Shizuku，或选择原生屏。";
             return stage + " · " + e;
         }
+    }
+
+    @Override public long displayUse(long epoch,boolean running,boolean preview){
+        return session.updateUse(epoch,running,preview);
+    }
+
+    @Override public void virtualHostActive(long epoch,long untilElapsed){
+        if(ownClient())session.holdHostWhileInteractive(epoch,untilElapsed);
+    }
+
+    @Override public synchronized void wakeVirtualHost(long epoch){
+        if(!ownClient() || epoch<=0 || display==null || activeComponent==null
+                || !GuidePolicy.GAME.equals(activeComponent.getPackageName())
+                || epoch!=session.updateUse(0L,false,false))return;
+        long identity=android.os.Binder.clearCallingIdentity();
+        Object ticket=generation;
+        try{
+            Context shell=context.createPackageContext("com.android.shell",0);
+            android.os.PowerManager power=shell.getSystemService(android.os.PowerManager.class);
+            if(power==null || power.isInteractive())return;
+            ScreenPower.change(power,true,()->ticket!=generation,1200,0);
+        }catch(Exception ignored){
+            // Optional wake. Let the client check the actual state before the next capture.
+        }finally{android.os.Binder.restoreCallingIdentity(identity);}
     }
 
     // Diagnostic only. Neither capture nor dispatch invokes this method.
@@ -359,13 +413,12 @@ public class ScreenService extends IScreen.Stub {
         try {
             if (display == null) return "虚拟屏已关闭";
             if (Math.min(x,endX)<0 || Math.max(x,endX)>=1280 || Math.min(y,endY)<0 || Math.max(y,endY)>=720) return "坐标越界";
-            String id = Integer.toString(display.getDisplay().getDisplayId());
+            int id = display.getDisplay().getDisplayId();
+            if(id<=0)return "虚拟屏已关闭，手势未发送";
             if(activeComponent==null)return "游戏未启动";
             Object ticket=generation;
             checkLaunch(ticket);
-            if (ms == 0) command("/system/bin/input","-d",id,"tap",""+x,""+y);
-            else command("/system/bin/input","-d",id,"swipe",""+x,""+y,""+endX,""+endY,""+Math.min(2000,Math.max(1,ms)));
-            return "";
+            return input.send(id,x,y,endX,endY,ms,()->ticket==generation);
         } catch (Exception e) { return e.toString(); }
     }
 
@@ -382,78 +435,69 @@ public class ScreenService extends IScreen.Stub {
         String result=new GameProbe(pkg).sample(id);
         synchronized(this){
             if(current!=display)return "game.probe displayChanged";
-            return result+" displayState="+current.getDisplay().getState()+" surfaceValid="+(surface!=null && surface.isValid());
+            return result+" displayState="+current.getDisplay().getState()+" surfaceValid="+screens.surfaceValid();
         }
     }
 
     @Override public synchronized void closeScreen() {
+        launchOwner=null;activeEntry="";
+        activeComponent=null;activeUser="";selectedClone=false;
+        display=null;
         gameSound.clear();
         cancelForeground();foreground=null;
-        session.stop();
-        activeComponent = null;activeEntry="";activeUser="";
-        if (display != null) { display.release(); display = null; }
-        if (surface != null) { surface.release(); surface = null; }
+        screens.destroy();
     }
 
-    @Override public synchronized String closeScreenAndStopGame(String value) {
-        ComponentName component;
-        try {
-            component = parseComponent(value);
-        } catch (IllegalArgumentException e) {
-            return e.getMessage();
+    @Override public synchronized String closeScreenAndStopGame(String value,IBinder owner) {
+        if(!ownClient())throw new SecurityException("Controller required");
+        if(owner==null || launchOwner!=owner || !activeEntry.equals(value) || activeComponent==null)
+            return ActivityUtils.STALE;
+        launchOwner=null; // consume once, even if the remote result is lost
+        long identity=android.os.Binder.clearCallingIdentity();
+        String result;
+        try{
+            result=activeUser.isEmpty()
+                    ?ActivityUtils.stopPickerGame(activeComponent,GuidePolicy.GAME,ScreenService::runCommand)
+                    :ActivityUtils.stopApp(activeComponent,Integer.parseInt(activeUser),ScreenService::runCommand);
+        }catch(Exception e){
+            result="结束游戏失败，请检查服务权限和所选入口";
+        }finally{
+            android.os.Binder.restoreCallingIdentity(identity);
         }
+        try{closeScreen();}
+        catch(Exception e){return "关闭虚拟屏失败，请重新加载控制服务";}
+        return result;
+    }
 
-        String packageName = component.getPackageName();
-        if ("local.delta.collector".equals(packageName) || "com.android.shell".equals(packageName)) {
-            return "无效启动入口：请选择要结束的游戏";
-        }
-        if (activeComponent != null && !value.equals(activeEntry)) {
-            return "无效启动入口：当前虚拟屏的游戏与所选入口不一致";
-        }
-
-        try {
-            String user=activeComponent!=null?activeUser:
-                    GuidePolicy.GAME.equals(packageName) && Pinky.user(value).isEmpty()?"":targetUser(value);
-            if(user.isEmpty()){
-                // A system chooser can select a profile without providing its user ID.
-                command("/system/bin/am","force-stop",packageName);
-                return "";
-            }
-            String launchers = command("/system/bin/cmd", "package", "query-activities",
-                    "--components", "--user", user, "-a", "android.intent.action.MAIN",
-                    "-c", "android.intent.category.LAUNCHER", "-p", packageName);
-            boolean isLauncher = Arrays.stream(launchers.split("\\R"))
-                    .map(String::trim)
-                    .map(ComponentName::unflattenFromString)
-                    .anyMatch(component::equals);
-            if (!isLauncher) return "当前用户下找不到所选游戏的桌面入口";
-
-            command("/system/bin/am", "force-stop", "--user", user, packageName);
-            return "";
-        } catch (Exception e) {
-            return "结束游戏失败：" + e;
-        } finally {
-            try {
-                closeScreen();
-            } catch (Exception e) {
-                return "关闭虚拟屏失败：" + e;
-            }
-        }
+    // Manual button only, never the automatic continuation of a lost/expired session.
+    @Override public synchronized String stopSelectedGame(String value,boolean byPicker){
+        if(!ownClient())throw new SecurityException("Controller required");
+        if(launchOwner!=null || activeComponent!=null || display!=null || foreground!=null)
+            return ActivityUtils.STALE;
+        try{
+            ComponentName game=parseComponent(value);
+            String name=game.getPackageName();
+            if("local.delta.collector".equals(name) || "com.android.shell".equals(name))
+                return "无效启动入口：请选择要结束的游戏";
+            if(byPicker && (!GuidePolicy.GAME.equals(name) || value.contains("@")))
+                return "无效启动入口：请重新选择游戏";
+            String user=byPicker?"":targetUser(value);
+            long identity=android.os.Binder.clearCallingIdentity();
+            try{
+                return byPicker?ActivityUtils.stopPickerGame(game,GuidePolicy.GAME,ScreenService::runCommand)
+                        :ActivityUtils.stopApp(game,Integer.parseInt(user),ScreenService::runCommand);
+            }finally{android.os.Binder.restoreCallingIdentity(identity);}
+        }catch(Exception e){return "未能停止所选游戏，请检查授权和游戏入口";}
     }
 
     @Override public synchronized String wakeForPatrol(boolean dismiss) {
-        try {
+        if(!ownClient())return "唤醒服务不可用";
+        if(dismiss)return runUnlock(WakeSecret.NONE,new byte[0],0);
+        try{
+            Object ticket=generation;
             Context shell=context.createPackageContext("com.android.shell",0);
-            android.os.PowerManager power=shell.getSystemService(android.os.PowerManager.class);
-            if(!power.isInteractive())command("/system/bin/input","-d","0","keyevent","KEYCODE_WAKEUP");
-            if(!dismiss)return "";
-            android.app.KeyguardManager guard=shell.getSystemService(android.app.KeyguardManager.class);
-            if(guard==null)return "无法读取系统锁屏状态";
-            if(!guard.isKeyguardLocked())return "";
-            if(guard.isDeviceSecure() && guard.isDeviceLocked())return "请完成系统身份验证";
-            command("/system/bin/wm","dismiss-keyguard");
-            return "";
-        }catch(Exception error){return "系统未解除锁屏";}
+            return new UnlockSession(shell,()->ticket!=generation).wakeDisplay()?"":"未确认屏幕点亮";
+        }catch(Exception error){return "未确认屏幕点亮";}
     }
     @Override public synchronized boolean fillGameEditor(boolean primary,byte[] value){
         if(value==null)return false;
@@ -483,7 +527,8 @@ public class ScreenService extends IScreen.Stub {
     private int configureOwnHelpers(int requested,int uid){
         int user=uid/100000;
         HelperSetup.Command write=argv->helperCommand(argv)!=null;
-        int basic=(requested&HelperSetup.READ_ONLY)!=0?0:HelperSetup.apply(Build.VERSION.SDK_INT,user,requested,write);
+        int basic=HelperSetup.apply(Build.VERSION.SDK_INT,user,requested,write,
+                bit->HelperSetup.verify(context,user,bit,ScreenService::helperCommand));
         boolean mi=false;
         HelperSetup.VendorOps ops=null;
         if((requested&HelperSetup.VENDOR)!=0 && AutoStartTargets.xiaomi(Build.MANUFACTURER,Build.BRAND)){
@@ -494,51 +539,58 @@ public class ScreenService extends IScreen.Stub {
         }
         return basic|HelperSetup.background(user,mi,requested,ScreenService::helperCommand,write,ops);
     }
-    private static String helperCommand(String... args)throws Exception{
-        Process child=new ProcessBuilder(args).redirectErrorStream(true).start();
-        try{
-            if(!child.waitFor(2500,TimeUnit.MILLISECONDS) || child.exitValue()!=0)return null;
-            try(BufferedReader r=new BufferedReader(new InputStreamReader(child.getInputStream()))){
-                StringBuilder out=new StringBuilder();
-                for(String row;(row=r.readLine())!=null;){
-                    if(out.length()+row.length()>4096)return null;
-                    out.append(row).append('\n');
-                }
-                return out.toString();
-            }
-        }finally{
-            if(child.isAlive())child.destroyForcibly();
-            child.getInputStream().close();
-            child.getOutputStream().close();
-            child.getErrorStream().close();
-        }
+    private static String helperCommand(String... args){
+        BoundedCommand.Result r=BoundedCommand.run(args,2500,16*1024,null);
+        return r.success() && r.output.length()<=4096?r.output:null;
     }
     @Override public boolean sleepScreen(){
         if(!ownClient())return false;
         try{
-            command("/system/bin/input","-d","0","keyevent","KEYCODE_SLEEP");
-            return true;
+            android.os.PowerManager power=context.getSystemService(android.os.PowerManager.class);
+            return ScreenPower.accepted(ScreenPower.change(power,false,()->false,6000,0));
         }catch(Exception ignored){return false;}
     }
     @Override public void cancelUnlock(){ if(ownClient())cancelledUnlock=true; }
 
     @Override public synchronized String submitUnlock(int method,byte[] value){
-        if(!ownClient() || value==null)return "解锁服务不可用";
-        cancelledUnlock=false;
+        return runUnlock(method,value,0);
+    }
+    @Override public synchronized String testUnlock(int method,byte[] value,int delayMs){
+        return runUnlock(method,value,delayMs==15000?15000:500);
+    }
+    private UnlockSession prepareUnlock(Object ticket) throws Exception {
+        Context shell=context.createPackageContext("com.android.shell",0);
+        return new UnlockSession(shell,()->cancelledUnlock || ticket!=generation);
+    }
+    private String runUnlock(int method,byte[] value,int delay){
+        if(value==null)return "解锁服务不可用";
         try{
-            Context shell=context.createPackageContext("com.android.shell",0);
-            UnlockSession session=new UnlockSession(shell,()->cancelledUnlock);
-            if(!session.awaitScreen())return "屏幕未点亮";
-            if(!session.locked())return "";
-            if(method==WakeSecret.PIN){
-                command("/system/bin/wm","dismiss-keyguard");
-                session.enterPin(value);
-            }else if(method==WakeSecret.GESTURE){
-                String problem=GestureUnlock.replay(shell,value,()->cancelledUnlock);
-                if(!problem.isEmpty())return problem;
-            }else return "请重新选择解锁方式";
-            return session.awaitUnlocked()?"":"未确认解锁，请手动验证，已停止自动输入";
-        }catch(Exception | LinkageError ignored){return "系统未接受解锁操作，请手动验证";}
+            if(!ownClient())return "解锁服务不可用";
+            cancelledUnlock=false;
+            Object ticket=generation;
+            long identity=android.os.Binder.clearCallingIdentity();
+            try{
+                UnlockSession session;
+                try{
+                    session=prepareUnlock(ticket);
+                }catch(IllegalStateException cold){
+                    // Retry only service initialization. Never repeat a lock, wake or input.
+                    if(delay<=0 || cancelledUnlock || ticket!=generation ||
+                            Thread.currentThread().isInterrupted())throw cold;
+                    android.util.Log.i("DeltaWake","Retrying standalone test initialization");
+                    session=prepareUnlock(ticket);
+                }
+                return session.execute(method,value,delay);
+            }finally{android.os.Binder.restoreCallingIdentity(identity);}
+        }catch(Exception | LinkageError failure){
+            if(delay>0){
+                // No exception messages, stack arguments or user data.
+                StackTraceElement[] trace=failure.getStackTrace();
+                android.util.Log.w("DeltaWake",failure.getClass().getSimpleName()+
+                    (trace.length==0?"":" at "+trace[0].getClassName()+"."+trace[0].getMethodName()));
+            }
+            return "系统未接受解锁操作，请手动验证";
+        }
         finally{Arrays.fill(value,(byte)0);}
     }
     @Override public String startGestureRecord(){

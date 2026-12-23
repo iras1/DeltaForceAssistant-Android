@@ -11,6 +11,7 @@ final class VendorAppOps implements HelperSetup.VendorOps {
     private final Method check,set;
 
     VendorAppOps(int uid) throws Exception {
+        if(uid<android.os.Process.FIRST_APPLICATION_UID)throw new IllegalArgumentException("Expected app UID");
         this.uid=uid;
         IBinder binder=(IBinder)Class.forName("android.os.ServiceManager")
                 .getMethod("getService",String.class).invoke(null,"appops");

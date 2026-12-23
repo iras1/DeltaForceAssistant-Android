@@ -31,14 +31,7 @@ final class PickerSession extends IPicker.Stub implements AutoCloseable {
         started=true;
         long token=Binder.clearCallingIdentity();
         try{
-            Intent intent=app.getPackageManager().getLaunchIntentForPackage(GuidePolicy.GAME);
-            if(intent==null||intent.getComponent()==null||
-                    !GuidePolicy.GAME.equals(intent.getComponent().getPackageName()))return false;
-            if(id!=0&&!app.getSystemService(ActivityManager.class).isActivityStartAllowedOnDisplay(app,id,intent))return false;
-            Context caller=id==0?app:app.getApplicationContext();
-            caller.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
-            return true;
+            return com.aliothmoon.maafw.remote.internal.ActivityUtils.startApp(app,GuidePolicy.GAME,id);
         }catch(RuntimeException e){return false;}
         finally{Binder.restoreCallingIdentity(token);}
     }

@@ -1,0 +1,113 @@
+package local.delta.collector;
+
+import java.awt.*;
+import java.awt.image.BufferedImage;
+import java.io.*;
+import java.util.*;
+
+// Host-only adapter. Supply the same keys and model as the APK.
+class Context {
+    Context getAssets(){return this;}
+    InputStream open(String name)throws Exception{return new FileInputStream(System.getProperty("assets")+"/"+name);}
+}
+class Bitmap {
+    final BufferedImage img;
+    Bitmap(int w,int h){img=new BufferedImage(w,h,BufferedImage.TYPE_INT_RGB);}
+    Bitmap(BufferedImage src){img=src;}
+    int getWidth(){return img.getWidth();}
+    int getHeight(){return img.getHeight();}
+    void getPixels(int[] p,int off,int stride,int x,int y,int w,int h){img.getRGB(x,y,w,h,p,off,stride);}
+    static Bitmap createBitmap(Bitmap b,int x,int y,int w,int h){return new Bitmap(b.img.getSubimage(x,y,w,h));}
+    static Bitmap createScaledBitmap(Bitmap b,int w,int h,boolean filter){
+        Bitmap out=new Bitmap(w,h);
+        Graphics2D g=out.img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION,RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.drawImage(b.img,0,0,w,h,null);g.dispose();return out;
+    }
+    enum Config{ARGB_8888}
+    static Bitmap createBitmap(int[] colors,int w,int h,Config config){
+        Bitmap b=new Bitmap(w,h);
+        b.img.setRGB(0,0,w,h,colors,0,w);
+        return b;
+    }
+    void recycle(){}
+    Bitmap text(String label,int x,int y,int size){
+        Graphics2D g=img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setFont(new Font("Microsoft YaHei",Font.PLAIN,size));
+        if(g.getFont().canDisplayUpTo(label)!=-1)throw new AssertionError("Chinese font required");
+        g.setColor(Color.WHITE);
+        g.drawString(label,x-g.getFontMetrics().stringWidth(label)/2,y+size/3);
+        g.dispose();return this;
+    }
+}
+public final class VisualPickerChecks {
+    static final String GAME="三角洲行动";
+    static int checks;
+    static void check(boolean ok){if(!ok)throw new AssertionError("picker case "+(checks+1));checks++;}
+    static VisualPicker.Line entry(int x,int y){
+        VisualPicker.Line l=new VisualPicker.Line(x,y,120,30);
+        l.label=GAME;return l;
+    }
+    static VisualPicker.Match layout(VisualPicker.Line... lines){
+        return VisualPicker.arrange(new ArrayList<>(Arrays.asList(lines)));
+    }
+    static void image(LineReader r,String id,Bitmap b,int... xy)throws Exception{
+        VisualPicker.Match m=VisualPicker.find(b,r);
+        int n=m==null?0:m.count();
+        System.out.println(id+" candidates="+VisualPicker.lines(b).size()+" recognized="+n+" expected="+(xy.length/2));
+        if(n*2!=xy.length){
+            for(VisualPicker.Line c:VisualPicker.lines(b))System.out.println(c.x+" "+c.y+" "+c.read(b,r));
+        }
+        check(n*2==xy.length);
+        for(int i=0;i<n;i++){
+            VisualPicker.Line l=m.select(n,i+1);
+            check(m.hash()!=0 && Math.abs(l.x-xy[2*i])<=10 && Math.abs(l.y-xy[2*i+1])<=10);
+        }
+    }
+    public static void main(String[] args)throws Exception{
+        VisualPicker.Line a=entry(480,350),b=entry(770,342),c=entry(480,510),d=entry(770,520);
+        VisualPicker.Match row=layout(b,a),col=layout(c,a),grid=layout(d,c,b,a);
+        check(row!=null && row.select(2,1)==a && row.select(2,2)==b && row.hash()!=0);
+        check(col!=null && col.select(2,2)==c && row.hash()!=col.hash());
+        check(grid!=null && grid.count()==4 && grid.select(4,3)==c && grid.select(4,4)==d);
+        check(row.hash()==layout(entry(490,358),entry(780,356)).hash());
+        check(layout(a,d)==null && layout(a,entry(480,690))==null);
+        check(layout(a,entry(490,354))==null && layout(a,entry(1110,350))==null);
+        check(layout(a,b,entry(105,60)).count()==2);
+        check(layout(a,b,entry(95,40),entry(370,40))==null);
+        check(layout(a,b,entry(670,520),entry(940,520))==null);
+        check(row.select(3,1)==null && row.select(2,3)==null);
+        b.label=GAME+"分身";
+        check(layout(a,b).hash()==ChoiceGuard.hash(Arrays.asList(GAME,b.label)));
+        if(args.length>0)try(LineReader r=new LineReader(new Context())){
+            for(String title:new String[]{"","请选择","选择","分身","打开方式"}){
+                Bitmap f=new Bitmap(1280,720).text(GAME,490,368,24).text(GAME,790,368,24);
+                if(!title.isEmpty())f.text(title,640,230,25);
+                image(r,"center "+title,f,490,368,790,368);
+            }
+            Bitmap pale=new Bitmap(1280,720).text(GAME,490,372,24).text(GAME,790,372,24);
+            for(int y=0;y<pale.getHeight();y++)for(int x=0;x<pale.getWidth();x++){
+                int v=240-((pale.img.getRGB(x,y)&255)*130/255);
+                pale.img.setRGB(x,y,v*0x10101);
+            }
+            image(r,"light",pale,490,372,790,372);
+            image(r,"tagged",new Bitmap(1280,720).text(GAME,456,360,22).text(GAME+"分身",806,360,22),456,360,806,360);
+            image(r,"landscape",new Bitmap(2400,1080).text(GAME,960,555,36).text(GAME,1450,550,36),960,555,1450,550);
+            image(r,"conflict",new Bitmap(1280,720).text(GAME,200,90,24).text(GAME,470,90,24)
+                    .text(GAME,800,620,24).text(GAME,1100,620,24));
+            image(r,"bottom",new Bitmap(1280,720).text(GAME,490,638,24).text(GAME,790,644,24),490,638,790,644);
+            image(r,"portrait",new Bitmap(1080,2400).text(GAME,540,1090,36).text(GAME,548,1280,36),540,1090,548,1280);
+            image(r,"grid",new Bitmap(1280,720).text(GAME,490,300,24).text(GAME,790,300,24)
+                    .text(GAME,490,468,24).text(GAME,790,468,24),490,300,790,300,490,468,790,468);
+            image(r,"scattered",new Bitmap(1280,720).text(GAME,135,64,24).text(GAME,830,470,24));
+            image(r,"background",new Bitmap(1280,720).text(GAME,135,64,24).text(GAME,490,368,24).text(GAME,790,368,24),490,368,790,368);
+            image(r,"single",new Bitmap(1280,720).text(GAME,490,368,24).text("三角洲行动助手",790,368,24));
+            Bitmap dense=new Bitmap(1280,720).text(GAME,490,368,24).text(GAME,790,368,24);
+            for(int y=30;y<=230;y+=32)for(int x=65;x<1260;x+=120)dense.text("其他文字",x,y,18);
+            check(VisualPicker.lines(dense).size()>64);
+            image(r,"dense",dense,490,368,790,368);
+        }
+        System.out.println("PASS "+checks+" visual picker assertions");
+    }
+}

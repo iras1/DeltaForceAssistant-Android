@@ -1,3 +1,5 @@
+// Local Delta Assistant EGL adapter, 2026-12-21. Maa VirtualFrameCapture owns
+// callback dispatch, frames, previews and teardown. Keep our shaders and probes.
 package local.delta.collector;
 
 import android.graphics.Bitmap;
@@ -9,23 +11,19 @@ import android.opengl.EGLDisplay;
 import android.opengl.EGLSurface;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
-import android.os.Handler;
-import android.os.HandlerThread;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Surface;
+import com.aliothmoon.maafw.remote.internal.VirtualFrameCapture;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.FutureTask;
+import java.util.concurrent.CompletableFuture;
 
-/** Owns the game surface independently of the activity's visible preview. */
-final class GameFrames implements AutoCloseable {
+/** EGL renderer and game-specific startup checks for the Maa display session. */
+final class GameFrames implements AutoCloseable, VirtualFrameCapture.Renderer {
     private static final String TAG = "GameFrames";
-    private static final long SNAPSHOT_MAX_AGE_MS = 10_000;
     private static final String VERTEX_SHADER =
             "attribute vec2 position;\n"
             + "uniform mat4 sourceTransform;\n"
@@ -44,10 +42,7 @@ final class GameFrames implements AutoCloseable {
             + "varying SAMPLE_PRECISION vec2 sampleAt;\n"
             + "void main() { gl_FragColor = texture2D(source, sampleAt); }\n";
 
-    private final HandlerThread thread = new HandlerThread("DeltaGameFrames");
-    private final Handler handler;
-    private final Surface gameSurface;
-    private boolean closed;
+    private final VirtualFrameCapture capture;
 
     // The remaining state is accessed only on the renderer thread.
     private EGLDisplay display = EGL14.EGL_NO_DISPLAY;
@@ -56,8 +51,6 @@ final class GameFrames implements AutoCloseable {
     private EGLSurface preview = EGL14.EGL_NO_SURFACE;
     private EGLSurface active = EGL14.EGL_NO_SURFACE;
     private EGLConfig config;
-    private SurfaceTexture source;
-    private SurfaceTexture previewTarget;
     private int texture;
     private int program;
     private int positionLocation;
@@ -68,23 +61,19 @@ final class GameFrames implements AutoCloseable {
     private final FloatBuffer vertices = ByteBuffer.allocateDirect(8 * Float.BYTES)
             .order(ByteOrder.nativeOrder()).asFloatBuffer();
     private ByteBuffer pixels;
-    private Bitmap latest;
-    private volatile long frame,swaps;
     private long lastStats,lastError;
     private volatile int previewWidth,previewHeight;
-    private long readFrame;
-    private volatile long received;
 
     String diagnosticState(){
-        long time=received;
-        return "frames="+frame+" ageMs="+(time==0?-1:SystemClock.elapsedRealtime()-time)
-                +" swaps="+swaps+" preview="+previewWidth+"x"+previewHeight;
+        long time=capture.getReceived();
+        return "frames="+capture.getFrame()+" ageMs="+(time==0?-1:SystemClock.elapsedRealtime()-time)
+                +" swaps="+capture.getSwaps()+" preview="+previewWidth+"x"+previewHeight;
     }
 
     // Only brightness statistics leave this thread.
-    private void sample(){
+    private void sample(long received){
         lastStats=received;
-        Bitmap image=readCurrent();
+        Bitmap image=capture.borrowCurrentFrame();
         if(image==null){Diagnostics.event("frame.read.failed");return;}
         int sum=0,max=0,dark=0,count=0;
         for(int y=20;y<image.getHeight();y+=40)for(int x=20;x<image.getWidth();x+=40){
@@ -98,105 +87,32 @@ final class GameFrames implements AutoCloseable {
 
     GameFrames() {
         vertices.put(new float[]{-1, -1, 1, -1, -1, 1, 1, 1}).rewind();
-        thread.start();
-        handler = new Handler(thread.getLooper());
-        try {
-            gameSurface = call(() -> {
-                try {
-                    return init();
-                } catch (RuntimeException | Error failure) {
-                    releaseRenderer();
-                    throw failure;
-                }
-            });
-        } catch (RuntimeException | Error failure) {
-            thread.quit();
-            throw failure;
-        }
+        capture = new VirtualFrameCapture(this,Main.W,Main.H);
     }
 
-    Surface surface() {
-        return gameSurface;
-    }
+    Surface surface() { return capture.getSurface(); }
 
     void setPreview(SurfaceTexture target) {
         if(Diagnostics.enabled())Diagnostics.event("preview.attach="+(target!=null));
-        if (closed) return;
-        call(() -> {
-            if (target == previewTarget) return null;
-            detachPreview();
-            if (target == null) return null;
-            try {
-                preview = EGL14.eglCreateWindowSurface(display, config, target,
-                        new int[]{EGL14.EGL_NONE}, 0);
-                require(!preview.equals(EGL14.EGL_NO_SURFACE), "Create preview surface");
-                makeCurrent(preview);
-                // The UI can consume preview buffers at its own pace.
-                EGL14.eglSwapInterval(display, 0);
-                previewTarget = target;
-                if (frame != 0) renderPreview();
-            } catch (RuntimeException failure) {
-                Log.w(TAG, "Could not attach the game preview", failure);
-            if(Diagnostics.enabled() && (lastError==0||SystemClock.elapsedRealtime()-lastError>2000)){
-                lastError=SystemClock.elapsedRealtime();Diagnostics.error("Could not attach the game preview",failure);
-            }
-                detachPreview();
-            }
-            return null;
-        });
+        capture.setPreview(target);
     }
 
-    /** Returns a separate bitmap owned by the caller. */
-    // Only the newly created display during a picker launch may use a static image.
-    // No relaxation of snapshot freshness for gameplay or transactions.
-    Bitmap pickerSnapshot(){
-        if(closed)return null;
-        return call(()->{
-            if(frame==0 || SystemClock.elapsedRealtime()-received>10000)return null;
-            Bitmap b=readCurrent();
-            return b==null?null:b.copy(Bitmap.Config.ARGB_8888,false);
-        });
-    }
-    Bitmap snapshot() {return snapshot(null);}
-    Bitmap snapshot(long[] stamp) {
-        if (closed) return null;
-        return call(() -> copyOnRenderer(stamp));
-    }
-    private Bitmap copyOnRenderer(long[] stamp){
-        if(frame==0 || SystemClock.elapsedRealtime()-received>SNAPSHOT_MAX_AGE_MS)return null;
-        Bitmap image=readCurrent();
-        if(stamp!=null){stamp[0]=frame;stamp[1]=received;}
-        return image==null?null:image.copy(Bitmap.Config.ARGB_8888,false);
-    }
-    // Queue the read before a disconnect tears down EGL. Never wait for the GPU on the UI thread.
-    java.util.concurrent.CompletableFuture<Bitmap> incidentFrame(){
-        java.util.concurrent.CompletableFuture<Bitmap> result=new java.util.concurrent.CompletableFuture<>();
-        if(closed || !handler.post(()->{
-            if(result.isDone())return;
-            try{
-                Bitmap b=copyOnRenderer(null);
-                if(!result.complete(b) && b!=null)b.recycle();
-            }catch(RuntimeException unavailable){result.complete(null);}
-        }))result.complete(null);
-        return result;
+    @Override public void attachPreview(SurfaceTexture target) {
+        preview = EGL14.eglCreateWindowSurface(display, config, target,
+                new int[]{EGL14.EGL_NONE}, 0);
+        require(!preview.equals(EGL14.EGL_NO_SURFACE), "Create preview surface");
+        makeCurrent(preview);
+        // The UI can consume preview buffers at its own pace.
+        EGL14.eglSwapInterval(display, 0);
     }
 
-    @Override
-    public void close() {
-        if (closed) return;
-        closed = true;
-        try {
-            call(() -> {
-                gameSurface.release();
-                releaseRenderer();
-                return null;
-            });
-        } finally {
-            thread.quit();
-        }
-    }
+    Bitmap pickerSnapshot(){return capture.snapshot(null);}
+    Bitmap snapshot(){return capture.snapshot(null);}
+    Bitmap snapshot(long[] stamp){return capture.snapshot(stamp);}
+    CompletableFuture<Bitmap> incidentFrame(){return capture.incidentFrame();}
+    @Override public void close(){capture.close();}
 
-    private Surface init() {
+    @Override public SurfaceTexture init() {
         display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
         require(!display.equals(EGL14.EGL_NO_DISPLAY), "Get EGL display");
         int[] version = new int[2];
@@ -234,12 +150,9 @@ final class GameFrames implements AutoCloseable {
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,
                 GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
         createProgram();
-        source = new SurfaceTexture(texture);
-        source.setDefaultBufferSize(Main.W, Main.H);
-        source.setOnFrameAvailableListener(this::onFrame, handler);
         if(Diagnostics.enabled())Diagnostics.event("renderer.init gl="+GLES20.glGetString(GLES20.GL_VERSION)
                 +" renderer="+GLES20.glGetString(GLES20.GL_RENDERER));
-        return new Surface(source);
+        return new SurfaceTexture(texture);
     }
 
     private volatile boolean opening,hasPicture;
@@ -247,10 +160,10 @@ final class GameFrames implements AutoCloseable {
     void startProbe(){hasPicture=false;firstPicture=0;opening=true;}
     void stopProbe(){opening=false;}
     boolean hasPicture(){return hasPicture;}
-    private void probePicture(){
+    private void probePicture(long received){
         if(!opening || received-lastProbe<500)return;
         lastProbe=received;
-        Bitmap b=readCurrent();
+        Bitmap b=capture.borrowCurrentFrame();
         if(b==null)return;
         if(!picture(b))firstPicture=0;
         else if(firstPicture==0 || received-firstPicture>2500)firstPicture=received;
@@ -265,83 +178,59 @@ final class GameFrames implements AutoCloseable {
         }
         return VirtualStart.content(visible,total);
     }
-    private void onFrame(SurfaceTexture sender) {
-        if (source != sender) return;
-        try {
-            if (active.equals(EGL14.EGL_NO_SURFACE)) makeCurrent(offscreen);
-            sender.updateTexImage();
-            sender.getTransformMatrix(transform);
-            frame++;
-            received = SystemClock.elapsedRealtime();
-        } catch (RuntimeException failure) {
-            Log.w(TAG, "Could not acquire game frame", failure);
-            if(Diagnostics.enabled() && (lastError==0||SystemClock.elapsedRealtime()-lastError>2000)){
-                lastError=SystemClock.elapsedRealtime();Diagnostics.error("Could not acquire game frame",failure);
-            }
-            return;
-        }
-        if(opening)try{probePicture();}catch(RuntimeException unavailable){firstPicture=0;}
+    @Override public void acquire(SurfaceTexture sender) {
+        if (active.equals(EGL14.EGL_NO_SURFACE)) makeCurrent(offscreen);
+        sender.updateTexImage();
+        sender.getTransformMatrix(transform);
+    }
+
+    @Override public void onFrame(long received) {
+        if(opening)try{probePicture(received);}catch(RuntimeException unavailable){firstPicture=0;}
         if(Diagnostics.enabled() && (lastStats==0 || received-lastStats>=5000)){
-            try{sample();}catch(RuntimeException error){Diagnostics.error("frame.sample",error);}
-        }
-        if (preview.equals(EGL14.EGL_NO_SURFACE)) return;
-        try {
-            renderPreview();
-        } catch (RuntimeException failure) {
-            Log.w(TAG, "Preview surface became unavailable", failure);
-            if(Diagnostics.enabled() && (lastError==0||SystemClock.elapsedRealtime()-lastError>2000)){
-                lastError=SystemClock.elapsedRealtime();Diagnostics.error("Preview surface became unavailable",failure);
-            }
-            detachPreview();
+            try{sample(received);}catch(RuntimeException error){Diagnostics.error("frame.sample",error);}
         }
     }
 
-    private void renderPreview() {
+    @Override public void report(String message,RuntimeException failure) {
+        Log.w(TAG,message,failure);
+        if(Diagnostics.enabled() && (lastError==0||SystemClock.elapsedRealtime()-lastError>2000)){
+            lastError=SystemClock.elapsedRealtime();
+            Diagnostics.error(message,failure);
+        }
+    }
+
+    @Override public boolean renderPreview() {
         makeCurrent(preview);
         require(EGL14.eglQuerySurface(display, preview, EGL14.EGL_WIDTH, size, 0),
                 "Get preview width");
         int width = size[0];
         require(EGL14.eglQuerySurface(display, preview, EGL14.EGL_HEIGHT, size, 0),
                 "Get preview height");
-        if (width < 1 || size[0] < 1) return;
+        if (width < 1 || size[0] < 1) return false;
         previewWidth=width;previewHeight=size[0];
         render(width, size[0], false);
         require(EGL14.eglSwapBuffers(display, preview), "Present preview");
-        swaps++;
+        return true;
     }
 
-    private Bitmap readCurrent() {
-        if (frame == 0 || frame == readFrame) return latest;
-        try {
-            makeCurrent(offscreen);
-            // glReadPixels starts at the bottom while Android bitmaps start at the top.
-            render(Main.W, Main.H, true);
-            if (pixels == null) {
-                pixels = ByteBuffer.allocateDirect(Main.W * Main.H * 4)
-                        .order(ByteOrder.nativeOrder());
-            }
-            pixels.rewind();
-            GLES20.glReadPixels(0, 0, Main.W, Main.H,
-                    GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels);
-            int error = GLES20.glGetError();
-            if (error != GLES20.GL_NO_ERROR) {
-                throw new IllegalStateException("Read game pixels failed: 0x"
-                        + Integer.toHexString(error));
-            }
-            pixels.rewind();
-            if (latest == null) {
-                latest = Bitmap.createBitmap(Main.W, Main.H, Bitmap.Config.ARGB_8888);
-            }
-            latest.copyPixelsFromBuffer(pixels);
-            readFrame = frame;
-            return latest;
-        } catch (RuntimeException failure) {
-            Log.w(TAG, "Could not read the game frame", failure);
-            if(Diagnostics.enabled() && (lastError==0||SystemClock.elapsedRealtime()-lastError>2000)){
-                lastError=SystemClock.elapsedRealtime();Diagnostics.error("Could not read the game frame",failure);
-            }
-            return null;
+    @Override public void readPixels(Bitmap output) {
+        makeCurrent(offscreen);
+        // glReadPixels starts at the bottom while Android bitmaps start at the top.
+        render(Main.W, Main.H, true);
+        if (pixels == null) {
+            pixels = ByteBuffer.allocateDirect(Main.W * Main.H * 4)
+                    .order(ByteOrder.nativeOrder());
         }
+        pixels.rewind();
+        GLES20.glReadPixels(0, 0, Main.W, Main.H,
+                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels);
+        int error = GLES20.glGetError();
+        if (error != GLES20.GL_NO_ERROR) {
+            throw new IllegalStateException("Read game pixels failed: 0x"
+                    + Integer.toHexString(error));
+        }
+        pixels.rewind();
+        output.copyPixelsFromBuffer(pixels);
     }
 
     private void render(int width, int height, boolean flip) {
@@ -399,17 +288,14 @@ final class GameFrames implements AutoCloseable {
         active = surface;
     }
 
-    private void detachPreview() {
-        previewTarget = null;
+    @Override public void detachPreview() {
+        previewWidth=previewHeight=0;
         if (preview.equals(EGL14.EGL_NO_SURFACE)) return;
         if (preview.equals(active)) {
             try {
                 makeCurrent(offscreen);
             } catch (RuntimeException failure) {
-                Log.w(TAG, "Could not restore capture surface", failure);
-            if(Diagnostics.enabled() && (lastError==0||SystemClock.elapsedRealtime()-lastError>2000)){
-                lastError=SystemClock.elapsedRealtime();Diagnostics.error("Could not restore capture surface",failure);
-            }
+                report("Could not restore capture surface",failure);
                 EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE,
                         EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT);
                 active = EGL14.EGL_NO_SURFACE;
@@ -419,14 +305,7 @@ final class GameFrames implements AutoCloseable {
         preview = EGL14.EGL_NO_SURFACE;
     }
 
-    private void releaseRenderer() {
-        if (source != null) {
-            source.setOnFrameAvailableListener(null);
-            source.release();
-            source = null;
-        }
-        if (latest != null) latest.recycle();
-        latest = null;
+    @Override public void releaseRenderer() {
         pixels = null;
         if (display.equals(EGL14.EGL_NO_DISPLAY)) return;
         EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE,
@@ -443,28 +322,6 @@ final class GameFrames implements AutoCloseable {
             String code=Integer.toHexString(EGL14.eglGetError());
             if(Diagnostics.enabled())Diagnostics.event("ERROR egl "+operation+" code=0x"+code);
             throw new IllegalStateException(operation+" failed: 0x"+code);
-        }
-    }
-
-    private <T> T call(Callable<T> action) {
-        FutureTask<T> task = new FutureTask<>(action);
-        if (!handler.post(task)) throw new IllegalStateException("Game renderer has stopped");
-        boolean interrupted = false;
-        try {
-            while (true) {
-                try {
-                    return task.get();
-                } catch (InterruptedException ignored) {
-                    interrupted = true;
-                } catch (ExecutionException failure) {
-                    Throwable cause = failure.getCause();
-                    if (cause instanceof RuntimeException) throw (RuntimeException) cause;
-                    if (cause instanceof Error) throw (Error) cause;
-                    throw new IllegalStateException(cause);
-                }
-            }
-        } finally {
-            if (interrupted) Thread.currentThread().interrupt();
         }
     }
 }

@@ -22,11 +22,8 @@ final class PinkyChecks {
         check(entries.get(0).equals("com.example.game/com.example.game.Splash@128"));
         check(Pinky.user(entries.get(1)).equals("999"));
         check(Pinky.user("com.example.game/.Splash").isEmpty());
-        for(String d:new String[]{"0","12"}){
-            String e=entries.get(1);
-            String cmd=String.join(" ",Pinky.start(Pinky.user(e),d,Pinky.component(e)));
-            check(cmd.contains("--user 999 --display "+d+" ") && cmd.endsWith("-f 0x10200000 -n com.example.game/com.example.Launch"));
-        }
+        check(Pinky.component(entries.get(1)).equals("com.example.game/com.example.Launch"));
+        check(!Pinky.component(entries.get(0)).contains("@"));
         check(Pinky.users("UserInfo{152:OEM:10} running","").contains(152));
         check(Pinky.users("UserInfo{152:OEM:10} running","Profile Owner (User 152)").isEmpty());
         System.out.println(n+" Pinky checks passed");

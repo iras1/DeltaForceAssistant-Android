@@ -30,7 +30,7 @@ final class StationStatus {
         return false;
     }
     private static boolean needsReview(String state){
-        return state.contains("待复查") || state.contains("待领取") || state.contains("列表中未识别到配方");
+        return state.contains("仓库空间不足") || state.contains("未找到该配方") || state.contains("待复查") || state.contains("待领取") || state.contains("列表中未识别到配方");
     }
     static boolean hasReview(SharedPreferences p,int count){
         for(int i=0;i<count;i++)if(needsReview(p.getString("state"+i,"")))return true;

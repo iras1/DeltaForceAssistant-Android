@@ -1,8 +1,8 @@
-package local.delta.collector;
+package com.aliothmoon.maafw.privileged;
 
 import java.util.concurrent.*;
 import static java.util.concurrent.TimeUnit.SECONDS;
-import static local.delta.collector.ServerLease.Result.*;
+import static com.aliothmoon.maafw.privileged.ServerLease.Result.*;
 
 public final class ServerLeaseTest {
     static final class Peer {

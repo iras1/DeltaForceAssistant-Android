@@ -7,13 +7,16 @@ final class VirtualStart {
     static final String BLACK="检测到《三角洲行动》游戏黑屏，请在界面底部‘更多选项’中选择‘关闭虚拟屏并停止游戏’后重新启动任务。";
     static final long WAIT=15000;
     static final int WAITING=0,READY=1,WARN=2,RECHECK=3,FAILED=4;
-    private long deadline;
+    private long deadline,limit=-1;
     private int retries;
-    void opened(long now){deadline=now+WAIT;}
+    void opened(long now){
+        if(limit<0)limit=now+120000;
+        deadline=Math.min(now+WAIT,limit);
+    }
     int inspect(long now,boolean picture){
         if(picture)return READY;
-        if(now<deadline)return WAITING;
-        if(retries>=RETRIES)return FAILED;
+        if(now>=limit)return FAILED;
+        if(now<deadline || retries>=RETRIES)return WAITING;
         deadline=now+WAIT;
         return ++retries==1?WARN:RECHECK;
     }

@@ -29,6 +29,16 @@ final class LoginTiming {
         boolean collectOnly=!online && (recipe.isEmpty() || recipe.equals("不进行制造"));
         return !collectOnly || (!state.equals("空闲") && !state.equals("已领取"));
     }
+    static final long RETRY_MS=30L*60_000;
+    // Past-due stations may still be waiting to be claimed. They cannot create a tight loop.
+    static long retryDelay(long now,long[] ends,int seconds,boolean late){
+        long best=RETRY_MS;
+        for(long end:ends){
+            if(end<=now)continue;
+            best=Math.min(best,delay(end-now,seconds,late));
+        }
+        return best;
+    }
     static boolean canClose(int seconds,long untilNext){
         return untilNext==Long.MAX_VALUE || untilNext>seconds*1000L+3000L;
     }

@@ -78,18 +78,33 @@ final class HomePermissions {
         result=desk.label(details,"",12,desk.accent);
         showResult();
         desk.gap(details,5);
-        String backgroundHint="清理后台也能按时上号的核心权限";
-        autoState=setting(details,"后台自启动",backgroundHint+"。请务必手动确认是否开启。",this::autoStart);
-        if(AutoStartTargets.popupSettings(Build.MANUFACTURER,Build.BRAND))
-            popupState=setting(details,"后台弹出界面",backgroundHint,this::backgroundWindow);
+        hint(details,ScheduleHints.recovery(hasPopupSettings()));
+        autoState=setting(details,"后台自启动","助手被清理后，允许系统到时重新启动它。请在系统设置中确认。",this::autoStart);
+        if(hasPopupSettings())
+            popupState=setting(details,"后台弹出界面","允许助手从后台打开任务台。部分手机还需同时开启悬浮窗。",this::backgroundWindow);
         updateExtra();
-        overlay = setting(details, "悬浮窗","在部分使用情况提供悬浮窗口",
+        overlay = setting(details, "悬浮窗","用于显示原生屏停止按钮。部分手机也会检查此权限，决定能否从后台打开任务台。",
                 () -> openSettings(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri())));
         battery = setting(details, "电池优化豁免","减少系统省电限制，降低助手在后台等待时被中断的可能。", this::showBatterySettings);
-        notifications = setting(details, "本机通知","显示任务进度，方便从通知栏停止任务。", this::showNotificationSettings);
-        alarms=setting(details,"精确闹钟","让定时任务尽量准时唤醒手机，未开启时可能延迟。",
+        notifications = setting(details, "本机通知","可查看进度、停止任务。到点未自动上号时，点待处理通知继续。", this::showNotificationSettings);
+        alarms=setting(details,"精确闹钟","用于定时和无人值守任务。使用普通闹钟时，上线时间可能推迟。",
                 Build.VERSION.SDK_INT<31?null:()->openSettings(new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,packageUri())));
         refresh();
+    }
+
+    boolean hasPopupSettings(){
+        return AutoStartTargets.popupSettings(Build.MANUFACTURER,Build.BRAND);
+    }
+    String scheduleAdvice(ScheduleHints hints,boolean normal){
+        boolean overlay=false,notifications=false;
+        try{overlay=!Settings.canDrawOverlays(app);}
+        catch(RuntimeException unavailable){Diagnostics.event("setup.overlay.unknown");}
+        try{notifications=!app.getSystemService(NotificationManager.class).areNotificationsEnabled();}
+        catch(RuntimeException unavailable){Diagnostics.event("setup.notifications.unknown");}
+        boolean current=MI && !configuring && checked!=null && app.service==checked;
+        return hints.reminder(overlay,
+                ScheduleHints.missing(current,verified,HelperSetup.POPUP),
+                ScheduleHints.missing(current,verified,HelperSetup.AUTO),notifications,normal);
     }
 
     void onAuthorization(boolean authorized){

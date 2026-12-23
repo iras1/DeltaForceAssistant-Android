@@ -11,7 +11,9 @@ public final class StartupChecks {
         watch.opened(17600);
         check(watch.inspect(32600,false)==VirtualStart.RECHECK);
         check(watch.inspect(47600,false)==VirtualStart.RECHECK);
-        check(watch.inspect(62600,false)==VirtualStart.FAILED);
+        check(watch.inspect(62600,false)==VirtualStart.WAITING);
+        check(watch.inspect(120499,false)==VirtualStart.WAITING);
+        check(watch.inspect(120500,false)==VirtualStart.FAILED);
         check(watch.retries()==3);
         for(int good=0;good<60;good++){
             int warnings=0;

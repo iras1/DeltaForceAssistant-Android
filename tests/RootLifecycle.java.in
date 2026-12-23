@@ -1,125 +1,208 @@
-package local.delta.collector;
+// The production Main callback, RemoteServiceManager and Android adapter run with a
+// deterministic UI queue. Only the Android/SDK edges and worker process are doubles.
+package com.aliothmoon.maafw.privileged;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.util.concurrent.Executor;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.BooleanSupplier;
+import static com.aliothmoon.maafw.privileged.RemoteServiceManager.*;
 
-// The host script inserts the actual production callback and wait handlers.
-// No Android service, privileged command or device is used by these doubles.
-class Main {
+class Context {
+    Context getApplicationContext(){return this;}
+    Executor getMainExecutor(){return Runnable::run;}
+}
+
+class Main extends Context {
     static int checks;
     static void check(boolean ok){if(!ok)throw new AssertionError("case "+(checks+1));checks++;}
     static class Diagnostics {
-        static void event(String m){}
-        static void step(String tag,String m){}
+        static boolean enabled(){return true;}
+        static void event(String m){} static void step(String tag,String m){}
+        static void connected(IScreen s,boolean root){} static void disconnected(IScreen s){}
     }
-    interface IBinder {}
-    static class Shell {
-        static final Executor EXECUTOR=Runnable::run;
-        boolean alive=true,root=true;
-        int closes;
-        boolean isAlive(){return alive;}
-        boolean isRoot(){return root;}
-        void close()throws IOException{closes++;alive=false;}
+    static class SystemClock {static long elapsedRealtime(){return 100;}}
+    static class Looper {
+        static final Looper UI=new Looper();
+        static Looper myLooper(){return UI;} static Looper getMainLooper(){return UI;}
     }
-    static class CompatLink {
-        interface Listener{void ready(IBinder b);void lost(String reason);}
-        Listener listener;
-        static CompatLink root(Main app,Listener listener){
-            CompatLink link=new CompatLink();link.listener=listener;app.host=link;return link;
+    static class Handler {
+        boolean accept=true;
+        Runnable timeout;
+        long wait;
+        Handler(Looper unused){} Looper getLooper(){return Looper.UI;}
+        boolean post(Runnable task){task.run();return true;}
+        boolean postDelayed(Runnable task,long delay){
+            check(timeout==null && delay>0);
+            if(!accept)return false;
+            wait=delay;timeout=task;return true;
         }
-        void start(Shell session){}
+        void removeCallbacks(Runnable task){if(timeout==task)timeout=null;}
     }
-    static class Pass {
-        boolean test,due;
-        boolean due(){return due;}
+    static class Thread {
+        static String paused;
+        static Runnable pending;
+        final String name;
+        final Runnable task;
+        Thread(Runnable task,String name){this.task=task;this.name=name;}
+        void start(){if(name.equals(paused))pending=task;else task.run();}
     }
-    class Timer{boolean accept=true;boolean postDelayed(Runnable r,long delay){check(r==bindTimeout && delay>0);return accept;}}
-    final Timer timer=new Timer();
-    Pass waitingPass;
-    boolean destroying,sleeping,live,busy,unlockInFlight,closingService,closingGame,openAfterBind;
-    Object pendingGameClose,closeAfterBind;
-    boolean rootVerified=true;
-    Runnable bindTimeout;
-    CompatLink host;
-    ScreenConnection connection,binding=new ScreenConnection();
-    int old,success,lost,rearm,remote;
-    final Shell grant=new Shell();
-    void cancelBindTimeout(){bindTimeout=null;}
-    void progress(String s){}
-    void retryPatrolWait(){rearm++;}
-    void planRemoteWake(){remote++;}
-    void detachScreenService(){connection=null;}
-    void launchFailed(String reason){lost++;}
-    void cancelBinding(){if(binding!=null)binding.release();binding=null;}
-    // INSERT_FAILURE
-    class ScreenConnection {
-        boolean root=true,released;
-        RootBootstrap<Shell> rootBoot;
-        CompatLink compat;
-        void release(){released=true;if(rootBoot!=null)closeShell(rootBoot.take());}
-        void bindRoot(Shell shell){check(shell==grant && shell.alive);old++;}
-        void onServiceConnected(Object tag,IBinder b){success++;connection=this;binding=null;}
-        // INSERT_START
+    static class RemoteException extends Exception {}
+    static class IBinder {
+        boolean alive=true;
+        interface DeathRecipient{void binderDied();}
+        DeathRecipient listener;
+        boolean isBinderAlive(){return alive;}
+        void linkToDeath(DeathRecipient callback,int flags)throws RemoteException{
+            if(!alive)throw new RemoteException();
+            check(listener==null);listener=callback;
+        }
+        boolean unlinkToDeath(DeathRecipient callback,int flags){check(listener==callback);listener=null;return true;}
     }
-    Main(){binding.startRootWorker(grant);}
-    void ready(){host.listener.ready(new IBinder(){});}
-    void fail(){host.listener.lost("timeout");}
-    public static void main(String[] args){
-        Main a=new Main();
-        a.fail();a.fail();a.ready();
-        check(a.old==1 && a.success==0 && a.grant.closes==0);
-        a.bindTimeout.run();
-        check(a.lost==1 && a.binding==null);
-        Main b=new Main();
-        b.ready();b.fail();b.ready();b.fail();
-        check(b.old==0 && b.success==1 && b.grant.closes==1 && b.lost==1);
-        Main c=new Main();
-        c.cancelBinding();c.ready();c.fail();
-        check(c.old==0 && c.success==0 && c.grant.closes==1);
-        Main d=new Main();
-        d.grant.root=false;d.fail();
-        check(d.old==0 && d.lost==1 && d.grant.closes==1);
-        Main f=new Main();
-        f.timer.accept=false;f.fail();
-        check(f.old==0 && f.lost==1 && f.grant.closes==1);
-        Main e=new Main();
-        e.grant.alive=false;e.fail();
-        check(e.old==0 && e.lost==1 && e.grant.closes==1);
-        for(boolean root:new boolean[]{true,false}){
-            for(int i=0;i<11;i++){
-                Main x=new Main();x.ready();x.connection.root=root;
-                x.waitingPass=new Pass();x.sleeping=true;
-                switch(i){
-                    case 1:x.waitingPass.due=true;break;
-                    case 2:x.busy=true;break;
-                    case 3:x.live=true;break;
-                    case 4:x.unlockInFlight=true;break;
-                    case 5:x.closingGame=true;break;
-                    case 6:x.pendingGameClose=new Object();break;
-                    case 7:x.closingService=true;break;
-                    case 8:x.sleeping=false;break;
-                    case 9:x.waitingPass.test=true;break;
-                    case 10:x.waitingPass=null;break;
-                }
-                x.fail();x.fail();
-                check(x.old==0 && x.success==1 && x.grant.closes==1);
-                check(x.rearm==(i<=1?1:0) && x.lost==(i<=1?0:1));
-                check(x.remote==(!root&&i==0?1:0));
+    static class IScreen {static class Stub{static IScreen asInterface(IBinder b){return b==null?null:new IScreen();}}}
+    static class Intent {Intent(Context app,Class<?> type){}}
+    static class ComponentName {ComponentName(Context app,Class<?> type){}}
+    interface ServiceConnection{
+        void onServiceConnected(ComponentName name,IBinder service);
+        void onServiceDisconnected(ComponentName name);
+    }
+    static class Shizuku {
+        interface OnRequestPermissionResultListener { void completed(int code,int result); }
+        static class UserServiceArgs {
+            String tag;
+            UserServiceArgs(ComponentName name){}
+            UserServiceArgs daemon(boolean daemon){check(!daemon);return this;}
+            UserServiceArgs processNameSuffix(String suffix){return this;}
+            UserServiceArgs version(int version){check(version>0);return this;}
+            UserServiceArgs tag(String value){tag=value;return this;}
+        }
+        static IBinder server;
+        static IBinder getBinder(){return server;}
+        static boolean failBind;
+        static final Set<String> tags=new HashSet<>();
+        static ServiceConnection standard;
+        static int attempts,removed,cleared;
+        static void bindUserService(UserServiceArgs args,ServiceConnection callback){
+            check(tags.add(args.tag));
+            attempts++;standard=callback;
+            if(failBind)throw new IllegalStateException();
+        }
+        static void unbindUserService(UserServiceArgs args,ServiceConnection callback,boolean remove){
+            if(remove)removed++;else cleared++;
+        }
+    }
+    static class ShizukuManager {
+        static boolean allowed;
+        static int checks;
+        static boolean granted(IBinder b){checks++;return allowed && b!=null && b.alive;}
+    }
+    static class Shell implements Closeable {
+        static class Task {}
+        static class Builder {
+            static Builder create(){return new Builder();}
+            Builder setContext(Context c){return this;}
+            Builder setTimeout(int seconds){check(seconds==24);return this;}
+            Shell build(String command){
+                check(command.equals("su"));requests++;
+                if(duringRequest!=null)duringRequest.run();
+                return grant;
             }
         }
-        check(RootBootstrap.workerUid(0,true)==2000);
-        check(RootBootstrap.workerUid(0,false)==0);
-        check(RootBootstrap.workerUid(2000,true)==2000);
-        check(RootBootstrap.workerUid(1234,true)==1234);
-        String path=RootBootstrap.launcher("/data/a'b","/data/test $(value).apk","test.Screen",true);
-        check(path.equals("'/data/a'\\''b/libdelta_worker.so' '/data/test $(value).apk' 'test.Screen' detach"));
-        check(RootBootstrap.launcher("/lib","/a","x",false).endsWith(" direct"));
-        String nonce="0123456789abcdef0123456789abcdef";
-        String script=new String(RootBootstrap.job(path,nonce),StandardCharsets.UTF_8);
-        check(!script.split("\n")[0].contains(nonce) && script.endsWith("\n"+nonce+"\nDELTA_END\n"));
-        try{RootBootstrap.job(path,nonce+"\n");throw new AssertionError();}
-        catch(IllegalArgumentException expected){checks++;}
-        System.out.println("Root lifecycle and idle wait checks passed: "+checks);
+        static Shell grant;
+        static Runnable duringRequest;
+        static int requests;
+        static Executor EXECUTOR;
+        boolean alive=true,root=true;
+        int closes,tasks;
+        boolean isAlive(){return alive;} boolean isRoot(){return root;}
+        void execTask(Task task){check(alive && root && this==grant);tasks++;}
+        Shell newJob(){return this;} Shell add(String text){return this;} void exec(){}
+        public void close()throws IOException{check(++closes==1);alive=false;}
     }
+    static class RootService {
+        static ServiceConnection legacy;
+        static int binds;
+        static Shell.Task bindOrTask(Intent i,Executor executor,ServiceConnection c){
+            legacy=c;binds++;return new Shell.Task();
+        }
+        static void unbind(ServiceConnection c){}
+    }
+    static class WorkerConnector implements Connector<IBinder>{
+        final CompatLink link;
+        WorkerConnector(RemoteServiceHost host,Stage stage,IBinder authority,Shell session){
+            link=(CompatLink)host;
+            if(stage==Stage.ROOT_WORKER)check(session==Shell.grant && session.alive && session.root);
+            else check(authority==Shizuku.server && session==null);
+        }
+        public void connect(Events<IBinder> events){link.worker=events;}
+        public void disconnect(){link.retired++;}
+    }
+    // INSERT_HOST
+    static class CompatLink extends RemoteServiceHost {
+        interface Listener { void ready(IBinder b); void lost(String s); void status(String m); }
+        final Listener listener;
+        final List<Stage> stages=new ArrayList<>();
+        Events<IBinder> worker;
+        int retired;
+        CompatLink(Context app,String purpose,boolean root,boolean retry,BooleanSupplier needed,Listener listener){
+            super(app,purpose,root,retry,needed,Object.class,Object.class,Object.class,Object.class);
+            this.listener=listener;
+        }
+        protected void log(String m){}
+        protected void probe(IBinder b){}
+        protected void loadRish(File f){}
+        public void ready(IBinder b){listener.ready(b);}
+        public void lost(String reason){listener.lost(reason);}
+        public void progress(Stage stage,String reason){stages.add(stage);listener.status(reason);}
+        Stage stage(){return stages.get(stages.size()-1);}
+    }
+    static class Fake {
+        Fake home=this,permissions=this;
+        boolean test,due;
+        boolean due(){return due;}
+        void refresh(boolean force){} void connected(IScreen service){}
+    }
+    boolean destroying,sleeping,live,busy,unlockInFlight,closingService,closingGame,openAfterBind=true;
+    boolean bound,pickAfterBind,searchAfterBind,lockingForTest,rootVerified;
+    Object pendingGameClose;String closeAfterBind;
+    Fake waitingPass,desk=new Fake(),catalog=new Fake();
+    ScreenConnection connection,binding;
+    IScreen service;
+    int opens,success,lost,rearm,remote;
+    void msg(String text){} void progress(String text){}
+    void retryPatrolWait(){rearm++;} void planRemoteWake(){remote++;}
+    void launch(){opens++;} void saveControl(boolean root){rootVerified=root;success++;}
+    void detachScreenService(){connection=null;service=null;cancelBinding();}
+    void launchFailed(String reason){lost++;}
+    void lockAndTest(){throw new AssertionError();} void runSearch(){throw new AssertionError();}
+    void chooseApp(boolean b){throw new AssertionError();} void closeBoundGame(){throw new AssertionError();}
+    void handlePatrolAlarm(Fake pass){throw new AssertionError();}
+    static class PackageManager {static final int PERMISSION_GRANTED=0;}
+    enum ServiceAction { AUTHORIZE,OPEN }
+    int permissionRequest=12,prompts,explicit;
+    ServiceAction permissionAction;
+    void runOnUiThread(Runnable r){r.run();}
+    void authorizeService(){explicit++;}
+    boolean shizukuGranted(){return ShizukuManager.allowed;}
+    void connectService(ServiceAction action,boolean root){check(!root && action==ServiceAction.OPEN);prompts++;}
+    // INSERT_PERMISSION
+    // INSERT_BEGIN
+    // INSERT_CALLBACKS
+    // INSERT_FAILURE
+
+    CompatLink channel;
+    Main(boolean root){this(root,null);}
+    Main(boolean root,Executor executor){
+        Thread.paused=null;Thread.pending=null;
+        Shell.duringRequest=null;Shell.grant=new Shell();Shell.requests=0;Shell.EXECUTOR=executor!=null?executor:Runnable::run;
+        RootService.binds=0;RootService.legacy=null;
+        Shizuku.server=new IBinder();Shizuku.failBind=false;Shizuku.standard=null;
+        Shizuku.attempts=Shizuku.removed=Shizuku.cleared=0;ShizukuManager.allowed=true;ShizukuManager.checks=0;
+        startBinding(root);
+        channel=binding.channel;
+    }
+    void cancel(){cancelBinding();}
+    void ready(){channel.worker.connected(new IBinder());}
+    void fail(){channel.worker.error("timeout");}
+    void timeout(){channel.ui.timeout.run();}
 }

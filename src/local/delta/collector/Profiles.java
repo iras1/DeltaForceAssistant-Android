@@ -218,7 +218,7 @@ final class Profiles {
         if(due.isEmpty())throw new IllegalArgumentException("请在任务计划中至少开启一个分身");
         for(String id:ids(a)){
             SharedPreferences p=prefs(a,id);
-            SharedPreferences.Editor edit=p.edit().remove("rotationDue");
+            SharedPreferences.Editor edit=p.edit().remove("rotationDue").remove("patrolRetryReason");
             if(due.containsKey(id))edit.putInt("taskMode",modes.get(id)).putString("boundTarget",target(p)).putLong("rotationDue",due.get(id))
                     .putString("rotationStatus","排队中");
             if(!edit.commit())throw new IllegalStateException("计划保存失败");

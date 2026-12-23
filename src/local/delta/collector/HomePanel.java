@@ -48,7 +48,7 @@ final class HomePanel {
             TextView versionLabel=desk.label(header,"v"+version,13,desk.muted);
             versionLabel.setPadding(0,0,desk.d(10),0);
         }catch(PackageManager.NameNotFoundException ignored){}
-        Button update=desk.compact(header,"检查更新",()->app.updates.check(true));
+        Button update=desk.compact(header,AppUpdates.BUTTON,()->app.updates.check(true));
 
         update.setTextColor(desk.accent);
         desk.press(update,desk.soft,12);
@@ -137,7 +137,7 @@ final class HomePanel {
         desk.divide(access,0);
         permissions.show(access);
         desk.divide(access,0);
-        TextView keepAlive=desk.label(access,"即使已授予全部权限，系统仍可能在清理后台时终止助手进程，导致手机无法按时唤醒。建议在系统的「最近任务」中锁定本应用。",12,desk.muted);
+        TextView keepAlive=desk.label(access,ScheduleHints.home(permissions.hasPopupSettings()),12,desk.muted);
         keepAlive.setLineSpacing(desk.d(2),1f);
         keepAlive.setPadding(0,desk.d(10),0,0);
 

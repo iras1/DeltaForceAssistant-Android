@@ -1,0 +1,323 @@
+package com.aliothmoon.maafw.remote.internal;
+
+import java.util.*;
+import java.util.function.BooleanSupplier;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+// Android-shaped test doubles. These classes are never packaged with the application.
+class SystemClock { static long elapsedRealtime(){return 1L;} }
+class IBinder { boolean isBinderAlive(){return true;} }
+class Binder extends IBinder {
+    static long clearCallingIdentity(){return 1;}
+    static void restoreCallingIdentity(long id){}
+}
+class IApplicationThread {}
+class ProfilerInfo {}
+class Log {static void i(String a,String b){}}
+class Display {static final int DEFAULT_DISPLAY=0;}
+class Bundle {int display, mode, task=-1;}
+class ActivityOptions {
+    final Bundle b=new Bundle();
+    static ActivityOptions makeBasic(){return new ActivityOptions();}
+    ActivityOptions setLaunchDisplayId(int d){b.display=d;return this;}
+    public void setLaunchWindowingMode(int m){b.mode=m;}
+    public void setLaunchTaskId(int t){b.task=t;}
+    Bundle toBundle(){return b;}
+}
+class ComponentName {
+    final String spec;
+    ComponentName(String v){spec=v;}
+    String flattenToString(){return spec;}
+    String getPackageName(){return spec.split("/")[0];}
+    static ComponentName unflattenFromString(String spec){return new ComponentName(spec);}
+    @Override public boolean equals(Object b){return b instanceof ComponentName && spec.equals(((ComponentName)b).spec);}
+    @Override public int hashCode(){return spec.hashCode();}
+}
+class Intent {
+    static final String ACTION_MAIN="android.intent.action.MAIN",CATEGORY_LAUNCHER="android.intent.category.LAUNCHER";
+    static final int FLAG_ACTIVITY_NEW_TASK=0x10000000,FLAG_ACTIVITY_RESET_TASK_IF_NEEDED=0x00200000;
+    ComponentName c;int flags;
+    Intent(String a){}
+    Intent addCategory(String a){return this;}
+    Intent setComponent(ComponentName value){c=value;return this;}
+    Intent addFlags(int v){flags|=v;return this;}
+    ComponentName getComponent(){return c;}
+}
+class Context {
+    static ActivityManager am=new ActivityManager();
+    <T> T getSystemService(Class<T> cls){return cls.cast(am);}
+    static int launches;
+    static int chosenDisplay;
+    void startActivity(Intent intent,Bundle options){launches++; chosenDisplay=options.display;}
+}
+class Activity extends Context {
+    Activity getPackageManager(){return this;}
+    Context getApplicationContext(){return new Context();}
+    Intent getLaunchIntentForPackage(String name){return new Intent("main").setComponent(new ComponentName(name+"/.Game"));}
+}
+class ActivityManager {
+    static class RunningTaskInfo {
+        public int userId, displayId,taskId;
+        ComponentName baseActivity;
+        Intent baseIntent;
+        RunningTaskInfo(int u,int d,int id){
+            userId=u;displayId=d;taskId=id;
+            baseActivity=ScreenService.game;
+            baseIntent=new Intent("main").setComponent(baseActivity);
+        }
+    }
+    boolean isActivityStartAllowedOnDisplay(Context c,int d,Intent i){return true;}
+    static boolean missing,throwOnStart,throwOnStop,hidden;
+    static int starts,stops,user,flags,code;
+    static Bundle options;
+    static List<RunningTaskInfo> tasks=Collections.emptyList();
+    List<RunningTaskInfo> getRunningTasks(int n){if(hidden)throw new SecurityException();return tasks;}
+    public static Object getService(){return missing?new Object():Context.am;}
+    public int startActivityAsUser(IApplicationThread thread,String caller,Intent i,String mime,IBinder result,
+            String who,int request,int launchFlags,ProfilerInfo profiler,Bundle args,int id){
+        starts++;user=id;flags=i.flags;options=args;
+        if(throwOnStart)throw new IllegalStateException();
+        return code;
+    }
+    public void forceStopPackage(String pkg,int id){
+        stops++;user=id;
+        if(throwOnStop)throw new IllegalStateException();
+    }
+}
+class GuidePolicy {static final String GAME="test.game";}
+class Pinky {static String component(String v){return v.split("@")[0];} static String user(String v){return v.contains("@")?v.split("@")[1]:"";}}
+class Picker {
+    int opens;
+    boolean open(int display){opens++;return true;}
+    IBinder asBinder(){return new Binder();}
+}
+class SystemPicker {
+    static final String UNSUPPORTED="unsupported";
+    static int index;
+    static void afterStart(String display,int ordinal,int count,Picker picker,Runnable check){
+        check.run();index=ordinal;
+    }
+}
+class ScreenService {
+    final Context context=new Context();
+    static final ComponentName game=new ComponentName("test.game/.Game");
+    String activeEntry="",activeUser="";
+    IBinder launchOwner;
+    ComponentName activeComponent;
+    Object generation=new Object(),display,foreground;
+    int ordinal,expectedCount;
+    boolean selectedClone;
+    Picker picker;
+    static boolean launcher=true,stopError;
+    static final List<String> calls=new ArrayList<>();
+    static String runCommand(BooleanSupplier cancelled,String... argv) throws Exception{
+        if(cancelled!=null&&cancelled.getAsBoolean())throw new InterruptedException();
+        calls.add(String.join(" ",argv));
+        if(argv[1].equals("package"))return launcher?"test.game/.Game":"";
+        if(argv[1].equals("force-stop")&&stopError)throw new Exception();
+        return "";
+    }
+    void checkLaunch(Object v){if(v!=generation)throw new IllegalArgumentException();}
+    boolean ownClient(){return true;}
+    ComponentName parseComponent(String v){return new ComponentName(v.split("@")[0]);}
+    String targetUser(String v){return v.contains("@")?Pinky.user(v):"0";}
+    void closeScreen(){activeComponent=null;launchOwner=null;activeEntry="";activeUser="";}
+    void open(IBinder ticket,String entry,int displayId) throws Exception{
+        startGame(parseComponent(entry),entry,targetUser(entry),displayId,generation,ticket);
+    }
+    // SERVICE_START
+    // SERVICE_STOP
+}
+
+// Replay the production callback with an explicitly queued UI post. This permits
+// deterministic cancellation after the service reply, before the UI observes it.
+class Client {
+    static class IScreen {
+        IBinder owner;
+        String launchNative(String component,IBinder ticket){owner=ticket;return "";}
+    }
+    static class TaskRun {
+        final TaskRun exclusions=this;
+        boolean blockedNow(){return false;}
+    }
+    static class GameFrames {}
+    boolean busy,destroying,live,foregroundReported,waitForGame,startOnLaunch=true;
+    TaskRun task=new TaskRun();
+    IScreen service=new IScreen();
+    String activeEntry="",activePackage="",displayMode="";
+    GameFrames gameFrames;
+    Runnable post,pendingGameClose;
+    Client nativeStop=this,desk=this,keepAlive=this,timer=this;
+    int business,closes,errors;
+    boolean usePicker(String name){return false;}
+    boolean show(Client app,Runnable stop){return true;}
+    void stopFromConsole(){task=null;startOnLaunch=false;}
+    void executeTaskWork(TaskRun run,Runnable job){job.run();}
+    void runOnUiThread(Runnable job){post=job;}
+    void checkTaskCancellation(){}
+    String launchPicker(IScreen remote,GameLaunch request,Object frames){throw new AssertionError();}
+    boolean deferAutoLogin(){return false;}
+    void launch(){throw new AssertionError();}
+    void progress(String text){}
+    void msg(String text){}
+    void log(String text){}
+    void clearScreen(){live=false;activeLaunch=null;}
+    void launchFailed(String text){errors++;}
+    void refreshGameAudio(){}
+    Client getPreferences(int mode){return this;}
+    Client edit(){return this;}
+    Client putString(String key,String value){return this;}
+    void apply(){}
+    void refresh(){}
+    void refreshRunControl(){}
+    void collect(){business++;}
+    void closeCountdown(long ms){}
+    void postDelayed(Runnable next,long ms){}
+    void closeGame(IScreen remote,String component){closes++;}
+    // CLIENT_TICKET
+    // CLIENT_OPEN
+    // CLIENT_DELAY
+    void replay(){
+        String entry=ScreenService.game.spec;
+        openNative(entry,GuidePolicy.GAME);
+        stopFromConsole();
+        post.run();
+        ActivityChecks.check(!busy && business==0 && errors==0);
+        ActivityChecks.check(live && entry.equals(activeEntry) && activeLaunch!=null
+                && activeLaunch.owner==service.owner);
+        closeGameAfterRound(5);
+        Runnable old=pendingGameClose;
+        task=new TaskRun();startOnLaunch=true;
+        openNative(entry,GuidePolicy.GAME);
+        post.run();
+        ActivityChecks.check(business==1 && activeLaunch.owner==service.owner);
+        closeGameAfterRound(1);
+        Runnable current=pendingGameClose;
+        old.run();
+        ActivityChecks.check(closes==0 && current==pendingGameClose);
+        current.run();current.run();
+        ActivityChecks.check(closes==1 && pendingGameClose==null);
+        clearScreen();
+        openNative(entry,GuidePolicy.GAME);
+        service=new IScreen();
+        post.run();
+        ActivityChecks.check(!live && business==1 && errors==0);
+    }
+}
+
+public final class ActivityChecks {
+    static int n;
+    static void check(boolean ok){if(!ok)throw new AssertionError("activity case "+(n+1));n++;}
+    interface Op {void run() throws Exception;}
+    static void rejected(Op op){
+        try{op.run();throw new AssertionError("unexpected success");}catch(Exception expected){n++;}
+    }
+    static String last(){return ScreenService.calls.get(ScreenService.calls.size()-1);}
+    static void routes(int screen)throws Exception{
+        ScreenService s=new ScreenService();
+        String base=ScreenService.game.spec, clone=base+"@999";
+        IBinder a=new Binder(),b=new Binder();
+        ActivityManager.missing=false;
+        ScreenService.calls.clear();
+        int beforeSwitch=ActivityManager.stops;
+        ActivityManager.tasks=Arrays.asList(new ActivityManager.RunningTaskInfo(999,screen,55));
+        s.open(a,clone,screen);
+        check(ActivityManager.stops==beforeSwitch && ScreenService.calls.isEmpty());
+        ActivityManager.tasks=Arrays.asList(new ActivityManager.RunningTaskInfo(0,9,54),
+                new ActivityManager.RunningTaskInfo(999,screen==0?12:0,82));
+        s.open(a,clone,screen);
+        check(ActivityManager.options.display==screen && ActivityManager.user==999);
+        check(ActivityManager.options.mode==(screen==0?0:1) && ActivityManager.flags==0x10200000);
+        check(ActivityManager.options.task==-1 && ActivityManager.stops==beforeSwitch+1);
+        check(ScreenService.calls.size()==1 && last().contains("query-activities") && last().contains("--user 999"));
+        ScreenService.calls.clear();
+        int before=ActivityManager.stops;
+        check(s.closeScreenAndStopGame(base,a).equals(ActivityUtils.STALE));
+        check(s.closeScreenAndStopGame(clone,b).equals(ActivityUtils.STALE));
+        check(s.stopSelectedGame(base,true).equals(ActivityUtils.STALE));
+        check(s.activeComponent!=null && before==ActivityManager.stops && ScreenService.calls.isEmpty());
+        check(s.closeScreenAndStopGame(clone,a).isEmpty());
+        check(ActivityManager.stops==before+1 && ActivityManager.user==999 && last().contains("--user 999"));
+        check(s.closeScreenAndStopGame(clone,a).equals(ActivityUtils.STALE));
+        check(ActivityManager.stops==before+1);
+
+        ActivityManager.hidden=true;
+        s.open(b,base,screen);
+        check(ActivityManager.user==0 && ActivityManager.options.task==-1 && ActivityManager.stops==before+1);
+        check(s.closeScreenAndStopGame(base,b).isEmpty() && ActivityManager.user==0);
+        ActivityManager.hidden=false;
+        ActivityManager.tasks=Arrays.asList(new ActivityManager.RunningTaskInfo(0,9,54),
+                new ActivityManager.RunningTaskInfo(999,9,82),new ActivityManager.RunningTaskInfo(999,10,85));
+        s.open(a,clone,screen);
+        check(ActivityManager.options.task==-1 && ActivityManager.stops==before+2);
+        ScreenService.launcher=false;
+        before=ActivityManager.stops;
+        check(!s.closeScreenAndStopGame(clone,a).isEmpty() && before==ActivityManager.stops && last().contains("query-activities"));
+        ScreenService.launcher=true;
+        ActivityManager.missing=true;
+        s.open(a,clone,screen);
+        check(last().equals("/system/bin/am start --user 999 --display "+screen+" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x10200000 -n "+base));
+        check(s.closeScreenAndStopGame(clone,a).isEmpty() && last().equals("/system/bin/am force-stop --user 999 test.game"));
+
+        s.picker=new Picker();s.ordinal=2;s.expectedCount=3;
+        ScreenService.calls.clear();
+        s.open(a,base,screen);
+        check(SystemPicker.index==2 && s.picker.opens==1 && s.activeUser.isEmpty());
+        // Stale callbacks for the same component cannot stop its replacement.
+        s.closeScreen();
+        s.ordinal=1;
+        s.open(b,base,screen);
+        check(s.closeScreenAndStopGame(base,a).equals(ActivityUtils.STALE) && ScreenService.calls.isEmpty());
+        check(s.closeScreenAndStopGame(base,b).isEmpty());
+        check(ScreenService.calls.size()==1 && last().equals("/system/bin/am force-stop test.game"));
+        check(s.stopSelectedGame(base,true).isEmpty() && last().equals("/system/bin/am force-stop test.game"));
+        check(s.stopSelectedGame(clone,false).isEmpty() && last().contains("force-stop --user 999"));
+        check(s.stopSelectedGame(base,false).isEmpty() && last().contains("force-stop --user 0"));
+        int count=ScreenService.calls.size();
+        check(!s.stopSelectedGame(clone,true).isEmpty() && ScreenService.calls.size()==count);
+        check(!s.stopSelectedGame("unrelated.app/.Test",true).isEmpty() && ScreenService.calls.size()==count);
+        s.expectedCount=1;
+        s.open(a,base,screen);
+        check(s.closeScreenAndStopGame(base,a).isEmpty() && last().contains("force-stop --user 0"));
+        s.expectedCount=3;
+        s.open(b,base,screen);
+        ScreenService.stopError=true;
+        check(!s.closeScreenAndStopGame(base,b).isEmpty() && s.activeComponent==null);
+        ScreenService.stopError=false;
+        check(ActivityUtils.startApp(new Activity(),"test.game",screen) && Context.chosenDisplay==screen);
+
+        ActivityManager.missing=false;
+        ScreenService.calls.clear();
+        s.picker=null;
+        ActivityManager.throwOnStart=true;
+        rejected(()->s.open(a,clone,screen));
+        ActivityManager.throwOnStart=false;
+        ActivityManager.code=-1;
+        rejected(()->s.open(a,clone,screen));
+        ActivityManager.code=0;
+        check(ScreenService.calls.isEmpty());
+        s.open(a,clone,screen);
+        ActivityManager.throwOnStop=true;
+        check(!s.closeScreenAndStopGame(clone,a).isEmpty());
+        check(ScreenService.calls.size()==1 && last().contains("query-activities"));
+        ActivityManager.throwOnStop=false;
+    }
+    public static void main(String[] args)throws Exception{
+        routes(0);routes(12);
+        new Client().replay();
+        AtomicInteger sent=new AtomicInteger();
+        rejected(()->ActivityManagerBridge.execute(300,()->true,g->{g.claim();sent.incrementAndGet();return true;}));
+        rejected(()->ActivityManagerBridge.execute(50,()->false,g->{
+            try{Thread.sleep(500);}catch(InterruptedException ignored){}
+            g.claim();sent.incrementAndGet();return true;
+        }));
+        Thread.sleep(80);
+        check(sent.get()==0);
+        rejected(()->ActivityManagerBridge.execute(50,()->false,g->{
+            g.claim();sent.incrementAndGet();Thread.sleep(500);return true;
+        }));
+        check(sent.get()==1);
+        System.out.println("PASS "+n+" activity checks: primary/virtual, user, chooser, selected-user cold launch, fallback, stale, loss, timeout, cancellation");
+    }
+}

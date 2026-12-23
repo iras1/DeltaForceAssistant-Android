@@ -51,15 +51,15 @@ class AudioChecks {
             r.onBind(null);r.onUnbind(null);r.onDestroy();check(r.a.writes==0 && Toast.notices.isEmpty());
         }
         RoundAudio r=new RoundAudio();
-        r.onBind(null);check(r.a.mute);r.onUnbind(null);check(!r.a.mute && Handler.tick==null);
-        r.onRebind(null);check(r.a.mute);r.onDestroy();check(!r.a.mute && r.a.writes==4);
-        r.onBind(null);r.a.mute=false;r.a.index=9;r.onUnbind(null);
-        check(r.a.index==9 && r.a.writes==5);
-        r.onBind(null);r.a.mute=false;Handler.tick.run();r.a.mute=true;r.onUnbind(null);
-        check(r.a.mute && r.a.writes==6 && Handler.tick==null);
-        String pair="已静音全部媒体已恢复媒体声音";
-        check(Toast.notices.equals(pair+pair+"已静音全部媒体已静音全部媒体"));
-        System.out.println("PASS mute and restore notices");
+        r.onBind(null);check(r.a.mute);r.onUnbind(null);check(r.a.mute && Handler.tick==null);
+        r.onRebind(null);r.onDestroy();check(r.a.mute && r.a.writes==1);
+        r.a.mute=false;r.onBind(null);r.a.mute=false;r.a.index=9;r.onUnbind(null);
+        check(!r.a.mute && r.a.index==9 && r.a.writes==2);
+        r.onBind(null);r.a.mute=false;r.a.mute=true;r.onUnbind(null);
+        check(r.a.mute && r.a.writes==3 && Handler.tick==null);
+        String muted="已静音全部媒体";
+        check(Toast.notices.equals(muted+muted+muted));
+        System.out.println("PASS mute only, no exit write or restoration toast");
         System.out.println("PASS pre-muted, fixed, denied, zero, unbind, rebind, destroy, manual volume and re-mute");
     }
 }

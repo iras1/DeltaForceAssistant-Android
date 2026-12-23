@@ -1,14 +1,19 @@
+// Local Delta Assistant adapter, 2026-12-21. Inject the session's Maa mirror +
+// screenshot fallback without changing scaling, sequence or pre-input checks.
 package local.delta.collector;
 
 import android.graphics.Bitmap;
 import android.os.SystemClock;
 import java.io.*;
 
-/** Primary display frames. No files, persistent capture or display overrides. */
+/** Primary display frames. No files or display overrides. */
 final class NativeScreen {
     static final String CHANGED_BEFORE_INPUT="entry_frame_changed_no_input";
     private volatile boolean cancelled;
-    private final NativeCapture capture=new NativeCapture();
+    private final MaaInput input;
+    private final NativeCapture capture;
+    NativeScreen(MaaInput input){this(input,new NativeCapture());}
+    NativeScreen(MaaInput input,NativeCapture capture){this.input=input;this.capture=capture;}
     private int failure=1;
     static String reason(long code){
         return code==-7?"系统取图失败或超时，请检查后台与电池优化权限":"等待可用横屏画面超时或已取消";
@@ -82,6 +87,20 @@ final class NativeScreen {
         return gesture(token,a,b,c,d,ms,false);
     }
     String gesture(long token,int a,int b,int c,int d,int ms,boolean recipeScroll){
+        return gesture(token,a,b,c,d,ms,recipeScroll,false);
+    }
+    static void spaceTaps(long started){
+        // Count the first dispatch toward the game's roughly 100 ms double tap.
+        long left=90-(SystemClock.elapsedRealtime()-started);
+        if(left>0)SystemClock.sleep(left);
+    }
+    static void traceTaps(String mode,long start,long next){
+        android.util.Log.i("MaaSort",mode+" intervalMs="+(next-start)+" dispatchMs="+(SystemClock.elapsedRealtime()-start));
+    }
+    String doubleTap(long token,int x,int y){
+        return gesture(token,x,y,x,y,0,false,true);
+    }
+    private String gesture(long token,int a,int b,int c,int d,int ms,boolean recipeScroll,boolean twice){
         try{
             long time=captured;captured=0;
             require(time>0 && token==sequence && Math.min(a,c)>=0 && Math.max(a,c)<canvas
@@ -101,10 +120,15 @@ final class NativeScreen {
             if(delta!=null)return changed(time,delta);
             require(!cancelled);
             if(SystemClock.elapsedRealtime()-time>=INPUT_LIMIT_MS)return changed(time,"reason=expired_after_capture");
-            if(ms==0)ScreenService.command("/system/bin/input","-d","0","tap",""+x(a),""+y(b));
-            else ScreenService.command("/system/bin/input","-d","0","swipe",""+x(a),""+y(b),""+x(c),""+y(d),""+Math.min(2000,ms));
-            return "";
+            long started=SystemClock.elapsedRealtime();
+            String first=input.send(0,x(a),y(b),x(c),y(d),ms,()->!cancelled);
+            if(!twice || !first.isEmpty())return first;
+            spaceTaps(started);
+            if(cancelled)return "整理手势中断，结果待核对";
+            long next=SystemClock.elapsedRealtime();
+            String second=input.send(0,x(a),y(b),x(a),y(b),0,()->!cancelled);
+            traceTaps("native",started,next);
+            return second.isEmpty()?"":"整理手势中断，结果待核对";
         }catch(Exception e){cancel();return "原生屏已变化或画面过期，已停止操作";}
     }
 }
-

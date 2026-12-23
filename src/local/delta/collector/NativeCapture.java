@@ -1,3 +1,5 @@
+// Local Delta Assistant adapter, 2026-12-21. Prefer Maa's new primary frame,
+// retaining the original guarded raw/PNG capture for fallback and the system picker.
 package local.delta.collector;
 
 import android.graphics.Bitmap;
@@ -9,18 +11,28 @@ import java.io.*;
 import java.nio.ByteBuffer;
 import java.util.Timer;
 import java.util.TimerTask;
+import java.util.concurrent.Callable;
 
 /** One in-memory primary-display capture. Use captured dimensions for gameplay and fixed dimensions for picker samples. */
 final class NativeCapture {
     private static final Timer TIMEOUTS=new Timer("native-frame-deadline",true);
     private volatile Process active;
     private volatile boolean cancelled;
-    private boolean png;
+    private boolean png,retryPng;
+    private final Callable<Bitmap> mirror;
+    private final Runnable stopMirror;
+
+    NativeCapture(){this(null,null);}
+    NativeCapture(Callable<Bitmap> mirror,Runnable stopMirror){
+        this.mirror=mirror;
+        this.stopMirror=stopMirror;
+    }
 
     void cancel(){
         cancelled=true;
         Process child=active;
         if(child!=null)child.destroy();
+        if(stopMirror!=null)stopMirror.run();
     }
 
     private static int little(DataInputStream in)throws IOException{
@@ -66,6 +78,15 @@ final class NativeCapture {
     // truncated stream, changed dimensions, timeout or cancellation fails closed.
     Bitmap take(int width,int height)throws Exception{
         if(cancelled)throw new InterruptedIOException();
+        if(mirror!=null && !retryPng && width==0 && height==0){
+            Bitmap fresh=mirror.call();
+            if(cancelled){
+                if(fresh!=null)fresh.recycle();
+                throw new InterruptedIOException();
+            }
+            if(fresh!=null)return fresh;
+        }
+        retryPng=false;
         Process child=png?new ProcessBuilder("/system/bin/screencap","-p").start()
                          :new ProcessBuilder("/system/bin/screencap").start();
         active=child;
@@ -78,6 +99,7 @@ final class NativeCapture {
             result=png?BitmapFactory.decodeStream(in):raw(in,width,height);
             if(!png && result==null && !cancelled && SystemClock.elapsedRealtime()-started<4200){
                 png=true;
+                retryPng=true;
                 return null;
             }
             if(result==null || (width>0 && (result.getWidth()!=width || result.getHeight()!=height)) ||

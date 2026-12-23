@@ -142,7 +142,10 @@ final class SystemPicker implements AutoCloseable {
             if(order==null||!order.equals(previous)){previous=order;continue;}
             List<String> labels=new ArrayList<>();
             for(Item item:page.items)labels.add(item.name);
-            countOrContinue(id,expected,page.items.size(),check,ChoiceGuard.hash(labels),callback);
+            int signature=ChoiceGuard.hash(labels);
+            // Identical labels need OCR layout verification before binding an ordinal.
+            if(signature==0)return;
+            countOrContinue(id,expected,page.items.size(),check,signature,callback);
             check.run();
             Page latest=read(display);
             if(latest==null||!order.equals(latest.order()))throw new SearchResult(CHANGED,false);

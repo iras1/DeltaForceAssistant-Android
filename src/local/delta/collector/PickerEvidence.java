@@ -14,7 +14,9 @@ final class PickerEvidence {
         return hit[0]>0 && hit[0]<w && hit[1]>0 && hit[1]<h;
     }
     static boolean stable(int[] last,int[] hit){
-        return last!=null && last.length==hit.length && last[2]==hit[2] && last[3]==hit[3] && (hit.length==5 || last[5]==hit[5]) && last[4]==hit[4] && Math.abs(last[0]-hit[0])<=6 && Math.abs(last[1]-hit[1])<=6;
+        if(last==null || hit==null || last.length!=hit.length || (hit.length!=5 && hit.length!=6))return false;
+        int tolerance=Math.max(12,Math.min(32,Math.min(hit[2],hit[3])/45));
+        return (last[0]<0)==(hit[0]<0) && last[2]==hit[2] && last[3]==hit[3] && (hit.length==5 || last[5]==hit[5]) && last[4]==hit[4] && Math.abs(last[0]-hit[0])<=tolerance && Math.abs(last[1]-hit[1])<=tolerance;
     }
     static boolean clickable(int[] hit,int expected,int ordinal){
         return ordinal>=1 && ordinal<=expected && hit[4]==expected && hit[0]>0 && hit[1]>0;

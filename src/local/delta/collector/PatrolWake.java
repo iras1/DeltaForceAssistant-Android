@@ -15,6 +15,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import com.aliothmoon.maafw.schedule.ScheduleWakeLock;
 
 final class PatrolWake {
     static final String ACTION_OPEN_DUE = "local.delta.collector.OPEN_PATROL_DUE";
@@ -26,6 +27,7 @@ final class PatrolWake {
     private static final long WAIT_MS = 120_000;
     private static final long RECHECK_MS = 400;
     private static Attempt active;
+    private static PowerManager.WakeLock scheduledWake;
 
     private PatrolWake() {}
 
@@ -35,19 +37,20 @@ final class PatrolWake {
         return power.isInteractive() && !keyguard.isKeyguardLocked() && !keyguard.isDeviceLocked();
     }
 
-    @SuppressWarnings("deprecation")
     static void wake(Context context) {
-        PowerManager power = context.getSystemService(PowerManager.class);
-        if (power.isInteractive()) return;
+        if (ScheduleWakeLock.held(scheduledWake)) return;
         try {
-            PowerManager.WakeLock lock = power.newWakeLock(
-                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                    "delta:scheduledPatrol");
-            lock.setReferenceCounted(false);
-            lock.acquire(WAKE_MS);
-        } catch (SecurityException ignored) {
-            // A device policy may deny the wake. The notification still opens the task desk.
+            PowerManager power = context.getSystemService(PowerManager.class);
+            if (power == null || power.isInteractive()) return;
+            scheduledWake = ScheduleWakeLock.screen(context, WAKE_MS, "delta:scheduledPatrol", true);
+        } catch (RuntimeException denied) {
+            Diagnostics.event("patrol.alarm.wake.unavailable");
         }
+    }
+
+    static void releaseWake() {
+        ScheduleWakeLock.release(scheduledWake);
+        scheduledWake = null;
     }
 
     static void openIfLocked(Context context, PatrolAlarmReceiver.Pass pass) {
@@ -67,6 +70,11 @@ final class PatrolWake {
     }
 
     static void notifyDue(Context context, PatrolAlarmReceiver.Pass pass) {
+        try { postNotice(context, pass); }
+        catch (RuntimeException ignored) { Diagnostics.event("patrol.notice.unavailable"); }
+    }
+
+    private static void postNotice(Context context, PatrolAlarmReceiver.Pass pass) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (!manager.areNotificationsEnabled()) return;
         manager.createNotificationChannel(new NotificationChannel(
@@ -78,11 +86,14 @@ final class PatrolWake {
         boolean locked = keyguard.isKeyguardLocked() || keyguard.isDeviceLocked();
         String message;
         if (pass.test) message = locked ? "请完成系统解锁，查看唤醒测试结果。" : "点此查看唤醒测试结果。";
-        else message = locked ? "请完成系统解锁，再打开任务台继续巡查。" : "点此打开任务台继续巡查。";
+        else message = ScheduleHints.action(locked);
+        String detail = pass.test ? message : message+"\n"+ScheduleHints.recovery(
+                AutoStartTargets.popupSettings(android.os.Build.MANUFACTURER,android.os.Build.BRAND));
         Notification notice = new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_popup_sync)
-                .setContentTitle(pass.test ? "定时唤醒测试已到时" : "定时巡查待处理")
+                .setContentTitle(pass.test ? "定时唤醒测试已到时" : pass.flowTest ? "流程测试已到时" : "定时巡查待处理")
                 .setContentText(message)
+                .setStyle(new Notification.BigTextStyle().bigText(detail))
                 .setContentIntent(openDesk)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setOnlyAlertOnce(true)
@@ -92,7 +103,8 @@ final class PatrolWake {
     }
 
     static void clearNotice(Context context) {
-        context.getSystemService(NotificationManager.class).cancel(NOTICE_ID);
+        try { context.getSystemService(NotificationManager.class).cancel(NOTICE_ID); }
+        catch (RuntimeException ignored) { Diagnostics.event("patrol.notice.cancel.unavailable"); }
     }
 
     // Activity entry points run on the main thread.

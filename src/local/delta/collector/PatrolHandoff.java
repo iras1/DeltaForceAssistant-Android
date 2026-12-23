@@ -1,109 +1,81 @@
 package local.delta.collector;
 
-import android.app.*;
+import android.app.Notification;
 import android.content.*;
 import android.os.*;
+import com.aliothmoon.maafw.schedule.ScheduleExecutionService;
+import com.aliothmoon.maafw.schedule.ScheduleReceiver;
 import java.util.Arrays;
 import rikka.shizuku.Shizuku;
 
 /**
- * Cold alarm bootstrap. A locked phone may refuse to create Main altogether.
- * Only this short-lived service owns the wake step; Main remains the sole
- * claimant of a round. No game operations or new permission requests here.
+ * Cold alarm adapter. Main remains the sole claimant of a round. The Maa service owns foreground
+ * promotion, handoff deadlines, cancellation and CPU locks. No game operations or permission requests.
  */
-public final class PatrolHandoff extends Service {
-    private static final String EXTRA="pendingPass";
-    private static PatrolHandoff active; // main thread only
-    private final Handler ui=new Handler(Looper.getMainLooper());
-    private final Runnable deadline=()->finish("timeout");
-    private PowerManager.WakeLock lock;
+public final class PatrolHandoff extends ScheduleExecutionService<PatrolAlarmReceiver.Pass> {
     private SharedPreferences prefs;
-    private volatile PatrolAlarmReceiver.Pass pass;
     private TransientControl link;
-    private volatile boolean stopped;
     private boolean started;
-    private long until;
 
     static boolean dispatch(Context context,PatrolAlarmReceiver.Pass pass){
         if(PatrolWake.isReady(context) || context.getSharedPreferences("Main",0).getBoolean("useRoot",false))return false;
-        try{
-            return context.startForegroundService(new Intent(context,PatrolHandoff.class)
-                    .putExtra(EXTRA,pass.token))!=null;
-        }catch(RuntimeException denied){
+        try{return ScheduleReceiver.dispatch(context,PatrolHandoff.class,pass.token);}
+        catch(RuntimeException denied){
             Diagnostics.event("patrol.handoff.denied "+denied.getClass().getSimpleName());
             return false;
         }
     }
 
-    static boolean owns(PatrolAlarmReceiver.Pass p){
-        return active!=null && p!=null && active.pass.token.equals(p.token);
-    }
-    static void cancelPending(){
-        if(active!=null)active.finish("cancel");
-    }
+    static boolean owns(PatrolAlarmReceiver.Pass p){return p!=null && ownsToken(p.token);}
+    static void cancelPending(){cancelExecution();}
 
-    @Override public IBinder onBind(Intent intent){return null;}
-    @Override public int onStartCommand(Intent intent,int flags,int id){
-        boolean foreground=false;
-        try{
-            startForeground(38,PatrolService.notification(this,"patrol","循环巡检")
-                    .setContentTitle("特勤处助手").setContentText("定时任务已到时，正在检查控制服务").build());
-            foreground=true;
-        }catch(RuntimeException denied){Diagnostics.event("patrol.handoff.foreground.denied");}
+    @Override protected void event(String message){Diagnostics.event(message);}
+    @Override protected Notification notification(){
+        return PatrolService.notification(this,"patrol","循环巡检")
+                .setContentTitle("特勤处助手").setContentText("定时任务已到时，正在检查控制服务").build();
+    }
+    @Override protected PatrolAlarmReceiver.Pass resolve(String token){
+        if(!PatrolAlarmReceiver.matches(this,token))return null;
         PatrolAlarmReceiver.Pass due=PatrolAlarmReceiver.pending(this);
-        if(due==null || intent==null || !due.token.equals(intent.getStringExtra(EXTRA)) || !due.due()){
-            if(active==null)stopSelf(id);
-            return START_NOT_STICKY;
-        }
-        if(owns(due))return START_NOT_STICKY;
-        if(active!=null)active.release();
-        if(Main.deliverPatrolAlarm(due)){stopSelf(id);return START_NOT_STICKY;}
+        return due!=null && token.equals(due.token) && due.due()?due:null;
+    }
+    @Override protected boolean deliverWarm(PatrolAlarmReceiver.Pass ticket){
+        return Main.deliverPatrolAlarm(ticket);
+    }
+    @Override protected void begin(PatrolAlarmReceiver.Pass ticket){
         prefs=getSharedPreferences("Main",0);
-        pass=due;
-        active=this;
-        stopped=false;
         started=false;
-        if(!foreground || !eligible() || PatrolWake.isReady(this)){
-            finish("initial");
-            return START_NOT_STICKY;
-        }
-        try{
-            lock=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"delta:handoff");
-            lock.acquire(31000);
-        }catch(RuntimeException denied){Diagnostics.event("patrol.handoff.lock.denied");}
-        until=SystemClock.elapsedRealtime()+4000;
-        ui.postDelayed(deadline,30000);
-        connect();
-        return START_NOT_STICKY;
+        connect(ticket,SystemClock.elapsedRealtime()+4000);
     }
 
-    private boolean eligible(){return eligible(pass);}
     private boolean eligible(PatrolAlarmReceiver.Pass ticket){
-        return !stopped && ticket==pass && !prefs.getBoolean("useRoot",false)
+        return isCurrent(ticket) && !prefs.getBoolean("useRoot",false)
                 && prefs.getBoolean(GuidePolicy.COMPLETE,false)
                 && !ticket.exclusions(this).blockedNow() && ticket.due()
                 && PatrolAlarmReceiver.current(this,ticket);
     }
 
-    private void connect(){
-        if(!eligible() || PatrolWake.isReady(this)){finish("ready");return;}
+    private void connect(PatrolAlarmReceiver.Pass ticket,long until){
+        try{connectIfReady(ticket,until);}
+        catch(RuntimeException | LinkageError unavailable){finish(ticket,"unavailable");}
+    }
+
+    private void connectIfReady(PatrolAlarmReceiver.Pass ticket,long until){
+        if(!eligible(ticket) || PatrolWake.isReady(this)){finish(ticket,"ready");return;}
         IBinder server=Shizuku.getBinder();
         if(server==null || !server.isBinderAlive()){
-            if(SystemClock.elapsedRealtime()<until)ui.postDelayed(this::connect,150);
-            else finish("offline");
+            if(SystemClock.elapsedRealtime()<until)ui.postDelayed(()->connect(ticket,until),150);
+            else finish(ticket,"offline");
             return;
         }
-        final PatrolAlarmReceiver.Pass ticket=pass;
         link=new TransientControl(this,"patrol",()->eligible(ticket),new CompatLink.Listener(){
             public void ready(IBinder binder){
-                if(stopped || ticket!=pass || started)return;
+                if(!isCurrent(ticket) || started)return;
                 started=true;
-                if(!eligible()){finish("expired");return;}
+                if(!eligible(ticket)){finish(ticket,"expired");return;}
                 new Thread(()->wake(ticket,IScreen.Stub.asInterface(binder)),"patrol-handoff").start();
             }
-            public void lost(String reason){
-                if(ticket==pass)finish("disconnected");
-            }
+            public void lost(String reason){finish(ticket,"disconnected");}
         });
         link.start();
     }
@@ -128,42 +100,29 @@ public final class PatrolHandoff extends Service {
         }finally{
             if(value!=null)Arrays.fill(value,(byte)0);
             boolean attempted=submitted;
-            ui.post(()->{
-                if(ticket!=pass || stopped)return;
-                waitForScreen(SystemClock.elapsedRealtime()+1500,attempted);
-            });
+            ui.post(()->waitForScreen(ticket,SystemClock.elapsedRealtime()+1500,attempted));
         }
     }
 
-    private void waitForScreen(long limit,boolean attempted){
-        if(!eligible() || PatrolWake.isReady(this)){finish("wake");return;}
+    private void waitForScreen(PatrolAlarmReceiver.Pass ticket,long limit,boolean attempted){
+        if(!eligible(ticket) || PatrolWake.isReady(this)){finish(ticket,"wake");return;}
         if(SystemClock.elapsedRealtime()>=limit){
             if(attempted)prefs.edit().putBoolean("patrolUnlock",false).apply();
-            finish("locked");
-        }else ui.postDelayed(()->waitForScreen(limit,attempted),150);
+            finish(ticket,"locked");
+        }else ui.postDelayed(()->waitForScreen(ticket,limit,attempted),150);
     }
 
-    private void release(){
-        stopped=true;
-        if(active==this)active=null;
-        ui.removeCallbacksAndMessages(null);
-        if(link!=null){link.close();link=null;}
-        if(lock!=null && lock.isHeld())lock.release();
-        lock=null;
+    @Override protected void release(PatrolAlarmReceiver.Pass ticket){
+        TransientControl previous=link;
+        link=null;
+        if(previous!=null)previous.close();
     }
-    private void finish(String reason){
-        if(stopped || active!=this)return;
-        release();
-        stopSelf();
-        Diagnostics.event("patrol.handoff."+reason);
-        if("cancel".equals(reason))return;
-        PatrolAlarmReceiver.Pass current=PatrolAlarmReceiver.pending(this);
-        if(current==null || !current.token.equals(pass.token) || !current.due())return;
-        if(Main.deliverPatrolAlarm(current))return;
+
+    @Override protected void completed(PatrolAlarmReceiver.Pass ticket){
+        PatrolAlarmReceiver.Pass current=resolve(ticket.token);
+        if(current==null || deliverWarm(current))return;
         if(PatrolAlarmReceiver.deferExcluded(this,current))return;
         PatrolWake.notifyDue(this,current);
         PatrolWake.openDue(this,current);
     }
-
-    @Override public void onDestroy(){release();super.onDestroy();}
 }

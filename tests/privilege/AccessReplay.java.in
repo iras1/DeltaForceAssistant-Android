@@ -1,0 +1,127 @@
+package com.aliothmoon.maafw.privileged;
+
+import com.aliothmoon.maafw.domain.RemoteBackend;
+import static com.aliothmoon.maafw.privileged.AccessReplay.ShizukuManager.SERVER;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+
+public final class AccessReplay {
+    static int checks;
+    static void check(boolean value){if(!value)throw new AssertionError("case "+(checks+1));checks++;}
+    static class SystemClock {static long elapsedRealtime(){return TimeUnit.NANOSECONDS.toMillis(System.nanoTime());}}
+    static class PackageManager {static final int PERMISSION_GRANTED=0;}
+    static class IBinder {
+        final int uid;
+        boolean allowed=true;
+        volatile CountDownLatch entered,gate;
+        IBinder(int uid){this.uid=uid;}
+        boolean pingBinder(){return true;}
+        int getUid(){return uid;}
+        boolean checkSelfPermission()throws Exception{
+            if(gate!=null){entered.countDown();gate.await(8,TimeUnit.SECONDS);}
+            return allowed;
+        }
+    }
+    static class IShizukuService {static class Stub {static IBinder asInterface(IBinder binder){return binder;}}}
+    static class Shizuku {
+        static volatile IBinder server;
+        static boolean cached;
+        static IBinder getBinder(){return server;} static boolean pingBinder(){return server!=null;}
+        static int checkSelfPermission(){return cached?0:-1;}
+    }
+    static class Shell {
+        boolean root=true,alive=true;
+        boolean isRoot(){return root;} boolean isAlive(){return alive;}
+    }
+    // INSERT_ShizukuManager
+    // INSERT_RemoteAccessCoordinator
+
+    static void rejected(RemoteAccessCoordinator c,Shell session)throws Exception{
+        try{c.authorizeLaunch(session);throw new AssertionError("unexpected grant");}
+        catch(SecurityException expected){check(c.workerUid()<0);}
+        finally{c.close();}
+    }
+
+    static void root()throws Exception{
+        Shell session=new Shell();
+        RemoteAccessCoordinator c=new RemoteAccessCoordinator(RemoteBackend.ROOT,null,false);
+        check(c.validate(true)==0 && c.authorizeLaunch(session)==0 && c.workerUid()==2000);
+        session.alive=false;
+        check(c.validate(true)==1); // Shell closed after handoff, current worker still authorized.
+        c.close();check(c.validate(true)==0);
+        rejected(new RemoteAccessCoordinator(RemoteBackend.ROOT,null,false),session);
+        session.alive=true;session.root=false;
+        rejected(new RemoteAccessCoordinator(RemoteBackend.ROOT,null,false),session);
+        rejected(new RemoteAccessCoordinator(RemoteBackend.ROOT,null,false),null);
+    }
+
+    static RemoteAccessCoordinator fresh(int uid,boolean independent)throws Exception{
+        Shizuku.server=new IBinder(uid);
+        RemoteAccessCoordinator c=new RemoteAccessCoordinator(RemoteBackend.SHIZUKU,Shizuku.server,independent);
+        check(c.authorizeLaunch(null)==uid);
+        check(c.workerUid()==(independent?2000:uid));
+        check(c.validate(true)>0 && c.validate(true)==1);
+        return c;
+    }
+
+    static void access()throws Exception{
+        check(ShizukuManager.nextRequest()!=ShizukuManager.nextRequest());
+        check(ShizukuManager.refresh()==ShizukuReadiness.NOT_RUNNING);
+        Shizuku.server=new IBinder(2000);
+        check(ShizukuManager.refresh()==ShizukuReadiness.NEED_AUTH);
+        Shizuku.cached=true;
+        check(ShizukuManager.refresh()==ShizukuReadiness.READY);
+        Shizuku.server.allowed=false;
+        check(!ShizukuManager.granted(Shizuku.server));
+        rejected(new RemoteAccessCoordinator(RemoteBackend.SHIZUKU,Shizuku.server,true),null);
+        Shizuku.server=new IBinder(5000);
+        rejected(new RemoteAccessCoordinator(RemoteBackend.SHIZUKU,Shizuku.server,true),null);
+        for(int uid:new int[]{0,2000}){
+            RemoteAccessCoordinator direct=fresh(uid,true);
+            Shizuku.server=new IBinder(uid);
+            check(direct.validate(false)==1); // Background watch must not consume the reconnect signal.
+            check(direct.validate(true)==2 && direct.validate(true)==1);
+            Shizuku.server.allowed=false;
+            check(direct.validate(true)==0 && direct.failure().contains("撤回"));
+            Shizuku.server.allowed=true;
+            check(direct.validate(true)==0);
+            direct.close();
+            RemoteAccessCoordinator switched=fresh(uid,true);
+            Shizuku.server=new IBinder(uid==0?2000:0);
+            check(switched.validate(true)==0 && switched.failure().contains("切换"));
+            switched.close();
+            RemoteAccessCoordinator rish=fresh(uid,false);
+            Shizuku.server=new IBinder(uid);
+            check(rish.validate(true)==0);
+            rish.close();
+        }
+    }
+
+    static void race()throws Exception{
+        ExecutorService pool=Executors.newFixedThreadPool(2);
+        try{
+            for(boolean close:new boolean[]{true,false}){
+                RemoteAccessCoordinator old=fresh(2000,true);
+                IBinder blocked=Shizuku.server;
+                blocked.entered=new CountDownLatch(1);
+                blocked.gate=new CountDownLatch(1);
+                Future<Integer> late=pool.submit(()->old.validate(true));
+                check(blocked.entered.await(1,TimeUnit.SECONDS));
+                if(close)old.close();
+                RemoteAccessCoordinator next=fresh(2000,true);
+                if(close)blocked.gate.countDown();
+                check(late.get(5,TimeUnit.SECONDS)==0);
+                if(!close)check(old.failure().contains("超时"));
+                blocked.gate.countDown();
+                check(next.validate(true)==1);
+                old.close();next.close();
+            }
+        }finally{pool.shutdownNow();}
+    }
+
+    public static void main(String[] args)throws Exception{
+        root();access();race();
+        System.out.println("PASS Maa grant validation: fresh/revoked/changed, stalled permission IPC, exact rish source, Root ("+checks+")");
+    }
+}

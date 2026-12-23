@@ -31,12 +31,12 @@ public final class GameAudioChecks {
         check(audio.tick(c,token,"0")==1);
         main.volume=.35f;
         check(audio.tick(c,token,"0")==-1 && main.writes==2);
-        check(audio.stop(token)==1 && next.volume==1 && silent.volume==0 && main.volume==.35f);
+        check(audio.stop(token)==0 && next.volume==0 && next.writes==1 && silent.volume==0 && main.volume==.35f);
         check(audio.stop(token)==0 && other.writes==0 && secondary.writes==0);
         check(audio.tick(c,token,"999")==GameGain.PENDING && secondary.volume==0);
         check(audio.tick(c,token,"999")==1 && main.volume==.35f);
         check(audio.stop(new Binder())==0 && secondary.volume==0);
-        token.die();check(secondary.volume==1 && silent.writes==0);
+        token.die();check(secondary.volume==0 && secondary.writes==1 && silent.writes==0);
         tracks.clear();token=new Binder();
         AudioPlaybackConfiguration quiet=add(game,12,0);
         check(audio.tick(c,token,"0")==2 && quiet.writes==0);
@@ -46,7 +46,7 @@ public final class GameAudioChecks {
         AudioPlaybackConfiguration late=add(game,13,1);
         quiet.volume=1;
         check(audio.tick(c,token,"0")==GameGain.PENDING && late.volume==0 && quiet.volume==0);
-        check(audio.stop(token)==2 && late.volume==1 && quiet.volume==1);
+        check(audio.stop(token)==0 && late.volume==0 && quiet.volume==0);
         tracks.clear();
         AudioPlaybackConfiguration bad=add(game,8,1);bad.ignore=true;
         for(int i=0;i<3;i++)check(audio.tick(c,token,"0")==GameGain.PENDING);
@@ -55,7 +55,7 @@ public final class GameAudioChecks {
         tracks.clear();AudioPlaybackConfiguration paused=add(game,9,1);paused.state=3;
         check(audio.tick(c,token,"0")==0 && paused.writes==0);
         paused.state=2;audio.tick(c,token,"0");audio.tick(c,token,"0");paused.state=3;
-        check(audio.stop(token)==1 && paused.volume==1);
+        check(audio.stop(token)==0 && paused.volume==0);
         tracks.clear();add(-1,-1,1);
         check(audio.tick(c,token,"0")==-1);audio.stop(token);
         tracks.clear();add(game,10,1).missing=true;
@@ -74,7 +74,7 @@ public final class GameAudioChecks {
         music.volume=.68f;tracks.add(music);
         check(audio.tick(c,token,"0")==1 && music.applies==1);
         music.failRemove=true;
-        check(audio.stop(token)==2 && music.removes==2 && music.curveId==0 && music.volume==.68f);
+        check(audio.stop(token)==0 && music.removes==0 && music.curveId!=0 && music.volume==.68f);
         check(faded.curveId==17 && faded.removes==0 && faded.writes==0);
         tracks.clear();
         AudioPlaybackConfiguration ignored=add(game,17,1);
@@ -82,26 +82,22 @@ public final class GameAudioChecks {
         check(audio.tick(c,token,"0")==GameGain.PENDING && ignored.writes==0);
         check(audio.tick(c,token,"0")==GameGain.PENDING && ignored.volume==0);
         check(audio.tick(c,token,"0")==1);
-        check(audio.stop(token)==1 && ignored.volume==1 && ignored.removes==1);
+        check(audio.stop(token)==0 && ignored.volume==0 && ignored.removes==0);
         tracks.clear();
         AudioPlaybackConfiguration quick=add(game,18,.6f);quick.kind=1;
         check(audio.tick(c,token,"0")==GameGain.PENDING && quick.curveId!=0);
-        token.die();check(quick.curveId==0 && quick.volume==.6f);
+        token.die();check(quick.curveId!=0 && quick.volume==.6f);
         token=new Binder();
         tracks.clear();
         AudioPlaybackConfiguration transientTrack=add(game,19,1);
         check(audio.tick(c,token,"0")==GameGain.PENDING);
-        IAudioService.missingReads=1;
-        check(audio.stop(token)==1 && transientTrack.volume==1);
-        check(audio.tick(c,token,"0")==GameGain.PENDING);
         IAudioService.failedReads=1;
-        check(audio.stop(token)==1 && transientTrack.volume==1);
-        check(audio.tick(c,token,"0")==GameGain.PENDING);
+        check(audio.stop(token)==0 && transientTrack.volume==0 && transientTrack.writes==1);
+        check(IAudioService.failedReads==1);
+        IAudioService.failedReads=0;
+        check(audio.tick(c,token,"0")==GameGain.ALREADY);
         transientTrack.volume=.41f;
         check(audio.stop(token)==0 && transientTrack.volume==.41f);
-        check(audio.tick(c,token,"0")==GameGain.PENDING);
-        transientTrack.ignore=true;
-        check(audio.stop(token)==-1);
         tracks.clear();
         Main app=new Main();RoundSound client=new RoundSound(app);
         try{
@@ -115,10 +111,10 @@ public final class GameAudioChecks {
             check(app.timer.delay==140);
             s.code=1;app.timer.delayed.run();app.timer.next();
             check(app.binds==0 && Toast.last.contains("单独") && app.timer.delay==1500);
-            client.stop();app.timer.next();
+            client.stop();s.awaitStop();
             callback.onPlaybackConfigChanged(tracks);
             check(app.manager.callback==null);
-            check(s.stops==1 && Toast.last.contains("解除") && app.timer.delayed==null);
+            check(s.stops==1 && Toast.last.contains("单独") && app.timer.delayed==null);
             s.code=-1;client.start(s);client.stop();app.timer.next();
             check(app.binds==0);
             client.start(s);app.timer.next();check(app.binds==1);
@@ -223,14 +219,17 @@ class Toast{
     void show(){}
 }
 class DeadObjectException extends Exception {}
-class IScreen{
+class IScreen {
+    final CountDownLatch stopped=new CountDownLatch(1);
+    void awaitStop()throws Exception{checkStopped(stopped.await(3,TimeUnit.SECONDS));}
+    void checkStopped(boolean ok){if(!ok)throw new AssertionError("no stop");}
     volatile int code,stops;boolean dead;
     Binder binder=new Binder();
     IBinder asBinder(){return binder;}
     int gameAudio(IBinder token,boolean enable)throws Exception{
         if(dead && enable)throw new DeadObjectException();
         if(enable)return code;
-        stops++;return code==1?1:0;
+        stops++;stopped.countDown();return code==1?1:0;
     }
 }
 class VolumeShaper {

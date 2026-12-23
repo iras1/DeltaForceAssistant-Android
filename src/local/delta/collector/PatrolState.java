@@ -21,6 +21,25 @@ final class PatrolState {
         if(interrupted)return new PatrolState("上次任务已中断","请核对计划后重新启动","重新启动",true);
         return new PatrolState("尚未启动任务","","开始任务",false);
     }
+    PatrolState interruptedBy(String reason){
+        if(!alert || reason.isEmpty())return this;
+        return new PatrolState(status,reason+"\n"+detail,button,true);
+    }
+    PatrolState retrying(String reason){
+        if(reason.isEmpty())return this;
+        String title=alert?status:"本轮异常，等待重试";
+        return new PatrolState(title,detail+"\n"+reason,button,true);
+    }
+    static boolean connection(String report){
+        return report!=null && report.replaceFirst("^已暂停[：:]?\\s*","").startsWith("连接超时");
+    }
+    static String notificationReason(String report){
+        return connection(report)?report.replaceFirst("^已暂停[：:]?\\s*",""):summary(report);
+    }
+    static String summary(String report){
+        String reason=report.split("\n",2)[0].replaceFirst("^已暂停[：:]?","").trim();
+        return reason.isEmpty()?"本轮执行失败":reason;
+    }
     static PatrolState running(String status){
         return new PatrolState(status,"","停止任务",false);
     }

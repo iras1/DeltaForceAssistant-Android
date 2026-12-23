@@ -1,9 +1,11 @@
+// Local Delta Assistant adapter, 2026-12-21. Use the allocated MaaFwApp display's actual name.
 package local.delta.collector;
 
 import android.app.Activity;
 import android.os.Bundle;
 import android.widget.TextView;
 import android.view.Gravity;
+import com.aliothmoon.maafw.constant.DefaultDisplayConfig;
 
 /** A temporary, separate task on a newly allocated secondary display only. */
 public final class DisplayPrimer extends Activity {
@@ -11,7 +13,7 @@ public final class DisplayPrimer extends Activity {
         super.onCreate(state);
         int id=getIntent().getIntExtra("targetDisplay",-1);
         if(id<=0 || getDisplay()==null || getDisplay().getDisplayId()!=id
-                || !"DeltaCollector".equals(getDisplay().getName())){
+                || !DefaultDisplayConfig.VD_NAME.equals(getDisplay().getName())){
             finishAndRemoveTask();
             return;
         }

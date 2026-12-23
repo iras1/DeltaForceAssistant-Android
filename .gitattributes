@@ -6,3 +6,5 @@
 assets/** -text
 *.onnx binary
 *.png binary
+assets/maa_claims.json binary
+licenses/MaaFramework-LICENSE.txt binary

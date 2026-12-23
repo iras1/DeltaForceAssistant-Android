@@ -51,9 +51,9 @@ final class GameAudio {
         try{
             owner.unlinkToDeath(death,0);
         }catch(RuntimeException ignored){}
-        try{return gain.restore(players::read);}
-        catch(Exception | LinkageError unavailable){return -1;}
-        finally{owner=null;death=null;players=null;gain=null;failures=0;}
+        // Release the lease without changing a player's gain or volume curve.
+        owner=null;death=null;players=null;gain=null;failures=0;
+        return 0;
     }
 
     private static final class Players {
@@ -100,7 +100,6 @@ final class GameAudio {
                     public boolean silent(){return (flags&clientVolume)!=0;}
                     public boolean shaped(){return curve!=null && (flags&curve.mutedBit)!=0;}
                     public boolean shape()throws Exception{return curve!=null && curve.attach(c,proxy.invoke(c));}
-                    public void removeShape()throws Exception{curve.remove(proxy.invoke(c));}
                     public void gain(float value)throws Exception{
                         Object target=proxy.invoke(c);
                         if(target==null)throw new SecurityException("no player proxy");

@@ -6,7 +6,7 @@ import static local.delta.collector.HelperSetup.*;
 public final class PermissionChecks {
     private static int tests;
     static void check(boolean v){if(!v)throw new AssertionError("case "+tests);tests++;}
-    public static void main(String[] args){
+    public static void main(String[] args)throws Exception {
         check("已自动获取".equals(PermissionOptions.autoAction(true,true,true)));
         check("已授权".equals(PermissionOptions.autoAction(true,true,false)));
         check("授权".equals(PermissionOptions.autoAction(true,false,true)));
@@ -90,6 +90,29 @@ public final class PermissionChecks {
             check(AutoStartTargets.xiaomi("unknown",brand)==Arrays.asList("Xiaomi","Redmi","POCO").contains(brand));
         }
         check(AutoStartTargets.forBrand("google","Pixel").length==0);
+        int basics=OVERLAY|ALARMS|POWER|NOTIFICATIONS;
+        Command unexpected=a->{throw new AssertionError("write not permitted");};
+        check(apply(35,0,basics|READ_ONLY,unexpected,b->true)==0);
+        check(apply(35,0,basics,a->true,b->false)==0);
+        check(apply(35,0,basics,a->{throw new java.io.IOException("lost reply");},b->b==ALARMS)==ALARMS);
+        check(apply(35,10,basics,a->{
+            check(!Arrays.asList(a).contains("deviceidle") && Arrays.asList(a).contains("10"));
+            check(Arrays.asList(a).contains("local.delta.collector"));
+            return false;
+        },b->true)==(basics&~POWER));
+        check(apply(33,0,basics,a->{throw new InterruptedException();},b->{throw new AssertionError();})==0);
+        check(Thread.interrupted());
+        VendorOps stop=new Fake(){public int check(int code)throws InterruptedException{
+            throw new InterruptedException();
+        }};
+        check(background(10,true,VENDOR,never,unexpected,stop)==0 && Thread.interrupted());
+        Thread.currentThread().interrupt();
+        check(background(10,true,all,never,unexpected,ops)==0 && Thread.interrupted());
+        check(verify(null,10,OVERLAY,a->{
+            check(a[4].equals("10") && a[5].equals("local.delta.collector"));
+            return "SYSTEM_ALERT_WINDOW: allow";
+        }));
+        check(!verify(null,0,ALARMS,a->"SYSTEM_ALERT_WINDOW: allow"));
         System.out.println(tests+" permission checks passed");
     }
 }

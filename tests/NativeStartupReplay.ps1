@@ -12,7 +12,7 @@ function Extract-Method([string]$start,[string]$stop){
     $service.Substring($a,$b-$a).Replace('@Override ','')
 }
 $gesture=Extract-Method 'public synchronized String gesture(' '@Override public String gameProbe'
-$close=Extract-Method 'public synchronized String closeScreenAndStopGame(' '@Override public synchronized String wakeForPatrol'
+# Scoped launch and stop are replayed in ActivityReplay.ps1.
 $m=@'
 class SystemClock {
  static long t=1;
@@ -39,44 +39,40 @@ class NativeCapture {
   return new Bitmap(color==43?2304:2400,1080,color);
  }
 }
-class ComponentName {
- static ComponentName unflattenFromString(String s){return ScreenService.game;}
- String getPackageName(){return GuidePolicy.GAME;}
-}
-class GuidePolicy {static final String GAME="test.game";}
-class Pinky {static String user(String v){return v.contains("@")?"999":"";}}
 class Display {
  Display getDisplay(){return this;}
  int getDisplayId(){return 51;}
 }
+// Intercept the transport only. Preserve the real frame and dispatch decisions in both modes.
+class MaaInput {
+ String send(int display,int x,int y,int a,int b,int ms,java.util.function.BooleanSupplier current){
+  if(!current.getAsBoolean())throw new AssertionError("input after cancellation");
+  return ScreenService.command("/system/bin/input","-d",""+display,ms==0?"tap":"swipe",""+x,""+y,""+a,""+b);
+ }
+}
 class ScreenService {
- static final ComponentName game=new ComponentName();
- ComponentName activeComponent=game;
+ final MaaInput input=new MaaInput();
+ Object activeComponent=new Object();
  Display display=new Display();
  Object generation=new Object();
- String activeEntry="test.game/.Game",activeUser="";
- static int taps,stops;
+ static int taps;
  static String last="";
  static String command(String... a){
   last=String.join(" ",a);
   if(a[0].endsWith("input"))taps++;
-  else if(a[1].equals("force-stop"))stops++;
-  else if(a[1].equals("package"))return "test.game/.Game";
   else throw new AssertionError("unexpected query "+last);
   return "";
  }
  void checkLaunch(Object token){if(token!=generation)throw new AssertionError();}
- ComponentName parseComponent(String v){return game;}
- String targetUser(String v){return Pinky.user(v);}
- void closeScreen(){activeComponent=null;}
  int virtualStartupFocus(){throw new AssertionError("focus gate");}
 METHODS
 }
+class Log { static void i(String tag,String text){} }
 class Probe {
  static int checks;
  static void check(boolean ok){if(!ok)throw new AssertionError("case "+checks+" last="+ScreenService.last);checks++;}
  public static void main(String[] args){
-  NativeScreen n=new NativeScreen();
+  NativeScreen n=new NativeScreen(new MaaInput());
   long[] info=new long[2];
   NativeCapture.portrait=4;
   check(n.frame(info)!=null && SystemClock.t==721);
@@ -98,16 +94,11 @@ class Probe {
   check(n.frame(info)==null && NativeCapture.frames==before+2);
   NativeCapture.portrait=100;
   long since=SystemClock.t;
-  check(new NativeScreen().frame(info)==null && SystemClock.t-since>=10000 && SystemClock.t-since<10200);
+  check(new NativeScreen(new MaaInput()).frame(info)==null && SystemClock.t-since>=10000 && SystemClock.t-since<10200);
   ScreenService remote=new ScreenService();
   check(remote.gesture(1,2,1,2,0).isEmpty() && ScreenService.last.contains("-d 51 tap 1 2"));
   check(remote.gesture(1,2,2,3,200).isEmpty() && ScreenService.taps==4);
-  check(remote.closeScreenAndStopGame(remote.activeEntry).isEmpty() && ScreenService.last.equals("/system/bin/am force-stop test.game"));
-  check(remote.closeScreenAndStopGame(remote.activeEntry).isEmpty() && ScreenService.last.equals("/system/bin/am force-stop test.game"));
-  remote.activeComponent=ScreenService.game;remote.activeUser="999";
-  check(remote.closeScreenAndStopGame(remote.activeEntry).isEmpty() && ScreenService.last.equals("/system/bin/am force-stop --user 999 test.game"));
-  check(ScreenService.stops==3);
-  n=new NativeScreen();
+  n=new NativeScreen(new MaaInput());
   check(n.frame(info)!=null);
   SystemClock.t+=4499;
   check(n.gesture(info[0],100,100,100,100,0).isEmpty() && ScreenService.taps==5);
@@ -126,11 +117,20 @@ class Probe {
    if(k==3)check(r.isEmpty() && ScreenService.taps==sent+1);
    else check(r.contains("reason="+(k==4?"size":k==5?"global_local":k==6?"expired_before_capture":"local")) && ScreenService.taps==sent);
   }
+  NativeCapture.color=0;
+  check(n.frame(info)!=null);
+  long began=SystemClock.t;
+  int count=ScreenService.taps;
+  check(n.doubleTap(info[0],950,664).isEmpty() && ScreenService.taps==count+2);
+  check(SystemClock.t-began==90);
+  check(n.frame(info)!=null);
+  NativeCapture.color=0xffffff;
+  check(n.doubleTap(info[0],950,664).contains("reason=") && ScreenService.taps==count+2);
   System.out.println("PASS "+checks+" native, virtual, cancel, frame change and stop checks (commands intercepted)");
  }
 }
 '@
-$body=($src+[char]10+$m.Replace('METHODS',($gesture+[char]10+$close))).Replace('import java.io.*;','import java.io.*; import java.util.Arrays;')
+$body=($src+[char]10+$m.Replace('METHODS',$gesture)).Replace('import java.io.*;','import java.io.*; import java.util.Arrays;')
 [IO.File]::WriteAllText("$w/Probe.java",$body)
 & "$jdk/bin/javac.exe" --release 8 -encoding UTF-8 -d $w "$w/Probe.java"
 if($LASTEXITCODE){throw "mock compilation failed"}

@@ -22,15 +22,11 @@ public final class DisplayHintChecks {
             DisplayHint expected = sdk<33 ? DisplayHint.BASIC :
                     sdk==33 ? DisplayHint.SHARED : DisplayHint.INDEPENDENT;
             check(DisplayHint.resolve(sdk, "") == expected);
-            ScreenCompat.Result<Integer> normal = ScreenCompat.create(sdk, (flags,rate) -> flags);
-            check(DisplayHint.resolve(sdk, normal.mode) == expected);
-            ScreenCompat.Result<Integer> denied = ScreenCompat.create(sdk, (flags,rate) -> {
-                if ((flags & ScreenCompat.TRUSTED) != 0) throw new SecurityException();
-                return flags;
-            });
+            check(DisplayHint.resolve(sdk,ScreenCompat.mode(sdk,0,0x380,1))==expected);
             DisplayHint reduced = sdk<33 ? DisplayHint.BASIC : DisplayHint.DOWNGRADED;
-            check(DisplayHint.resolve(sdk, denied.mode) == reduced);
-            check(DisplayHint.resolve(sdk, ScreenCompat.effectiveMode(normal.mode, 0)) == reduced);
+            check(DisplayHint.resolve(sdk,ScreenCompat.mode(sdk,1,0x380,1))==reduced);
+            check(DisplayHint.resolve(sdk,ScreenCompat.mode(sdk,0,0,1))==reduced);
+            check(DisplayHint.resolve(sdk,ScreenCompat.mode(sdk,0,0x380,0))==reduced);
             check(DisplayHint.resolve(sdk, "") == expected);
         }
         for (DisplayHint hint : DisplayHint.values()) {

@@ -16,6 +16,7 @@ final class AppUpdates {
     static final String PAGE="https://github.com/"+REPO+"/releases";
     static final String API="https://api.github.com/repos/"+REPO+"/releases/latest";
     private static final String CERT="aec0e10785a494076b2dfcb2a20d9eeb5135e784d166e74bdcd151a6088fe954";
+    static final String BUTTON="检查更新";
     private final Main app;
     private boolean checking;
     private static final java.util.concurrent.atomic.AtomicBoolean fetching=new java.util.concurrent.atomic.AtomicBoolean();

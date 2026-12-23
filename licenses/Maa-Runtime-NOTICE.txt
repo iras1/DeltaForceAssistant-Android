@@ -1,0 +1,39 @@
+特勤处助手 · 安卓运行层 1.3.0
+修改日期 2026-12-21
+
+MaaFwApp, Aliothmoon and contributors
+GNU Affero General Public License, version 3
+https://github.com/Aliothmoon/MaaFwApp/tree/66ba63ed6f7beb5bfaa712737f8a30715388c227
+Upstream license in MaaFwApp-AGPL-3.0.txt. This modified work is distributed under the AGPL v3.
+The corresponding source is provided with this build. See docs/MaaSources.json in the source tree.
+
+Unmodified Kotlin sources under com.aliothmoon.maafw
+bridge/TouchPointerSequence.kt
+constant/DefaultDisplayConfig.kt
+constant/WakeUnlockResult.kt
+domain/RemoteBackend.kt
+remote/internal/Polling.kt
+remote/internal/ScreenPowerAttempts.kt
+remote/internal/TouchStreamParser.kt
+remote/internal/UnlockGestureCodec.kt
+privileged/RemoteServiceConnectorBackend.kt
+
+Modified by Delta Assistant contributors on 2026-12-21
+Adapted the Android foreground service, scheduled execution and wake locks, virtual display and
+primary mirror capture, frame/preview ownership, touch dispatch and geometry, user-scoped activity start/stop,
+permission verification, Shizuku and Root connectors, Binder handshakes, heartbeat and cleanup.
+Selected C++ frame-handling algorithms were adapted to Kotlin. This build includes the MaaFramework 6.0.0
+engine and local game pipelines. See MaaFramework-LICENSE.txt. The app retains its own UI, profiles, task rules, frame analysis, EGL rendering,
+local storage and checks for operations with side effects. Attribution, upstream objects and SHA-256
+digests for the 58 runtime files are in docs/MaaSources.json. Six are local support files.
+Third-party wrapper lineage includes Genymobile/scrcpy (Apache-2.0).
+https://github.com/Genymobile/scrcpy
+
+Bundled JVM runtime dependencies
+Kotlin standard library 2.3.21, JetBrains and contributors (Apache-2.0)
+https://github.com/JetBrains/kotlin
+kotlinx.coroutines core JVM 1.8.0, JetBrains and contributors (Apache-2.0)
+https://github.com/Kotlin/kotlinx.coroutines
+See Apache-2.0.txt. Other sources and previous modifications are listed in THIRD-PARTY.md.
+
+本包由特勤处助手项目独立维护，与 MaaEnd、MaaFwApp、MaaFramework 及游戏官方均无隶属关系。

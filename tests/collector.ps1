@@ -1,35 +1,21 @@
-param(
-    [Parameter(Mandatory)][string]$Jdk,
-    [Parameter(Mandatory)][string]$Platform
-)
-# Offline controller replay. The doubles inside collector/ must never go into the application.
-$ErrorActionPreference = 'Stop'
-$src = Join-Path $PSScriptRoot '../src/local/delta/collector'
-$dest = Join-Path $env:TEMP ('df-collector-test-' + [guid]::NewGuid())
-New-Item -ItemType Directory -Path $dest | Out-Null
-$files = @(
-    'HaffBalance','HaffEvidence','CollectTask','PaymentDialog','PriceChange','FlowRecovery','GameArea','HudFrame','ImageSearch',
-    'DebugStore','IncidentPolicy','TaskTrace','StationBudget','StationLevel',
-    'StationStatus','RecipeAccess','RecipeNames','AmmoNames','ExactRecipe','RecipeView','MarketGate','ProfitPlan','BatchIncome'
-) | ForEach-Object { Join-Path $src "$_.java" }
-$fixtures = Get-ChildItem -LiteralPath "$PSScriptRoot/collector" -Filter '*.java' -File
-& "$Jdk/bin/javac.exe" --release 8 -encoding UTF-8 -cp "$Platform/android.jar" -d $dest $files $fixtures.FullName "$PSScriptRoot/AmmoNamesTest.java"
-if ($LASTEXITCODE) { throw 'Collector checks failed to compile' }
-$cp = $dest + [IO.Path]::PathSeparator + "$Platform/android.jar"
-& "$Jdk/bin/java.exe" '-Dfile.encoding=UTF-8' -cp $cp local.delta.collector.CollectorChecks
-if ($LASTEXITCODE) { throw 'Collector checks failed' }
-& "$Jdk/bin/java.exe" -cp $cp local.delta.collector.AmmoNamesTest
-if ($LASTEXITCODE) { throw 'Ammo checks failed' }
-if ($env:DF_JSON_JAR) {
-    & "$Jdk/bin/java.exe" -cp "$env:DF_JSON_JAR;$cp" local.delta.collector.AmmoMigrationChecks
-    if ($LASTEXITCODE) { throw 'Migration checks failed' }
-    & "$Jdk/bin/java.exe" '-Dfile.encoding=UTF-8' -cp "$env:DF_JSON_JAR;$cp" local.delta.collector.IncomeChecks
-    if ($LASTEXITCODE) { throw 'Income checks failed' }
-} else { Write-Warning 'SKIP AmmoMigrationChecks and IncomeChecks (set DF_JSON_JAR to org.json:json:20240303)' }
-$catalog = Get-Content -LiteralPath "$PSScriptRoot/../assets/recipes.json" -Raw -Encoding utf8 | ConvertFrom-Json
-$rows = foreach($station in 'tech','work','medical','armor'){
-    foreach($item in $catalog.$station){ "$station`t$item" }
+# Offline policy and storage tests. Never run the game or send input.
+param([Parameter(Mandatory)][string]$Jdk,[Parameter(Mandatory)][string]$Platform)
+$ErrorActionPreference='Stop'
+if(!$env:DF_JSON_JAR){throw 'Set DF_JSON_JAR to org.json:json:20240303, or run tools/Test-MaaRuntime.ps1'}
+$src=Join-Path $PSScriptRoot '../src/local/delta/collector'
+$dest=New-Item -ItemType Directory -Path (Join-Path $env:TEMP ('df-collector-test-'+[guid]::NewGuid()))
+$cp="$dest;$env:DF_JSON_JAR;$Platform/android.jar"
+$files=@(Get-ChildItem -LiteralPath "$PSScriptRoot/collector" -Filter '*.java' -File).FullName
+$files+=@("$PSScriptRoot/AmmoNamesTest.java","$PSScriptRoot/reference/RecipeNames.java")
+$files+=@(('CraftFlow','CraftPass','CraftView','EntryFlow','EntryMap','FinishWait','InputResult','LinkGate','LocateOverrides','OverviewSync','PaymentCheck','Pending','PreviewLink','RecipeSearch','RefillCheck','RetryAim','Round','RoundTerms','StartCheck','Summary','WarehouseRoute','WarehouseSort','RecipeView','HudGeometry','LoginTiming','DailyExclusions','ExactRecipe','PriceChange','ImageSearch','PaymentDialog','StationBudget','HaffEvidence','CraftSettings','CraftBudget','ManualRecipes','RecipeAccess','AmmoNames','StationStatus','StationLevel','Production','MarketGate','ProfitPlan','BatchIncome','HudFrame','HaffBalance','GameArea','FlowRecovery')|ForEach-Object{"$src/$_.java"})
+& "$Jdk/bin/javac.exe" '-J-Duser.language=en' --release 8 -encoding UTF-8 -cp $cp -d $dest @files
+if($LASTEXITCODE){throw 'Collector test compilation failed'}
+$catalog=Get-Content "$PSScriptRoot/../assets/recipes.json" -Raw|ConvertFrom-Json
+$rows=foreach($station in 'tech','work','medical','armor'){
+    foreach($item in $catalog.$station){"$station`t$item"}
 }
 [IO.File]::WriteAllLines("$dest/catalog.tsv",[string[]]$rows,[Text.UTF8Encoding]::new($false))
-& "$Jdk/bin/java.exe" '-Dfile.encoding=UTF-8' -cp $cp local.delta.collector.NameChecks "$dest/catalog.tsv"
-if ($LASTEXITCODE) { throw 'Name checks failed' }
+foreach($test in 'PolicyTest','EntryTest','HandoffTest','CraftTest','CraftFlowTest','CraftSettingsTest','OverviewSyncTest','WarehouseRouteTest','PreviewLinkTest','ManualRecipesChecks','AmmoNamesTest','AmmoMigrationChecks','IncomeChecks','NameChecks'){
+    & "$Jdk/bin/java.exe" '-Dfile.encoding=UTF-8' -cp $cp "local.delta.collector.$test" "$dest/catalog.tsv"
+    if($LASTEXITCODE){throw "Failed $test"}
+}

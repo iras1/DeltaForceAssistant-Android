@@ -1,0 +1,47 @@
+[
+  {
+    "name": "kotlin-compiler-embeddable-2.3.21.jar",
+    "sha256": "D3E70FB011675E77EF00F1A68918D3CD91EED26058977D1E3EA2A37A293233AF",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-compiler-embeddable/2.3.21/kotlin-compiler-embeddable-2.3.21.jar"
+  },
+  {
+    "name": "kotlin-stdlib-2.3.21.jar",
+    "sha256": "6F64EAC736DB9434DD6925B4A518B9D1D17177652320C37916CF9BA3CE7D7D7A",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.3.21/kotlin-stdlib-2.3.21.jar"
+  },
+  {
+    "name": "kotlin-script-runtime-2.3.21.jar",
+    "sha256": "EC61BF1229C837FA9F4255F34CA69816138B73158E7AE9B8D964CF92CA6DFD2E",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-script-runtime/2.3.21/kotlin-script-runtime-2.3.21.jar"
+  },
+  {
+    "name": "kotlin-reflect-1.6.10.jar",
+    "sha256": "3277AC102AE17AAD10A55ABEC75FF5696C8D109790396434B496E75087854203",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-reflect/1.6.10/kotlin-reflect-1.6.10.jar"
+  },
+  {
+    "name": "kotlin-daemon-embeddable-2.3.21.jar",
+    "sha256": "222FC10A3C22E74D30369BF8A0CA6C4F9372EAC7D4A0081E290C256FA4D30FB2",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-daemon-embeddable/2.3.21/kotlin-daemon-embeddable-2.3.21.jar"
+  },
+  {
+    "name": "kotlinx-coroutines-core-jvm-1.8.0.jar",
+    "sha256": "9860906A1937490BF5F3B06D2F0E10EF451E65B95B269F22DAF68A3D1F5065C5",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/kotlinx/kotlinx-coroutines-core-jvm/1.8.0/kotlinx-coroutines-core-jvm-1.8.0.jar"
+  },
+  {
+    "name": "annotations-13.0.jar",
+    "sha256": "ACE2A10DC8E2D5FD34925ECAC03E4988B2C0F851650C94B8CEF49BA1BD111478",
+    "url": "https://repo.maven.apache.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0.jar"
+  },
+  {
+    "name": "r8-9.2.41.jar",
+    "sha256": "91A2C9012A2A7C221E83F900F236BFFEA42FDB9CA67BF1BDB442616F627AFDE5",
+    "url": "https://dl.google.com/dl/android/maven2/com/android/tools/r8/9.2.41/r8-9.2.41.jar"
+  },
+  {
+    "name": "annotation-jvm-1.9.1.jar",
+    "sha256": "1E343917EBF27BA96FE4DC52B1CAD7FD32B738FBC6355BB6CD5B3B305D7212D0",
+    "url": "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-jvm/1.9.1/annotation-jvm-1.9.1.jar"
+  }
+]

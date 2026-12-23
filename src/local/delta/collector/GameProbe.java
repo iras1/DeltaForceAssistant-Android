@@ -1,8 +1,7 @@
 package local.delta.collector;
 
-import java.io.*;
+import com.aliothmoon.maafw.remote.internal.BoundedCommand;
 import java.util.*;
-import java.util.concurrent.*;
 import java.util.regex.*;
 
 /** Read-only, target-scoped summaries. Never return raw dumps, window titles or layer names. */
@@ -15,32 +14,14 @@ final class GameProbe {
         target=Pattern.compile("(?<![\\w.])"+Pattern.quote(pkg)+"(?![\\w.])");
     }
     private boolean matches(String s){return target.matcher(s).find();}
-    private static String read(Process process)throws IOException{
-        StringBuilder data=new StringBuilder();
-        try(Reader in=new InputStreamReader(process.getInputStream(),"UTF-8")){
-            char[] buf=new char[4096];
-            for(int n;(n=in.read(buf))!=-1;){
-                if(data.length()+n>2097152)throw new IOException();
-                data.append(buf,0,n);
-            }
-        }
-        return data.toString();
-    }
     private static String run(String... args){
-        Process p=null;
-        try{
-            p=new ProcessBuilder(args).redirectErrorStream(true).start();
-            final Process process=p;
-            FutureTask<String> output=new FutureTask<>(()->read(process));
-            Thread t=new Thread(output,"display-probe");t.setDaemon(true);t.start();
-            String s=output.get(1600,TimeUnit.MILLISECONDS);
-            if(!p.waitFor(200,TimeUnit.MILLISECONDS))return null;
-            if(p.exitValue()!=0 && !(args[0].endsWith("pidof") && p.exitValue()==1 && s.trim().isEmpty()))return null;
-            if(s.contains("Permission Denial")||s.contains("Permission denied")||s.contains("DUMP TIMEOUT")
-                    ||s.contains("Can't find service")||s.contains("Unknown command"))return null;
-            return s;
-        }catch(Exception unavailable){return null;}
-        finally{if(p!=null && p.isAlive())p.destroyForcibly();}
+        BoundedCommand.Result r=BoundedCommand.run(args,1800,2*1024*1024,null);
+        if(r.status!=BoundedCommand.Status.EXITED)return null;
+        String s=r.output;
+        if(!r.success() && !(args[0].endsWith("pidof") && r.exitCode==1 && s.trim().isEmpty()))return null;
+        if(s.contains("Permission Denial")||s.contains("Permission denied")||s.contains("DUMP TIMEOUT")
+                ||s.contains("Can't find service")||s.contains("Unknown command"))return null;
+        return s;
     }
     private static String dump(String... args){
         String[] a=new String[args.length+3];a[0]=DUMP;a[1]="-t";a[2]="1";

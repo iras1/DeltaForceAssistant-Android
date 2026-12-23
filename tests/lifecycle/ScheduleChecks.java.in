@@ -1,0 +1,265 @@
+// Nested in HandoffReplay by HandoffReplay.ps1. Android interfaces and clock are host-only fakes.
+    static final PowerManager power=new PowerManager();
+    static AlarmManager alarms=new AlarmManager();
+    static CompatLink.Listener lastLink;
+    static boolean stall,denyLock,binderRefused;
+    static int heldLocks;
+    static class Notification{}
+    static class Log{
+        static void w(String tag,String message){}
+        static void i(String tag,String message){}
+    }
+    static class Build{static class VERSION{static int SDK_INT=35;}}
+    static class Binder{
+        static long clearCallingIdentity(){return 2L;}
+        static void restoreCallingIdentity(long id){check(id==2L);}
+    }
+    static class HandlerThread{
+        boolean running;
+        HandlerThread(String name){}
+        void start(){running=true;}
+        boolean isAlive(){return running;}
+        boolean quit(){running=false;return true;}
+        Object getLooper(){return this;}
+    }
+    static class ScheduleWakeLock{
+        static PowerManager.WakeLock acquire(Context c,long timeout,String tag){
+            if(denyLock)return null;
+            if("delta:alarmRelay".equals(tag))check(timeout==10_000L);
+            else if("delta:handoff".equals(tag))check(timeout==31_000L);
+            else check("delta:remoteTimer".equals(tag) && timeout>0 && timeout<=304_000L);
+            PowerManager.WakeLock value=new PowerManager.WakeLock();
+            value.held=true;value.timeout=timeout;heldLocks++;
+            return value;
+        }
+        static boolean held(PowerManager.WakeLock value){return value!=null && value.held;}
+        static void release(PowerManager.WakeLock value){
+            if(value==null)return;
+            check(value.held);
+            value.held=false;heldLocks--;
+        }
+    }
+    static abstract class BroadcastReceiver{abstract void onReceive(Context c,Intent intent);}
+    static class PendingIntent{
+        static final int FLAG_IMMUTABLE=1,FLAG_UPDATE_CURRENT=2,FLAG_NO_CREATE=4;
+        static PendingIntent current;
+        static boolean refused;
+        Intent intent;
+        static PendingIntent getBroadcast(Context c,int id,Intent intent,int flags){
+            check(id==0 && (flags&FLAG_IMMUTABLE)!=0 && intent.flags==Intent.FLAG_RECEIVER_FOREGROUND);
+            if(refused)throw new SecurityException();
+            if((flags&FLAG_NO_CREATE)!=0)return current;
+            check((flags&FLAG_UPDATE_CURRENT)!=0);
+            if(current==null)current=new PendingIntent();
+            current.intent=intent;
+            return current;
+        }
+        void cancel(){check(this==current);current=null;}
+    }
+    static class AlarmManager{
+        static final int RTC_WAKEUP=0,ELAPSED_REALTIME_WAKEUP=2;
+        interface OnAlarmListener{void onAlarm();}
+        boolean access=true,denyQuery,denyExact,denyInexact,denyCancel;
+        int exactRequests,inexactRequests,type;
+        long when;
+        OnAlarmListener listener;
+        boolean canScheduleExactAlarms(){if(denyQuery)throw new SecurityException();return access;}
+        void setExactAndAllowWhileIdle(int type,long when,PendingIntent pi){
+            exactRequests++;
+            if(denyExact)throw new SecurityException();
+            this.type=type;this.when=when;
+        }
+        void setAndAllowWhileIdle(int type,long when,PendingIntent pi){
+            inexactRequests++;
+            if(denyInexact)throw new IllegalStateException();
+            this.type=type;this.when=when;
+        }
+        void setExact(int type,long when,String tag,OnAlarmListener cb,Handler handler){
+            if(denyExact)throw new SecurityException();
+            this.type=type;this.when=when;this.listener=cb;
+        }
+        void cancel(PendingIntent pi){if(denyCancel)throw new SecurityException();check(pi==PendingIntent.current);}
+        void cancel(OnAlarmListener cb){check(listener==cb);listener=null;}
+    }
+
+    static void scheduleChecks(){
+        checkRoundPolicy();
+        checkAppTimer();
+        checkRelay();
+        checkSlot();
+        checkRemote();
+        check(heldLocks==0);
+    }
+
+    static void checkRoundPolicy(){
+        RoundLockPolicy policy=new RoundLockPolicy();
+        for(int i=0;i<32;i++)for(long left:new long[]{0L,3000L,3001L,Long.MAX_VALUE}){
+            boolean enabled=(i&1)!=0,inUse=(i&2)!=0,interacted=(i&4)!=0,inspect=(i&8)!=0,test=(i&16)!=0;
+            policy.start(inUse);
+            if(interacted)policy.interacted();
+            check(policy.shouldLock(enabled,inspect,test,left)==(i==1 && left>3000L));
+        }
+        System.out.println("PASS 128 after-round policy combinations, explicit choice, user interaction, inspection, test and near deadline");
+    }
+
+    static void checkAppTimer(){
+        reset();
+        Handler h=new Handler(null);
+        List<PatrolAlarmReceiver.Pass> events=new ArrayList<>();
+        ScheduleTimer<PatrolAlarmReceiver.Pass> timer=new ScheduleTimer<>(h,events::add);
+        timer.arm(ticket,1000);
+        Runnable prior=h.q.firstEntry().getValue();
+        PatrolAlarmReceiver.Pass newer=new PatrolAlarmReceiver.Pass();
+        newer.token="other";
+        timer.arm(newer,2000);
+        prior.run();
+        check(events.isEmpty() && h.q.size()==1);
+        h.tick();
+        check(SystemClock.t==2000 && events.size()==1 && events.get(0)==newer);
+        timer.arm(ticket,500);
+        Runnable cancelled=h.q.firstEntry().getValue();
+        timer.cancel();cancelled.run();
+        check(events.size()==1 && h.q.isEmpty());
+        System.out.println("PASS no stale/cancelled local callback may deliver a replacement plan");
+    }
+
+    static void deliver(PatrolHandoff service,int id,String token){
+        service.currentStart=id;
+        check(service.onStartCommand(new Intent(service,null).putExtra("pendingPass",token),0,id)==Service.START_NOT_STICKY);
+    }
+
+    static void checkRelay(){
+        PatrolHandoff s=reset();
+        check(PatrolHandoff.dispatch(s,ticket) && heldLocks==1);
+        stall=true;deliver(s,1,"a");
+        check(heldLocks==1 && PatrolHandoff.owns(ticket) && starts==1);
+        deliver(s,2,"a");
+        deliver(s,3,"obsolete");
+        check(heldLocks==1 && starts==1 && s.stops==0);
+        CompatLink.Listener old=lastLink;
+        PatrolAlarmReceiver.Pass previous=ticket;
+        ticket=new PatrolAlarmReceiver.Pass();ticket.token="b";
+        check(PatrolHandoff.dispatch(s,ticket) && heldLocks==2);
+        deliver(s,4,"b");
+        check(s.stops==0 && heldLocks==1 && closes==1 && starts==2);
+        old.lost("late");old.ready(new IBinder());
+        check(!PatrolHandoff.owns(previous) && PatrolHandoff.owns(ticket) && opens==0 && submits==0);
+        PatrolHandoff.cancelPending();
+        lastLink.ready(new IBinder());
+        check(heldLocks==0 && s.stops==1 && !s.foreground && opens==0 && submits==0 && closes==2);
+
+        s=reset();stall=true;start(s);
+        s.currentStart=2; // The system has accepted a new start, callback not yet delivered.
+        s.ui.drain();
+        check(s.stops==0 && s.foreground && opens==1 && closes==1 && heldLocks==0);
+        deliver(s,2,"stale");
+        check(s.stops==1 && !s.foreground && starts==1);
+
+        s=reset();stall=true;
+        check(PatrolHandoff.dispatch(s,ticket));
+        deliver(s,1,"a");
+        check(heldLocks==1);s.onDestroy();
+        check(heldLocks==0 && !PatrolHandoff.owns(ticket) && closes==1 && opens==0);
+        s=reset();denyLock=true;start(s);s.ui.drain();
+        check(opens==1 && closes==1 && heldLocks==0);
+        s=reset();online=false;start(s);binderRefused=true;s.ui.drain();
+        check(opens==1 && starts==0 && s.stops==1 && heldLocks==0);
+        s=reset();check(PatrolHandoff.dispatch(s,ticket));PatrolHandoff.cancelPending();
+        check(heldLocks==0);ticket=null;start(s);
+        check(starts==0 && opens==0 && s.stops==1);
+        s=reset();ticket.due=false;
+        check(PatrolHandoff.dispatch(s,ticket));start(s);
+        check(starts==0 && opens==0 && s.stops==1 && heldLocks==0);
+        System.out.println("PASS receiver relay, duplicate/stale start, owner replacement, pending start, timeout, destroy, denied lock, cancel and early delivery");
+    }
+
+    static class Receiver extends ScheduleReceiver<PatrolAlarmReceiver.Pass>{
+        int delivered,rearmed;
+        protected String action(){return "run";}
+        protected PatrolAlarmReceiver.Pass pendingTicket(Context context,String token){return ticket;}
+        protected void rearm(Context c,PatrolAlarmReceiver.Pass pass){rearmed++;}
+        protected void deliver(Context c,PatrolAlarmReceiver.Pass pass){delivered++;}
+    }
+
+    static void checkSlot(){
+        Context c=reset();
+        Receiver receiver=new Receiver();
+        ScheduleAlarmManager manager=new ScheduleAlarmManager(c,Receiver.class,"run");
+        check(manager.revoked());
+        Build.VERSION.SDK_INT=30;
+        alarms.denyQuery=true;
+        check(!manager.revoked() && manager.register("a",150,0)==ScheduleAlarmManager.EXACT);
+        check(alarms.type==AlarmManager.ELAPSED_REALTIME_WAKEUP && alarms.when==150);
+        PendingIntent slot=PendingIntent.current;
+        receiver.onReceive(c,null);
+        receiver.onReceive(c,new Intent(c,null).setAction("wrong").putExtra("token","a"));
+        receiver.onReceive(c,new Intent(c,null).setAction("run").putExtra("token","stale"));
+        check(receiver.delivered==0 && receiver.rearmed==0);
+        ticket.due=false;receiver.onReceive(c,slot.intent);check(receiver.rearmed==1);
+        ticket.due=true;receiver.onReceive(c,slot.intent);check(receiver.delivered==1);
+        Build.VERSION.SDK_INT=35;
+        check(manager.register("b",155,250)==ScheduleAlarmManager.NORMAL);
+        check(alarms.type==AlarmManager.RTC_WAKEUP && alarms.when==250 && slot==PendingIntent.current);
+        check(!manager.revoked() && slot.intent.token.equals("b"));
+        alarms.denyQuery=false;alarms.access=false;
+        check(manager.register("c",170,0)==ScheduleAlarmManager.NORMAL && alarms.exactRequests==1);
+        alarms.access=true;alarms.denyExact=true;
+        check(manager.register("d",180,0)==ScheduleAlarmManager.NORMAL && alarms.exactRequests==2);
+        alarms.denyInexact=true;
+        check(manager.register("e",190,0)==ScheduleAlarmManager.NO_ALARM);
+        alarms.denyCancel=true;manager.cancel();check(manager.revoked());
+        PendingIntent.refused=true;
+        check(!manager.revoked() && manager.register("f",200,0)==ScheduleAlarmManager.NO_ALARM);
+        manager.cancel();
+        PendingIntent.refused=false;alarms=new AlarmManager();
+        System.out.println("PASS Android 30/35, wall/elapsed, immutable slot, stale/early broadcast, exact/normal/unavailable/revoked, cancel");
+    }
+
+    static void checkRemote(){
+        Context c=reset();
+        IBinder owner=new IBinder();
+        int[] keys={0};
+        ScheduleRemoteTimer[] ref=new ScheduleRemoteTimer[1];
+        ScheduleRemoteTimer remote=new ScheduleRemoteTimer(c,cancelled->{
+            check(!java.lang.Thread.holdsLock(ref[0]) && !cancelled.getAsBoolean());
+            keys[0]++;
+            ref[0].cancel(null);
+            check(cancelled.getAsBoolean());
+            return false;
+        });
+        ref[0]=remote;
+        check(!remote.arm(null,"a",10,0) && !remote.arm(owner,"",10,0));
+        check(remote.arm(owner,"a",28_800_000,0));
+        ScheduleRemoteTimer.Plan old=remote.active;
+        old.handler.tick();
+        check(heldLocks==0 && alarms.listener==old);
+        check(remote.arm(owner,"a",28_800_000,0) && remote.active==old);
+        owner.linked.binderDied();
+        check(heldLocks==0 && alarms.listener==null && remote.active==null && owner.linked==null);
+        check(remote.arm(owner,"b",120_000,0));
+        ScheduleRemoteTimer.Plan next=remote.active;
+        old.onAlarm();old.run();old.binderDied();remote.cancel("a");
+        check(remote.active==next);
+        next.handler.tick();check(heldLocks==0);
+        next.handler.tick();check(heldLocks==1 && next.lock.timeout==64_000L);
+        next.handler.drain();
+        check(remote.active==null && owner.linked==null && heldLocks==0 && keys[0]==1);
+        next.run();next.onAlarm();check(keys[0]==1);
+
+        alarms.denyExact=true;
+        check(remote.arm(owner,"c",SystemClock.t+250_000,0));
+        next=remote.active;next.handler.tick();
+        check(heldLocks==1 && next.lock.timeout==254_000L);
+        remote.cancel("c");check(heldLocks==0 && owner.linked==null);
+        denyLock=true;
+        check(remote.arm(owner,"d",SystemClock.t+1000L,0));
+        next=remote.active;next.handler.tick();check(heldLocks==0);
+        screen=true;next.handler.drain();
+        check(keys[0]==1 && owner.linked==null);
+        screen=false;denyLock=false;
+        check(remote.arm(owner,"e",SystemClock.t+2000L,0));
+        next=remote.active;next.handler.tick();
+        SystemClock.t+=10_000L;next.run();
+        check(keys[0]==1 && owner.linked==null && heldLocks==0);
+        System.out.println("PASS independent timer, long idle, near deadline, Binder death, stale cancellation, denied listener/lock, late/awake skip, one command outside monitor");
+    }

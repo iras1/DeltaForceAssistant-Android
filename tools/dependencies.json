@@ -20,11 +20,6 @@
     "sha256": "33fe7191cdd69fcb66d649264f3b0c47acb2f3d6343afc05b98dbbff6f221963"
   },
   {
-    "name": "ort.aar",
-    "url": "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.20.0/onnxruntime-android-1.20.0.aar",
-    "sha256": "07a8f71ef890afed8c6087a56220e6d558a492804276ee2dd7cb7f6262242027"
-  },
-  {
     "name": "libsu-core.aar",
     "url": "https://jitpack.io/com/github/topjohnwu/libsu/core/6.0.0/core-6.0.0.aar",
     "sha256": "a1ca5a8adb9ab11c42b71fc2d2a61b5a95cb4cdd06df0eb8c204c06813c2bb5b"

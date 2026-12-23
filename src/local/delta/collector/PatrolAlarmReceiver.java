@@ -1,22 +1,20 @@
 package local.delta.collector;
 
-import android.app.AlarmManager;
-import android.app.PendingIntent;
-import android.content.BroadcastReceiver;
+import com.aliothmoon.maafw.schedule.ScheduleAlarmManager;
+import com.aliothmoon.maafw.schedule.ScheduleReceiver;
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
-import android.os.Build;
 import android.os.SystemClock;
 import android.provider.Settings;
 
 /** The system alarm and the in-process timer both deliver the same pending pass. */
-public final class PatrolAlarmReceiver extends BroadcastReceiver {
+public final class PatrolAlarmReceiver extends ScheduleReceiver<PatrolAlarmReceiver.Pass> {
     private static final String ACTION = "local.delta.collector.PATROL_DUE";
     private static final String RECORD = "patrol_alarm";
-    private static final String TOKEN = "token";
+    static final String INTERRUPTION="patrolInterruption";
+    private static final String TOKEN = ScheduleAlarmManager.EXTRA_TOKEN;
 
-    static final class Pass {
+    static final class Pass implements ScheduleReceiver.Ticket {
         final String token, entry;
         final long elapsed, wall;
         final boolean test, flowTest, wallTimer, deferred;
@@ -36,7 +34,8 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
             if(test || flowTest)return DailyExclusions.OFF;
             return TaskPlan.autoSchedule(Profiles.current(context));
         }
-        boolean due() { return remaining() == 0; }
+        @Override public String token() { return token; }
+        @Override public boolean due() { return remaining() == 0; }
         long remaining() { return Math.max(0, wallTimer ? wall - System.currentTimeMillis() : elapsed - SystemClock.elapsedRealtime()); }
     }
 
@@ -60,7 +59,12 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
     }
 
     static boolean current(Context context,Pass pass){
-        return pass.token.equals(context.getSharedPreferences(RECORD,Context.MODE_PRIVATE).getString(TOKEN,""));
+        return matches(context,pass.token);
+    }
+
+    static boolean matches(Context context,String token){
+        return token!=null && !token.isEmpty()
+                && token.equals(context.getSharedPreferences(RECORD,Context.MODE_PRIVATE).getString(TOKEN,""));
     }
 
     static boolean deferExcluded(Context context,Pass pass){
@@ -104,14 +108,22 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
         int boot=bootCount(context);
         // Android 15 removes pending intents on force-stop. Never revive a stale
         // stored plan just because the launcher opened our activity again.
-        boolean revoked=Build.VERSION.SDK_INT>=35 && trigger(context,"",PendingIntent.FLAG_NO_CREATE)==null;
-        if (!Profiles.id(context).equals(record.getString("profile","legacy")) || revoked || boot<0 || record.getInt("boot", -1) != boot ||
-                record.getLong("wall",0)<=0 || record.getLong("elapsed",0)<=0 ||
-                (!test && (!record.getString("entry","").equals(prefs.getString("entry",""))
-                        || record.getInt("mode",-1)!=TaskPlan.mode(prefs)
-                        || record.getBoolean("nativeMode",false)!="native".equals(context.getSharedPreferences("Main",0).getString("runDisplay",""))))) {
+        boolean revoked=alarms(context).revoked();
+        String invalid=null;
+        if(!Profiles.id(context).equals(record.getString("profile","legacy")))invalid="托管分身已切换";
+        else if(boot<0)invalid="无法确认设备启动记录";
+        else if(record.getInt("boot",-1)!=boot)invalid="设备已重启，原预约失效";
+        else if(revoked)invalid="系统预约已失效";
+        else if(record.getLong("wall",0)<=0 || record.getLong("elapsed",0)<=0)invalid="预约时间记录不完整";
+        else if(!test){
+            if(!record.getString("entry","").equals(prefs.getString("entry","")))invalid="游戏入口已变化";
+            else if(record.getInt("mode",-1)!=TaskPlan.mode(prefs))invalid="任务模式已变化";
+            else if(record.getBoolean("nativeMode",false)!="native".equals(context.getSharedPreferences("Main",0).getString("runDisplay","")))
+                invalid="运行屏幕模式已变化";
+        }
+        if(invalid!=null){
             if(!test && !record.getBoolean("flowTest",false))
-                prefs.edit().putBoolean(PatrolState.TRACKED,true).apply();
+                prefs.edit().putBoolean(PatrolState.TRACKED,true).putString(INTERRUPTION,invalid).apply();
             cancel(context);
             return null;
         }
@@ -121,41 +133,26 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
                 record.getBoolean("deferred",false));
     }
 
-    static boolean exactAllowed(Context context) {
-        AlarmManager alarms = context.getSystemService(AlarmManager.class);
-        return Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms();
+    private static ScheduleAlarmManager alarms(Context context){
+        return new ScheduleAlarmManager(context,PatrolAlarmReceiver.class,ACTION);
     }
 
+    static boolean exactAllowed(Context context){return ScheduleAlarmManager.canScheduleExact(context);}
+
     static int arm(Context context, Pass pass) {
-        AlarmManager alarms = context.getSystemService(AlarmManager.class);
-        PendingIntent trigger = trigger(context, pass.token, PendingIntent.FLAG_UPDATE_CURRENT);
-        int type=pass.wallTimer ? AlarmManager.RTC_WAKEUP : AlarmManager.ELAPSED_REALTIME_WAKEUP;
-        long when=pass.wallTimer ? pass.wall : pass.elapsed;
-        if (exactAllowed(context)) {
-            try {
-                alarms.setExactAndAllowWhileIdle(type, when, trigger);
-                return PatrolState.EXACT;
-            } catch (RuntimeException ignored) {
-                // Access can be revoked between checking and scheduling.
-            }
-        }
-        try {
-            alarms.setAndAllowWhileIdle(type, when, trigger);
-            return PatrolState.NORMAL;
-        } catch (RuntimeException error) {
-            android.util.Log.w("DeltaTask", "Unable to schedule patrol alarm; retaining the app timer", error);
-        }
-        return PatrolState.NO_ALARM;
+        if(!current(context,pass))return PatrolState.NO_ALARM;
+        int result=alarms(context).register(pass.token,pass.elapsed,pass.wallTimer?pass.wall:0);
+        if(result==ScheduleAlarmManager.NO_ALARM)Diagnostics.event("patrol.alarm.unavailable");
+        return result;
     }
 
     static void cancel(Context context) {
-        context.getSharedPreferences(RECORD, Context.MODE_PRIVATE).edit().clear().apply();
+        // A stopped ticket must not survive process teardown and be restored by a later launch.
+        SharedPreferences record=context.getSharedPreferences(RECORD,Context.MODE_PRIVATE);
+        if(!record.edit().clear().commit())Diagnostics.event("patrol.cancel.persist.failed");
         PatrolHandoff.cancelPending();
-        PendingIntent trigger = trigger(context, "", PendingIntent.FLAG_NO_CREATE);
-        if (trigger != null) {
-            context.getSystemService(AlarmManager.class).cancel(trigger);
-            trigger.cancel();
-        }
+        alarms(context).cancel();
+        PatrolWake.releaseWake();
         PatrolWake.clearNotice(context);
     }
 
@@ -177,14 +174,18 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
         return true;
     }
 
-    @Override public void onReceive(Context context, Intent intent) {
-        if (!ACTION.equals(intent.getAction())) return;
+    @Override protected String action(){return ACTION;}
+    @Override protected Pass pendingTicket(Context context,String token){
         Diagnostics.event("patrol.alarm.received");
         if(!context.getSharedPreferences(Main.class.getSimpleName(),Context.MODE_PRIVATE)
-                .getBoolean(GuidePolicy.COMPLETE,false))return;
-        Pass pass = pending(context);
-        if (pass == null || !pass.token.equals(intent.getStringExtra(TOKEN))) return;
-        if(!pass.due()){arm(context,pass);return;}
+                .getBoolean(GuidePolicy.COMPLETE,false))return null;
+        if(!matches(context,token))return null;
+        return pending(context);
+    }
+
+    @Override protected void rearm(Context context,Pass pass){arm(context,pass);}
+
+    @Override protected void deliver(Context context,Pass pass){
         android.util.Log.i("DeltaTask","系统已投递巡检闹钟");
         if (!Main.deliverPatrolAlarm(pass)) {
             // A late alarm can arrive during a blocked window while the activity is gone.
@@ -194,13 +195,6 @@ public final class PatrolAlarmReceiver extends BroadcastReceiver {
             PatrolWake.notifyDue(context, pass);
             if (firstDelivery && !PatrolHandoff.dispatch(context,pass)) PatrolWake.openDue(context, pass);
         }
-    }
-
-    private static PendingIntent trigger(Context context, String token, int flags) {
-        return PendingIntent.getBroadcast(context, 0,
-                new Intent(context, PatrolAlarmReceiver.class).setAction(ACTION)
-                        .addFlags(Intent.FLAG_RECEIVER_FOREGROUND).putExtra(TOKEN, token),
-                flags | PendingIntent.FLAG_IMMUTABLE);
     }
 
     private static int bootCount(Context context) {

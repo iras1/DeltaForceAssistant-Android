@@ -84,8 +84,4 @@ final class Pinky {
         if(main<0)main=copy<0?0:1-copy;
         return clone?1-main:main;
     }
-    static String[] start(String user,String display,String component){
-        return new String[]{"/system/bin/am","start","--user",user,"--display",display,
-            "-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-f","0x10200000","-n",component};
-    }
 }

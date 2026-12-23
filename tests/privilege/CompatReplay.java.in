@@ -1,0 +1,204 @@
+package local.delta.collector;
+
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.io.IOException;
+
+public class CompatReplay {
+    static final int REGISTER=1,VALID=2,HEALTH=3,STOP=16777215;
+    static final String METHOD="lease";
+    static class RemoteException extends Exception {}
+    interface IBinder { String getInterfaceDescriptor(); }
+    static class Binder implements IBinder {
+        static int uid,pid;
+        static int getCallingUid(){return uid;}
+        static int getCallingPid(){return pid;}
+        static long clearCallingIdentity(){return 42;}
+        static void restoreCallingIdentity(long id){check(id==42);}
+        public String getInterfaceDescriptor(){return "local";}
+        protected boolean onTransact(int code,Parcel data,Parcel reply,int flags)throws RemoteException{return false;}
+    }
+    interface BootstrapOwner { IBinder claim(int uid,int pid,String token); }
+    static class NativeScreen{static final String CHANGED_BEFORE_INPUT="not_sent";}
+    static class Parcel {
+        String result;
+        String descriptor="test.owner";
+        IBinder remote;
+        void writeNoException(){}
+        void writeString(String s){result=s;}
+        void writeInt(int n){result=""+n;}
+        void enforceInterface(String actual){if(!actual.equals(descriptor))throw new SecurityException();}
+        IBinder readStrongBinder(){return remote;}
+    }
+    static class Process { static int myUid(){return 10123;} static int myPid(){return 9090;} }
+    static class Bundle {
+        IBinder owner;int uid,pid;
+        IBinder getBinder(String key){return owner;}
+        int getInt(String key,int fallback){return key.equals("uid")?uid:pid;}
+        void putBinder(String key,IBinder b){owner=b;}
+        void putInt(String key,int value){if(key.equals("uid"))uid=value;else pid=value;}
+    }
+    static class ApplicationInfo {int uid=10123;}
+    static class ProviderInfo {
+        String packageName="test";
+        ApplicationInfo applicationInfo=new ApplicationInfo();
+    }
+    static class PackageManager {
+        ProviderInfo provider=new ProviderInfo();
+        int getPackageUid(String name,int flags){return 10123;}
+        ProviderInfo resolveContentProvider(String name,int flags){
+            check(name.equals("test.control.compat"));
+            return provider;
+        }
+    }
+    static class Context {
+        final PackageManager pm=new PackageManager();
+        PackageManager getPackageManager(){return pm;}
+    }
+    static class RootServiceBootstrapClient {
+        static final String SUFFIX=".control.compat";
+        static Bundle response;
+        static int calls;
+        RootServiceBootstrapClient(String name,int uid,int pid,IBinder owner){}
+        static Bundle lease(String authority,String token,int workerUid){calls++;return response;}
+        // INSERT_CLIENT
+    }
+    static void verifyProvider()throws Exception{
+        for(int variant=0;variant<10;variant++){
+            Context context=new Context();Bundle response=new Bundle();
+            response.owner=()->"remote";response.uid=10123;response.pid=1;
+            switch(variant){
+                case 0:context.pm.provider=null;break;
+                case 1:context.pm.provider.packageName="other";break;
+                case 2:context.pm.provider.applicationInfo=null;break;
+                case 3:context.pm.provider.applicationInfo.uid=456;break;
+                case 4:response=null;break;
+                case 5:response.uid=2000;break;
+                case 6:response.pid=-1;break;
+                case 7:response.owner=null;break;
+                case 8:response.owner=new Binder();break;
+                default:break;
+            }
+            RootServiceBootstrapClient.calls=0;
+            RootServiceBootstrapClient.response=response;
+            try{
+                RootServiceBootstrapClient.attach(context,"test","invitation",2000);
+                check(variant==9);
+            }catch(SecurityException | IOException denied){check(variant!=9);}
+            check(RootServiceBootstrapClient.calls==(variant<4?0:1));
+        }
+    }
+    interface Registry { IBinder claim(String token,int uid,int pid); }
+    interface Api { Bundle call(String method,String token,Bundle extras); }
+    static class Provider implements Api {
+        Registry RootServiceBootstrapRegistry;
+        // INSERT_PROVIDER
+    }
+    static class Worker {
+        final AtomicBoolean registered=new AtomicBoolean();
+        final String nonce="0123456789abcdef0123456789abcdef";
+        final Worker access=this,app=this,host=this,backend=this;
+        final String descriptor="test.IScreen";
+        final Owner bridge=new Owner();
+        boolean active=true,expired;
+        int expected=2000,accepted,grant=1;
+        IBinder peer;
+        String getPackageName(){return "test";}
+        String ownerDescriptor(String p){return p+".owner";}
+        int workerUid(){return expected;}
+        boolean active(){return active;}
+        int validate(boolean peer){return grant;}
+        boolean attach(IBinder b){accepted++;return !expired;}
+        void fail(String why){active=false;}void log(String stage){}
+        // INSERT_OWNER
+        boolean invoke(int code,int uid,int pid,String identity,IBinder remote,int expected)throws Exception{
+            Binder.uid=uid;Binder.pid=pid;
+            Parcel data=new Parcel(),reply=new Parcel();
+            data.descriptor=identity;data.remote=remote;
+            try{return bridge.onTransact(code,data,reply,0) && (""+expected).equals(reply.result);}
+            catch(SecurityException denied){return false;}
+        }
+    }
+    static class ScreenService {
+        static final int FIRST_CALL_TRANSACTION=1,LAST_CALL_TRANSACTION=16777215;
+        int calls;
+        public boolean onTransact(int code,Parcel data,Parcel reply,int flags)throws RemoteException{calls++;return true;}
+    }
+    static class Child extends ScreenService {
+        final int client=10123,clientPid=9090;
+        final AtomicBoolean ending=new AtomicBoolean();
+        boolean granted=true,dead,resumed;
+        final int TRANSACTION_gesture=3,TRANSACTION_nativeGesture=19,TRANSACTION_nativeRecipeScroll=32,TRANSACTION_fillGameEditor=34;
+        final Child owner=this;
+        int validate()throws RemoteException{if(dead)throw new RemoteException();return granted?(resumed?2:1):0;}
+        final Parcel reply=new Parcel();
+        void stop(){ending.set(true);}
+        // INSERT_DISPATCH
+        boolean request(int uid,int pid,int code){
+            Binder.uid=uid;Binder.pid=pid;
+            try{return onTransact(code,null,reply,0);}
+            catch(RemoteException|SecurityException expected){return false;}
+        }
+    }
+    static int checks;
+    static void check(boolean ok){if(!ok)throw new AssertionError("case "+(checks+1));checks++;}
+    static Bundle lease(Worker worker,int uid,int pid,String method,String token){
+        Provider provider=new Provider();
+        provider.RootServiceBootstrapRegistry=(value,u,p)->worker.bridge.claim(u,p,value);
+        Binder.uid=uid;Binder.pid=pid;
+        try{return provider.call(method,token,null);}
+        catch(SecurityException denied){return null;}
+    }
+    static void authenticate()throws Exception{
+        Worker w=new Worker();
+        check(lease(w,1,10,METHOD,w.nonce)==null);
+        check(lease(w,2000,0,METHOD,w.nonce)==null);
+        check(lease(w,2000,10,"unknown",w.nonce)==null);
+        check(lease(w,2000,10,METHOD,"wrong")==null);
+        check(lease(w,2000,10,METHOD,w.nonce.replace('1','2'))==null);
+        check(lease(w,0,10,METHOD,w.nonce)==null);
+        Bundle result=lease(w,2000,10,METHOD,w.nonce);
+        check(result.owner==w.bridge && result.uid==10123 && result.pid==9090);
+        check(lease(w,2000,11,METHOD,w.nonce)==null);
+        String id="test.owner";
+        IBinder remote=()->"test.IScreen";
+        check(!w.invoke(REGISTER,2000,11,id,remote,1));
+        check(!w.invoke(REGISTER,1000,10,id,remote,1));
+        check(!w.invoke(REGISTER,2000,10,"wrong",remote,1));
+        check(!w.invoke(REGISTER,2000,10,id,null,1));
+        check(!w.invoke(REGISTER,2000,10,id,new Binder(),1));
+        check(!w.invoke(REGISTER,2000,10,id,()->"test.other",1));
+        check(w.invoke(REGISTER,2000,10,id,remote,1));
+        check(!w.invoke(REGISTER,2000,10,id,remote,1) && w.accepted==1 && w.peer==remote);
+        w.grant=2;check(w.invoke(VALID,2000,10,id,null,2));
+        w.grant=0;check(w.invoke(VALID,2000,10,id,null,0));
+        check(w.invoke(HEALTH,2000,10,id,null,1));
+        w.active=false;check(w.invoke(HEALTH,2000,10,id,null,0));
+        Worker old=new Worker();old.expired=true;
+        check(lease(old,2000,10,METHOD,old.nonce)!=null);
+        check(old.invoke(REGISTER,2000,10,id,remote,0) && !old.active);
+        Worker cancel=new Worker();cancel.active=false;
+        check(lease(cancel,2000,10,METHOD,cancel.nonce)==null);
+        Worker rish=new Worker();rish.expected=0;
+        check(lease(rish,2000,10,METHOD,rish.nonce)==null);
+        check(lease(rish,0,10,METHOD,rish.nonce)!=null);
+    }
+    public static void main(String[] args)throws Exception{
+        verifyProvider();authenticate();
+        Child delayed=new Child();delayed.resumed=true;
+        for(int code:new int[]{3,19,32,34}){
+            delayed.reply.result=null;
+            check(delayed.request(10123,9090,code) && delayed.calls==0);
+            check(code==34?"0".equals(delayed.reply.result):delayed.reply.result.startsWith("not_sent"));
+        }
+        delayed.resumed=false;
+        check(delayed.request(10123,9090,3) && delayed.calls==1);
+        Child b=new Child();
+        check(!b.request(1,9090,17) && !b.request(10123,1,17) && b.calls==0);
+        check(b.request(10123,9090,17) && b.calls==1);
+        b.granted=false;check(!b.request(10123,9090,18) && b.ending.get() && b.calls==1);
+        b.granted=true;check(!b.request(10123,9090,18) && b.calls==1);
+        Child dead=new Child();dead.dead=true;check(!dead.request(10123,9090,17) && dead.ending.get() && dead.calls==0);
+        Child stop=new Child();check(stop.request(10123,9090,STOP) && stop.ending.get() && stop.calls==0);
+        System.out.println("PASS provider + owner + service: caller, single use, descriptor, expiry, release, revoke, dual display input ("+checks+")");
+    }
+}

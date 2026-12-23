@@ -26,8 +26,8 @@ final class Production {
         }
         String recipe(){Entry e=current();return e==null?NONE:e.name;}
         void reset(){for(Entry e:rows)e.left=e.total;}
-        void advance(){
-            Entry e=current();
+        void advance(){advance(current());}
+        void advance(Entry e){
             if(e==null || e.total==0)return;
             if(--e.left==0 && !loop)rows.remove(e);
             if(loop && current()==null)reset();
@@ -65,6 +65,12 @@ final class Production {
         if(station==null){station=new JSONObject();totals.put(id,station);}
         station.put(item,station.optLong(item)+1);
         edit.putString(OUTPUT,totals.toString());
+        String pkg=prefs.getString("pkg","");
+        if(!pkg.isEmpty()){
+            edit.putString(StationStatus.itemKey(pkg,dept),item)
+                .putString("state"+dept,"已开始制造，时间待复查").putLong("end"+dept,0);
+            BatchIncome.clear(edit,pkg,dept);
+        }
         // Old versions stored only starts. Never multiply past starts by today's batch size.
         if(quantity>0 || net!=null){
             JSONObject units=quantities(prefs);
@@ -88,8 +94,13 @@ final class Production {
             JSONObject plan=plans.optJSONObject(prefs.getString(ACTIVE,""));
             if(enabled(plan)){
                 Queue q=Queue.read(plan,dept);
-                if(q.current()!=null && expected.equals(q.recipe())){
-                    q.advance();
+                // A fallback candidate may be below the current entry. Skip exhausted loop rows.
+                Entry made=null;
+                for(Entry e:q.rows){
+                    if((e.total==0 || e.left>0) && expected.equals(e.name)){made=e;break;}
+                }
+                if(made!=null){
+                    q.advance(made);
                     plan.put("batch"+dept,q.encode());
                     edit.putString(SAVED,plans.toString()).putString("recipe"+dept,q.recipe());
                 }
