@@ -96,16 +96,6 @@ final class CreatorCard {
         b.setGravity(Gravity.CENTER);
     }
 
-    void footer(LinearLayout parent){
-        TextView link=ui.label(parent,"喜欢收益榜？请作者喝杯奶茶吧  ↗",13,violet);
-        link.setGravity(Gravity.CENTER);
-        link.setLayoutParams(new LinearLayout.LayoutParams(-1,-2));
-        link.setMinimumHeight(ui.d(48));
-        ui.press(link,Color.TRANSPARENT,12);
-        link.setOnClickListener(v->open());
-        ui.gap(parent,10);
-    }
-
     private ImageView heart(FrameLayout badge,int size,int color){
         ImageView v=new ImageView(app);
         v.setImageDrawable(ui.icon("heart",size,color));

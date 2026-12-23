@@ -771,7 +771,6 @@ final class Console extends Ui {
             profit.setFontFeatureSettings("tnum");
         }
         if(rank==0)label(list,"该等级暂无收益数据",14,muted);
-        new CreatorCard(this).footer(overlay);
     }
     private final class Account {
         final String id;
