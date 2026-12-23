@@ -1,6 +1,6 @@
 # Windows 构建与校验
 
-> **安卓运行层**　先阅读 [架构与验收](MAA.md)。`Local` 是默认的独立测试包，`App` 是原包名的正式构建目标。`Beta` 为“特勤处助手Beta”，沿用已有群测应用标识。三种构建均不签名或上传。首次构建按 [Kotlin 依赖清单](../tools/kotlin.json) 获取校验过的 9 个 JAR。`-KotlinCache` 可指定独立缓存，默认在 Cache 下的 kotlin-2.3.21。离线模式适用于两组依赖。
+> **安卓运行层**　先阅读 [架构与验收](MAA.md)。`Local` 是默认的独立测试包，`App` 是原包名的正式构建目标。构建脚本不会签名或上传安装包。首次构建按 [Kotlin 依赖清单](../tools/kotlin.json) 获取校验过的 9 个 JAR。`-KotlinCache` 可指定独立缓存，默认在 Cache 下的 kotlin-2.3.21。离线模式适用于两组依赖。
 
 [安装与使用](USAGE.md) · [权限与隐私](PRIVACY.md)
 
@@ -29,7 +29,6 @@ $build = @{
 }
 ./build.ps1 @build -Variant Local
 ./build.ps1 @build -Variant App -Offline
-./build.ps1 @build -Variant Beta -Offline
 ```
 
 第一次会按 [dependencies.json](../tools/dependencies.json) 下载并核对 6 份存档。Shizuku API 13.1.5 的 api、provider、shared、aidl 使用 .zip 缓存名，内容为原始 AAR。应用的原生 ONNX Runtime 随引擎提供。libsu 6.0.0 的 core、service 保持 AAR。离线时预置同名、同哈希的文件即可。哈希异常时先查来源，不要直接改锁定值。
@@ -89,10 +88,7 @@ tests/run.ps1 会向所选 Android 设备写入临时测试包与模板并执行
 
 应用内安装要求 GitHub 返回安装包的 SHA-256 digest，已装版本和新包均须使用 README 公布的签名。自建版本应自行维护仓库地址和签名指纹。不要将访问令牌或私钥写入应用。
 
-
-### 群测验收
-
-使用旧群测包的签名证书 SHA-256 作为独立比对依据。群测版签名前后的核验命令同 Local，另外加 `-Beta`。签名和本地凭据不随源码交付。
+### 选择框识别回归
 
 集成回归默认覆盖分身排列与顺序。可用以下命令运行额外的合成文字画面验证，需要支持中文的字体与桌面版 ONNX Runtime 1.20.0。依赖哈希在脚本内校验。
 

@@ -1,21 +1,13 @@
-# 特勤处助手
-
-**1.3.0 · 安卓运行架构与分身识别优化**　[架构与验收方法](docs/MAA.md) · [离线构建与测试](docs/BUILD.md) · [来源清单](docs/MaaSources.json) · [改动声明](licenses/Maa-Runtime-NOTICE.txt)
-
-安卓运行层基于 MaaFwApp v0.3.0 改编。MaaFramework 6.0.0 提供游戏识别和操作定位，助手负责调度、预算与记账。双屏使用包内识别资源。默认构建独立验证包 `local.delta.maatest`。指定 `-Variant App` 可生成原包名的未签名构建。使用 `-Variant Beta` 构建特勤处助手Beta，延续旧群测渠道。先停止其他版本的任务。
-
-设置底部和收益榜提供可选的[爱发电支持入口](https://afdian.com/a/Ciallmiu)。全部功能免费，无需赞助。正式签名、发布下载和在线更新只适用于已发布的正式版。
-
 <h1 align="center"><img src="docs/images/cover.png" width="770" alt="特勤处助手 · 您的全自动上号收菜助手"></h1>
 
 <p align="center">
   <strong>《三角洲行动》安卓版自动化助手</strong><br>
-  免费开源 · 自动收菜 · 多分身托管 · 制造收益统计
+  免费开源 · 自动收菜 · 定时上号 · 制造收益统计
 </p>
 
 <p align="center">
   Android 11+ · ARM64 · Shizuku / Root<br>
-  技术实现参考 <a href="#特别感谢">MAA 开源生态</a>，本项目独立开发与维护。
+  基于 <a href="#特别感谢">MaaFwApp 和 MaaFramework</a>，由 Ciallmiu 独立开发与维护。
 </p>
 
 <p align="center">
@@ -24,17 +16,13 @@
 
 打开任务台，就能看到哪一站可以领取、哪一站还在制造。给每站选好下一件要做的物品，助手会在手机上读取游戏画面，按你的计划领取和续产。
 
-分身计划按本机游戏入口执行。请先在各入口手动登录，再分别设置计划。助手不会管理登录账号或代你切号。
-
 > [!WARNING]
 > 第三方自动化可能导致游戏账号受限。识别错误或行情变化可能造成游戏内资源损失。请先了解游戏规则，首次使用建议只同步四站状态，保持自动解锁关闭。
 
 ## ✨ 功能一览
 
-- 🗓️ **多分身托管**
-  - 为游戏本体和分身分别安排制造队列、预算和时间。分身数量取决于手机提供的入口，不专门适配第三方多开工具。
 - 📊 **制造收益统计**
-  - 制造总览显示上次识别的哈夫币余额、更新时间和在制批次的预计净利润。产出日志按分身汇总预计净收益。
+  - 制造总览显示上次识别的哈夫币余额、更新时间和在制批次的预计净利润。产出日志汇总预计净收益。
 - 📱 **后台运行**
   - 游戏在虚拟屏里运行，收菜时也能用手机聊天、看视频。
 - 🌾 **四站自动收菜**
@@ -55,9 +43,6 @@
 - 🔔 **满仓保护与异常提醒**
   - 领取时满仓会跳过本站。补料购买后满仓会停止该账号的计划，清理后请手动重启。开启通知后，遇到异常还能及时收到提醒。
   - 支持企业微信、邮件、钉钉、飞书 / Lark、Bark、ntfy 和通用 Webhook。本机可分别开启任务开始、任务出错和账号满仓提醒。
-- 🔐 **游戏二级密码**
-  - 可在「更多选项」或「设置」中填写。密码通过 Android Keystore 在本机加密保存，留空保存即可清除。助手可自动填写并提交验证，实际购买结果以游戏内材料和余额为准。
-
 ## 项目定位与功能边界
 
 特勤处助手是面向普通玩家的免费开源项目，专注于减少个人玩家在特勤处制造、领取和续产时的重复操作。
@@ -75,7 +60,7 @@
 
 需要 **Android 11 或更高版本的 ARM64 手机**，并在本机安装游戏。控制服务需使用 **Shizuku 或 Root**，任选其一。未安装 Shizuku 时，可在首页「权限管理」直接点「安装」，无需另行下载。授权后助手能读取画面并模拟操作，请先阅读[权限与隐私说明](docs/PRIVACY.md)。
 
-1. 在本仓库的 [**Releases**](https://github.com/iras1/DeltaForceAssistant-Android/releases) 页面选择一个正式版本，下载同一版本中以 `arm64-v8a.apk` 结尾的安装包和 `SHA256SUMS.txt`。如果还没有正式附件，请等待首发。
+1. 在本仓库的 [**Releases**](https://github.com/iras1/DeltaForceAssistant-Android/releases) 页面选择一个正式版本，下载同一版本中以 `arm64-v8a.apk` 结尾的安装包和 `SHA256SUMS.txt`。
 2. 核对文件后用系统文件管理器打开 APK。若系统询问安装来源，仅临时允许本次使用的文件管理器，安装完成后可关闭该权限。
 3. 已安装测试版或自签名版的用户，请先看[升级说明](#升级和反馈)，避免丢失配置。
 
@@ -117,59 +102,33 @@ AEC0E10785A494076B2DFCB2A20D9EEB5135E784D166E74BDCD151A6088FE954
 
 ### 特别感谢
 
-特别感谢《明日方舟》的 [**MaaAssistantArknights**](https://github.com/MaaAssistantArknights/MaaAssistantArknights) 和《明日方舟：终末地》的 [**MaaEnd**](https://github.com/MaaEnd/MaaEnd) 项目及其贡献者。
+最初看到 [MaaDeltaForce](https://github.com/quensol/MaaDeltaForce) 时，我有了把特勤处助手做成手机版的想法。从任务台的布局到每天如何安排任务，[MaaAssistantArknights](https://github.com/MaaAssistantArknights/MaaAssistantArknights) 和 [MaaEnd](https://github.com/MaaEnd/MaaEnd) 都给了我很多启发。
 
-从任务台的界面布局到日常任务的配置与执行，特勤处助手在开发过程中多次参考了这两个项目的设计思路。安卓端的虚拟屏管理和保活设计也参考了 MaaEnd 所用的 MaaFwApp 实现，详见[第三方来源与修改说明](assets/THIRD-PARTY.md)。
+到了 1.3.0，两个 MAA 项目直接支撑着助手的日常运行。
 
-文字识别使用 [MaaCommonAssets](https://github.com/MaaXYZ/MaaCommonAssets) 提供的 OCR 模型，Root 工作进程启动器改编自 [MaaFwApp](https://github.com/Aliothmoon/MaaFwApp)。感谢 [XiaoTI](https://github.com/yuctrlv/XiaoTI) 提供单应用静音思路，以及 [VolumeManager](https://github.com/yume-chan/VolumeManager)、[Amply](https://github.com/AgentKosticka/Amply) 和 [Mika](https://github.com/wangzan101/Mika) 分享的音频控制经验。
+- **[MaaFwApp](https://github.com/Aliothmoon/MaaFwApp/tree/66ba63ed6f7beb5bfaa712737f8a30715388c227)**　助手基于 MaaEnd 使用的 v0.3.0 改编了安卓运行层，负责虚拟屏、任务保活、特权连接和唤醒解锁等工作。
+- **[MaaFramework](https://github.com/MaaXYZ/MaaFramework)**　助手使用 6.0.0 版本识别游戏中的文字和图像，定位需要点击的位置。四站制造计划、预算核对和收益记账由助手处理。
+
+感谢 MAA 社区的开发者和贡献者。你们公开的代码和文档，让我在不知道下一步怎么走的时候，找到了方向。
 
 ### 开源项目与数据源
 
-- [**PaddleOCR**](https://github.com/PaddlePaddle/PaddleOCR) — 提供 PP-OCRv6 文字识别模型。
-- [**MaaDeltaForce**](https://github.com/quensol/MaaDeltaForce) — 启发了我开发手机版的想法，也为制造配方和收益计算提供了参考。
-- [**MAA-Meow**](https://github.com/Aliothmoon/MAA-Meow) — 唤醒解锁功能的[上游来源](https://github.com/Aliothmoon/MaaFwApp/commit/ae7bee7bff3f39ddc31f035e3798b325dd179b86)。感谢最初实现这套功能的开发者。
-- [**moligod.com**](https://moligod.com/crafting) — 提供《三角洲行动》特勤处制造行情数据。
+- [MaaDeltaForce](https://github.com/quensol/MaaDeltaForce) 提供了四站配方分组和制造时薪算法的参考。[moligod.com](https://moligod.com/crafting) 提供制造行情数据。
+- [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) 提供 PP-OCRv6 文字识别模型。助手使用的模型和字符表与 [MaaCommonAssets](https://github.com/MaaXYZ/MaaCommonAssets) 收录的版本一致，模型通过 [ONNX Runtime](https://github.com/microsoft/onnxruntime) 在手机上运行。
+- [Shizuku](https://github.com/RikkaApps/Shizuku)、[Shizuku API](https://github.com/RikkaApps/Shizuku-API) 和 [libsu](https://github.com/topjohnwu/libsu) 为安卓控制服务提供支持。
+- 感谢 [MAA-Meow](https://github.com/Aliothmoon/MAA-Meow) 最初实现唤醒解锁功能，详见 [MaaFwApp 上游记录](https://github.com/Aliothmoon/MaaFwApp/commit/ae7bee7bff3f39ddc31f035e3798b325dd179b86)。
+- 感谢 [XiaoTI](https://github.com/yuctrlv/XiaoTI) 提供单应用静音思路，以及 [VolumeManager](https://github.com/yume-chan/VolumeManager)、[Amply](https://github.com/AgentKosticka/Amply) 和 [Mika](https://github.com/wangzan101/Mika) 分享的音频控制经验。
 
----
+## 支持项目
 
-[从源码构建](docs/BUILD.md) · [第三方来源与修改说明](assets/THIRD-PARTY.md) · [GNU AGPL 第 3 版](LICENSE)
+特勤处助手的全部功能免费开放。如果它帮你省下了一些时间，欢迎在 [爱发电](https://afdian.com/a/Ciallmiu) 请我喝杯饮料。Ciallo～(∠・ω< )⌒☆
+
+## 开发文档
+
+[架构与验收](docs/MAA.md) · [离线构建与测试](docs/BUILD.md) · [运行层来源清单](docs/MaaSources.json) · [改动声明](licenses/Maa-Runtime-NOTICE.txt) · [第三方来源与修改说明](assets/THIRD-PARTY.md) · [GNU AGPL 第 3 版](LICENSE)
 
 ## 项目声明
 
 特勤处助手是独立开发的免费第三方工具，与游戏官方、其他 MAA 项目及行情网站无合作或隶属关系。自动化操作可能导致账号受限或封禁，自动补料会消耗哈夫币。使用前请阅读[用户协议](docs/TERMS.md)和[权限与隐私](docs/PRIVACY.md)。
 
 程序按 `AGPL-3.0-only` 发布，对应源码和构建脚本随版本提供。应用图标为二次创作，游戏素材及第三方组件的权利另有归属。修改、分发或反馈冒名问题，请参阅[名称、图标与再分发](docs/RIGHTS.md)。
-
-
-### 1.1.0 画面适配与防顶号
-
-1. 重构图色识别逻辑，提升不同设备和屏幕边距设置下的识别稳定性。
-2. 支持虚拟屏与原生屏切换，默认使用虚拟屏。
-3. 无人值守循环新增「防顶号」，可设置多个排除时段，助手在这些时段内不会自动上号。
-4. 优化调试日志抓取，报错时可导出日志和现场截图，方便反馈 Bug。
-
-本次以兼容性优化为主，新增功能较少。如果当前版本运行稳定，功能也够用，可以跳过这次更新。
-
-### 1.0.3 画面恢复与调试反馈
-
-- 页面变化时会重新判断所在步骤。即使你已手动领取或取消操作，也可以按制造总览的实际状态继续。
-- 「任务台 → 日志」新增调试模式。开启后，任务异常会自动保存现场，可将日志和可用的虚拟屏截图一起导出为 ZIP。
-- 授权后自动加载控制服务，并按设置尝试配置其他权限。默认提前 10 秒登号，已保存的设置不变。选择物品时可在站名旁查看等级。
-
-### 1.0.2 首页虚拟屏提示
-
-首页「服务状态」下方新增 Android 版本和虚拟屏兼容性提示。Android 14 及以上显示绿色，Android 13 显示黄色，Android 11 至 12L 显示红色。高版本设备运行时若退回兼容模式，提示会改为黄色并标明原因。建议保持主屏亮屏并解锁，详见[使用指南](docs/USAGE.md)。
-
-### 1.0.1 虚拟屏兼容性更新
-
-提高不同 Android 系统上的虚拟屏兼容性。Shizuku 服务首次连接超时或连接中断时，在服务运行且授权有效的情况下自动重试一次。已经运行的任务若失去服务连接仍会停止，避免重复启动或重复操作。
-
-Android 11～12 使用兼容模式。Android 13 起优先申请独立显示组，让虚拟屏与主屏分别管理显示状态。Android 14 起同时申请独立焦点。系统拒绝高级显示权限时，助手会自动尝试兼容模式。可在任务台运行日志中查看本次使用的模式。
-
-建议运行时保持主屏亮屏并解锁。部分系统在主屏锁定后仍可能继续显示和操作虚拟屏内的应用，请只选择游戏并在离开前按需停止任务、关闭虚拟屏。另一些系统可能仍有画面但无法响应点击。定时任务的唤醒和解锁检查保持不变。
-
-分档创建和独立显示组保活的设计参考 MaaEnd 安卓端使用的 [MaaFwApp 虚拟屏管理](https://github.com/Aliothmoon/MaaFwApp/blob/66ba63ed6f7beb5bfaa712737f8a30715388c227/app/src/main/java/com/aliothmoon/maafw/remote/internal/VirtualDisplayManager.kt)与[电源管理](https://github.com/Aliothmoon/MaaFwApp/blob/66ba63ed6f7beb5bfaa712737f8a30715388c227/app/src/main/java/com/aliothmoon/maafw/remote/internal/PowerController.kt)。助手沿用原有的 Shizuku UserService 和 Root 服务。
-
-针对部分 Android 12 设备启动游戏时的黑屏问题，助手会在非受信任虚拟屏上先准备输入焦点。
-
-设置 → 工具与通知 → 手动添加配方。先选制造站，名称必须与游戏内完全一致。所有账号共用。点「重置配方」立即清除所有账号的排除记录、手动配方和对应的目标与队列项，保留其他配方与进度。
