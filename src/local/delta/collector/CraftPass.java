@@ -2,6 +2,8 @@ package local.delta.collector;
 
 /** Adapter between the four-station loop and one station's local plan. No package or account lookup. */
 final class CraftPass {
+    // Market freshness matters only when ranking. Execute this station's ordered
+    // candidates with their own caps and the actual in-game quotes.
     static final class Plan {
         final String[] candidates;
         final long[] caps;
@@ -21,7 +23,6 @@ final class CraftPass {
         Plan planFor(int station);
         void started(int station,int candidate,String name,int units);
         default PaymentCheck.Editor editor(){return null;}
-        default boolean quoteValid(int candidate){return true;}
         default void exclude(int station,String name){}
         default String idleState(){return "空闲";}
     }
@@ -41,7 +42,6 @@ final class CraftPass {
             return false;
         }
         flow=new CraftFlow(ticket,p,now,host.editor());
-        flow.quoteCheck=host::quoteValid;
         flow.restricted=name->host.exclude(ticket.index,name);
         flow.missing=name->round.missingRecipe(ticket.index,name);
         booked=false;printed=0;
@@ -64,6 +64,7 @@ final class CraftPass {
         flush();
         if(move==CraftFlow.Move.DONE || move==CraftFlow.Move.RESCAN || move==CraftFlow.Move.INTERRUPTED){
             if(move==CraftFlow.Move.INTERRUPTED){
+                round.retryableFailure|=flow.retryable;
                 round.interrupt(flow.idle,now,flow.outcome,flow.started());
             }else round.resume(flow.idle,now,move==CraftFlow.Move.DONE?flow.outcome:null,flow.endAt);
             flow=null;

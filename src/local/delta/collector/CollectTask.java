@@ -46,7 +46,7 @@ final class CollectTask implements MaaCycle.Port,CraftPass.Host {
         if(prefs!=host.getPreferences(0) || !entry.equals(host.activeEntry))
             throw new InterruptedException("已切换任务入口，请重新核对游戏画面");
     }
-    public void rest()throws InterruptedException{Thread.sleep(160);}
+    public void rest(int ms)throws InterruptedException{Thread.sleep(ms);}
     public void progress(String message){
         // A skipped decision is traced at the source. Actual dispatch failures use action().
         if(message.endsWith(" NOT_SENT") || message.endsWith(" · 未发送"))return;
@@ -149,7 +149,6 @@ final class CollectTask implements MaaCycle.Port,CraftPass.Host {
     }
     public String idleState(){return idle;}
     public PaymentCheck.Editor editor(){return plans.editor();}
-    public boolean quoteValid(int index){return plans.quoteValid(index);}
     public void exclude(int station,String name){
         RecipeAccess.exclude(prefs,pkg,StationLevel.current(prefs,station),station,name);
         host.runOnUiThread(host.desk::refreshStrategy);
@@ -185,7 +184,7 @@ final class CollectTask implements MaaCycle.Port,CraftPass.Host {
             check();
             if(!protectedView)Diagnostics.error("maa.collect",failure);
             String text=protectedView?"支付验证阶段异常，请核对本次结果":failure.getMessage();
-            return fail(text==null?failure.getClass().getSimpleName():text,!readOnly && failure instanceof RoundFailure);
+            return fail(text==null?failure.getClass().getSimpleName():text,!readOnly && !protectedView && !(failure instanceof java.util.concurrent.CancellationException));
         }finally{
             host.paymentPrivacy(false);release();
             host.runOnUiThread(host.desk::refreshStrategy);

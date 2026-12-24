@@ -164,6 +164,8 @@ class Client {
     void log(String text){}
     void clearScreen(){live=false;activeLaunch=null;}
     void launchFailed(String text){errors++;}
+    void transientFailure(String text){launchFailed(text);}
+    boolean retainScheduledRound(String text,boolean closing){return false;} // no reservation in this fixture
     void refreshGameAudio(){}
     Client getPreferences(int mode){return this;}
     Client edit(){return this;}

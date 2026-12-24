@@ -33,6 +33,13 @@ public final class WarehouseRouteTest {
         ok(r.step(1500,view(1500,"Lobby",w),true)==END && r.result.contains("已刷新"));
     }
     static void sorting(int w)throws Exception{
+        WarehouseRoute notice=new WarehouseRoute(0,true);
+        EntryMap.View prompt=WarehouseRoute.locate(view(1,"Observation",w),null);
+        ok(notice.step(1,prompt,false)==TAP);
+        ok(!notice.relocate(2,view(2,"Lobby",w)));notice.ack(2,NOT_SENT);
+        ok(notice.step(3,view(3,"Observation",w),false)==TAP);
+        ok(notice.relocate(4,view(4,"Observation",w)));notice.ack(5,SENT);
+        ok(notice.step(6,view(6,"Lobby",w),false)==TAP && notice.sorting());
         WarehouseRoute r=new WarehouseRoute(0,true);
         EntryMap.View sign=marked(1,"Warehouse",w,"整理");
         ok(r.step(1,sign,false)==TAP && !r.inReadingWindow(1));
@@ -49,15 +56,25 @@ public final class WarehouseRouteTest {
         ok(r.step(4601,marked(4601,"Warehouse",w,"整理成功"),false)==WAIT && !r.sorting());
         ok(r.inReadingWindow(9600) && !r.inReadingWindow(9601));
         ok(r.step(9602,view(9602,"Warehouse",w),false)==TAP && r.sort.action==null);
+        WarehouseRoute slow=new WarehouseRoute(0,true);
+        ok(slow.step(1,view(1,"Warehouse",w),false)==WAIT);
+        ok(slow.step(29000,marked(29000,"Warehouse",w,"整理"),false)==TAP);
+        slow.ack(29001,UNKNOWN);
+        ok(slow.step(31000,marked(31000,"Warehouse",w,"整理"),false)==WAIT);
+        ok(slow.step(31001,marked(31001,"Warehouse",w,"整理"),false)==TAP);
+        ok(slow.relocate(31002,marked(31002,"Warehouse",w,"整理")));slow.ack(31003,SENT);
+        ok(slow.step(39000,marked(39000,"Warehouse",w,"整理"),false)==WAIT && slow.sort.failed());
         WarehouseRoute panel=new WarehouseRoute(0,true);
         ok(panel.step(1,sign,false)==TAP);panel.ack(2,SENT);
         ok(panel.step(5,marked(5,"SortPanel",w,"整理"),false)==TAP);
         ok(panel.relocate(6,marked(6,"SortPanel",w,"整理")));panel.ack(7,SENT);
         ok(panel.step(2006,view(2006,"SortPanel",w),false)==WAIT);
-        ok(panel.step(2007,view(2007,"SortPanel",w),false)==TAP && panel.sort.action==WarehouseSort.Action.BACK);
-        ok(panel.relocate(2008,view(2008,"SortPanel",w)) && panel.x==30);panel.ack(2009,SENT);
-        ok(panel.step(2400,view(2400,"SortPanel",w),false)==WAIT);
-        ok(panel.step(2500,view(2500,"Warehouse",w),false)==WAIT && panel.sort.failed());
+        ok(panel.step(2007,marked(2007,"SortPanel",w,"整理"),false)==TAP && panel.sort.action==WarehouseSort.Action.CONFIRM);
+        ok(panel.relocate(2008,marked(2008,"SortPanel",w,"整理")));panel.ack(2009,UNKNOWN);
+        ok(panel.step(10005,view(10005,"SortPanel",w),false)==TAP && panel.sort.action==WarehouseSort.Action.BACK);
+        ok(panel.relocate(10006,view(10006,"SortPanel",w)) && panel.x==30);panel.ack(10007,SENT);
+        ok(panel.step(10400,view(10400,"SortPanel",w),false)==WAIT);
+        ok(panel.step(10500,view(10500,"Warehouse",w),false)==WAIT && panel.sort.failed());
     }
     public static void main(String[] args)throws Exception{
         for(int w:new int[]{1280,1565,1920}){

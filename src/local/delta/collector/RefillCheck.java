@@ -5,7 +5,8 @@ final class RefillCheck {
     enum Decision { WAIT, INELIGIBLE, OVER, FREE, PAY, ACCEPT_CHANGE }
     private final long cap;
     private String seen="";
-    private long since=-1,submitted=-1;
+    private long submitted=-1;
+    private String submittedPage="";
     private boolean uncertain,paidOrderPending;
     private Decision ready;
     int attempts;
@@ -37,10 +38,10 @@ final class RefillCheck {
         if(v.page.equals("Requote"))return v.page;
         return v.page+"|"+v.restriction+"|"+v.quote.replace("，",",");
     }
-    void resetReading(){seen="";since=-1;ready=null;}
+    void resetReading(){seen="";ready=null;}
     void returnedToStation(){
         resetReading();
-        paidOrderPending=false;
+        paidOrderPending=uncertain=false;
     }
     void pauseFor(long delay){
         resetReading();
@@ -50,28 +51,26 @@ final class RefillCheck {
         ready=null;
         Decision decision=classify(v);
         if(decision==Decision.WAIT){resetReading();return decision;}
-        String next=key(v);
-        if(!seen.equals(next)){
-            seen=next;since=activeTime;
-            return Decision.WAIT;
-        }
-        if(activeTime-since<500)return Decision.WAIT;
         if(decision==Decision.INELIGIBLE || decision==Decision.OVER)return decision;
-        if(uncertain || submitted>=0 && activeTime-submitted<1600)return Decision.WAIT;
+        // A separate change-of-price dialog is actionable immediately.
+        if(submitted>=0 && v.page.equals(submittedPage) && activeTime-submitted<1600)return Decision.WAIT;
+        seen=key(v);
         ready=decision;
         return decision;
     }
     boolean verify(CraftView v,Decision pending){
-        return !uncertain && ready!=null && pending==ready
+        return ready!=null && pending==ready
                 && key(v).equals(seen) && classify(v)==pending;
     }
     void ack(long now,Pending.Send reply){
-        if(reply==Pending.Send.SENT)paidOrderPending=ready==Decision.PAY || ready==Decision.ACCEPT_CHANGE;
+        if(reply!=Pending.Send.NOT_SENT){
+            submittedPage=ready==Decision.ACCEPT_CHANGE?"Requote":"Sheet";
+            paidOrderPending=ready==Decision.PAY || ready==Decision.ACCEPT_CHANGE;
+        }
         resetReading();
         if(reply==Pending.Send.NOT_SENT)return;
         submitted=now;attempts++;
         uncertain=reply==Pending.Send.UNKNOWN;
     }
-    boolean unresolved(){return uncertain;}
     boolean awaitingPayment(){return paidOrderPending || uncertain;}
 }

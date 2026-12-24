@@ -264,7 +264,10 @@ final class RecipeSheet extends Dialog {
             }
             ((ItemIcon) row.getChildAt(0)).bind(dept, image, fallback);
             TextView text = (TextView) row.getChildAt(1);
-            text.setText(enabled ? name : name + "（" + RecipeAccess.BLOCKED + "）");
+            String materials=desk.app.gameData().season.recipes.get(dept).get(name);
+            String caption=enabled?name:name+"（"+RecipeAccess.BLOCKED+"）";
+            text.setText(materials==null || materials.isEmpty()?caption:
+                    caption+"\n"+materials.replace("*"," × ").replace(",","、"));
             int gray = desk.dark ? 0xffaaaaaa : 0xff757575;
             text.setTextColor(!enabled ? gray : chosen ? desk.accent : desk.ink);
             row.getChildAt(2).setVisibility(chosen ? View.VISIBLE : View.INVISIBLE);

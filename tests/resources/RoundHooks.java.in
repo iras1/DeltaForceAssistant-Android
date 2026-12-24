@@ -1,0 +1,125 @@
+package local.delta.collector;
+
+import java.nio.file.Paths;
+
+/** Inserts the actual Main.beginRound/endRound/finishTask methods. Android service calls are no-ops. */
+public final class RoundHooks {
+    final RecognitionResources recognition;
+    final boolean nativeScreen;
+    private RoundResources roundResources;
+    private long resourceRound;
+    private static class Run {
+        Run trace=this,policy=this,runLog=this;
+        boolean inspectOnly,flowTest,cancelled;
+        String id;
+        Object opening;
+        void finish(int ignored){}
+        void cancel(){cancelled=true;}
+        void cancelNative(){}
+        void dismiss(){}
+        void start(boolean inUse){}
+        void save(){}
+        void stop(){}
+        void refreshRunControl(){}
+    }
+    private static final class NativeStop {void hide(){}}
+    private static final class KeepAlive {
+        boolean active;
+        boolean isRoundActive(){return active;}
+        void beginRound(Object owner,Object window,boolean virtual){active=true;}
+        void endRound(){active=false;}
+    }
+    private static final class Diagnostics {
+        static boolean enabled(){return false;}
+        static void event(String text){}
+        static void endTask(String id){}
+    }
+    private static final class PatrolWake {static void cancel(Object owner){}}
+    private static final class PatrolService {static void starting(Object owner){}}
+    private enum ServiceAction { OPEN }
+    private final KeepAlive keepAlive=new KeepAlive();
+    private Run task,service,appChooser;
+    private final Run desk=new Run(),lockPolicy=desk,roundSound=desk,scheduledPass=desk;
+    private boolean destroying,repeat,sleeping,waitForGame,startOnLaunch,openAfterBind;
+    private long nextPass;
+    private ServiceAction permissionAction;
+    private Object binding;
+    private int begins;
+    private void syncDisplayUse(){}
+    private void armPatrol(){}
+    private void cancelStartup(){}
+    private void cancelPendingGameClose(){}
+    private void cancelPatrolWait(){}
+    private void stopPatrol(){}
+    private void trackPlan(boolean track){}
+    private void cancelBinding(){}
+    private boolean nativeMode(){return nativeScreen;}
+    private Object getWindow(){return null;}
+    private void progress(String value){if(value.startsWith("识别资源"))begins++;}
+
+    /* round methods */
+    /* finish methods */
+
+    RoundHooks(RecognitionResources host,boolean nativeScreen){
+        this.recognition=host;
+        this.nativeScreen=nativeScreen;
+    }
+    static void check(boolean ok){if(!ok)throw new AssertionError("round lifecycle");}
+
+    private void simulate(boolean destroy,boolean manual){
+        task=new Run();
+        Run executing=task;
+        check(!recognition.status().running);
+        beginRound(false);
+        RoundResources first=roundResources;
+        beginRound();
+        check(begins==1 && roundResources==first && first.version.equals("builtin"));
+        check(recognition.control(RecognitionResources.Control.ENABLE));
+        check(recognition.check(true));
+        check(recognition.status().state.pending.version==1);
+        beginRound(true);
+        check(roundResources==first && begins==1);
+        try(RoundResources worker=roundResources.retain()){
+            if(manual || destroy){
+                destroying=destroy;
+                finishTask(destroy);
+                check(executing.cancelled && task==null);
+            }else{
+                endRound();
+                check(task==executing);
+            }
+            check(roundResources==null && recognition.status().running);
+            check(worker.version.equals("builtin") && recognition.status().state.active.version==0);
+        }
+        check(!recognition.status().running && recognition.status().state.active.version==1);
+        if(task==null)task=new Run();
+        destroying=false;
+        beginRound();
+        check(begins==2 && !roundResources.roundId.equals(first.roundId));
+        check(roundResources.version.equals("1"));
+        beginRound();
+        check(recognition.control(RecognitionResources.Control.BUILTIN));
+        finishTask();
+        endRound();
+        check(!recognition.status().running && recognition.status().state.active.version==0);
+    }
+
+    public static void main(String[] args)throws Exception{
+        int runs=0;
+        try(LocalRelease mirror=new LocalRelease();LocalRelease r2=new LocalRelease()){
+            ResourcePack.Verifier verifier=mirror.mirror(Paths.get(args[0]));
+            r2.cloudMirror(Paths.get(args[0]));
+            for(boolean nativeScreen:new boolean[]{false,true}){
+                mirror.failStatus=nativeScreen?503:0;
+                r2.failStatus=nativeScreen?0:503;
+                for(int end=0;end<3;end++){
+                    ResourceStore store=new ResourceStore(Paths.get(args[1],"case"+runs++),verifier);
+                    RecognitionResources host=new RecognitionResources(store,new ResourceMirrors(mirror.client,r2.cloud),Runnable::run);
+                    new RoundHooks(host,nativeScreen).simulate(end==2,end==1);
+                    check(host.status().state.previous.origin==(nativeScreen?ResourcePack.Origin.R2:ResourcePack.Origin.GITHUB));
+                }
+            }
+        }
+        System.out.println("PASS Main round hooks runs="+runs+" native/virtual, reentry, schedule, cancel, destroy, retained worker and next execution");
+    }
+}

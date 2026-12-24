@@ -8,7 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 
-/** APK-owned graph, templates and model. Only the list of words can come from the round. */
+/** APK-owned graph, templates and model. The round supplies data, never a native graph or model. */
 final class MaaInstall {
     private MaaInstall(){}
     private static String hex(byte[] bytes){

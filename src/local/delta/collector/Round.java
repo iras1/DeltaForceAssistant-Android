@@ -71,17 +71,18 @@ final class Round {
     private Pending pending = new Pending();
     private EntryFlow back;
     private int next, confirmed;
+    private final String stationOrder;
+    private int stationAtIndex(int index){return stationOrder.charAt(index)-'0';}
     int station = -1, examined = -1, x, y;
     long retryAt;
     boolean retryableFailure;
     String end = "";
     private long lastId = -1, lastCapture = -1, previousNow = -1;
     private long blocked = -1, stationAt = -1, lastClose = -1, afterSend = -1;
-    private long inferredAt = -1;
+    int restMs;
     private int lastOwner = -1;
     int offsetX,radius;
     private int closeTaps;
-    private boolean closeUncertain;
     private boolean rewardOpen, issued;
     private Action proposal = Action.WAIT;
 
@@ -89,6 +90,10 @@ final class Round {
         this(mode,enabled,retry,0);
     }
     Round(Mode mode, int enabled, Retry retry, int craftMask) {
+        this(mode,enabled,retry,craftMask,GameData.BUILTIN);
+    }
+    Round(Mode mode, int enabled, Retry retry, int craftMask, GameData data) {
+        stationOrder=data.order;
         this.mode = mode; this.enabled = enabled; this.retry = retry;
         this.craftMask=craftMask & enabled & 15;
     }
@@ -143,6 +148,10 @@ final class Round {
         if (i >= 0) revisit[i] = false;
     }
     private void advance(long now) { select(-1, now); }
+    private Action pageTimeout(String why,long now){
+        retryableFailure=true;
+        return end(why,now);
+    }
     private Action end(String why, long now) {
         idle=null;
         end = why;
@@ -178,11 +187,11 @@ final class Round {
         switch(proposal) {
             case CLAIM:
                 if (!"Overview".equals(check.page) || check.cards.charAt(station)!='R' ||
-                        !pending.inWindow(now) || !pending.active() && now-stationAt>=30000) return false;
+                        !pending.inWindow(now)) return false;
                 x=269+check.dx+258*(station%2); y=260+check.dy+270*(station/2);
                 break;
             case CLOSE:
-                if (!"Reward".equals(check.page) || !rewardOpen || closeUncertain) return false;
+                if (!"Reward".equals(check.page) || !rewardOpen) return false;
                 x=check.width/2; y=676; break;
             case UPGRADE: case CANCEL_FISH:
                 if (back==null || !back.relocate(now,check.tabView())) return false;
@@ -204,12 +213,10 @@ final class Round {
             pending.sent(now, result);
             if (result != Pending.Send.NOT_SENT) {
                 lastOwner=-1;
-                inferredAt=-1;
                 status(Summary.UNKNOWN);
             }
         }
         if (proposal == Action.CLOSE) {
-            closeUncertain = result == Pending.Send.UNKNOWN;
             if(result==Pending.Send.SENT)closeTaps++;
         }
         if (proposal == Action.UPGRADE || proposal == Action.CANCEL_FISH) back.ack(now,result);
@@ -222,7 +229,7 @@ final class Round {
     private Action unmatched(long now, String cause) {
         pending.interrupt();
         if (blocked < 0) blocked = now;
-        return now - blocked >= 30000 ? end(cause, now) : Action.WAIT;
+        return now - blocked >= 30000 ? pageTimeout(cause, now) : Action.WAIT;
     }
     Action cancel(long now) {
         if (!end.isEmpty()) return Action.DONE;
@@ -230,8 +237,8 @@ final class Round {
     }
     private Action inspect(long now, Frame f) {
         if (station < 0) {
-            while (next < 4 && (enabled & (1 << next)) == 0) next++;
-            if (next < 4) select(next++, now);
+            while (next < 4 && (enabled & (1 << stationAtIndex(next))) == 0) next++;
+            if (next < 4) select(stationAtIndex(next++), now);
             else {
                 long[] left = {-1,-1,-1,-1};
                 for (int i = 0; i < 4; i++) if (revisit[i]) {
@@ -250,16 +257,18 @@ final class Round {
                 }
                 int pick = finish.choose(now, left, confirmed);
                 if (pick == FinishWait.DONE) return end("完成", now);
-                if (pick == FinishWait.WAIT) return Action.WAIT;
+                if (pick == FinishWait.WAIT) {
+                    restMs=finish.restMs;
+                    return Action.WAIT;
+                }
                 select(pick, now);
             }
         }
         examined = station;
         char state = f.cards.charAt(station);
-        Pending.Outcome result = pending.observe(now, f.captured, state);
+        Pending.Outcome result = pending.observe(now, f.captured, state=='T' && f.left[station]<0 ? 'C' : state);
         if (result == Pending.Outcome.IDLE) {
             count("待领取转为空闲");
-            inferredAt=now;
             revisit[station] = true;
             if (!planned()) advance(now);
         } else if (result == Pending.Outcome.TIMER && f.left[station]>=0) {
@@ -272,7 +281,7 @@ final class Round {
             failed[station] = true;
             log.add(name() + " · " + states[station]);
             advance(now);
-        } else if (!pending.active() && state == 'R' && now - stationAt >= 30000) {
+        } else if (!pending.active() && state == 'R' && !pending.inWindow(now)) {
             status("未能发出领取");
             failed[station] = true;
             log.add(name() + " · 未能发出领取");
@@ -307,6 +316,7 @@ final class Round {
         if (issued || now < previousNow) throw new IllegalStateException("invalid step order");
         if (idle!=null) return Action.WAIT;
         previousNow = now;
+        restMs=0;
         examined = station;
         boolean fresh = f != null && f.id > lastId && f.captured > lastCapture
                 && f.captured > afterSend && f.captured <= now;
@@ -365,20 +375,22 @@ final class Round {
             if (pending.active()) {
                 count("获得奖励");
                 rewardOpen = true;
-                closeUncertain = false;
                 blocked = now; lastClose = -1; closeTaps=0;
             } else if (!rewardOpen && lastOwner >= 0) {
                 // An already credited claim can still expose a late or flickering popup.
                 // No new claim has been dispatched, so it can never be a second receipt.
                 log.add(Summary.NAMES[lastOwner]+" · 已确认的奖励再次显示，仅关闭");
-                rewardOpen=true; closeUncertain=false; lastClose=-1; closeTaps=0; blocked=now;
+                rewardOpen=true; lastClose=-1; closeTaps=0; blocked=now;
                 pending.interrupt();
             }
-            if (!rewardOpen) return unmatched(now, "未确认归属的奖励画面");
+            if (!rewardOpen) {
+                log.add("未确认归属的奖励，仅关闭");
+                rewardOpen=true; lastClose=-1; closeTaps=0; blocked=now;
+            }
             examined=lastOwner;
             if (blocked < 0) blocked = now;
-            if (now - blocked >= 30000) return end("奖励画面未关闭", now);
-            if (!closeUncertain && (lastClose < 0 || now - lastClose >= 1000)) {
+            if (now - blocked >= 30000) return pageTimeout("奖励画面未关闭", now);
+            if (lastClose < 0 || now - lastClose >= 1000) {
                 lastClose = now;
                 return propose(Action.CLOSE, f.width/2, 676);
             }
@@ -387,11 +399,9 @@ final class Round {
         if (!"Overview".equals(page)) return unmatched(now, "未恢复制造总览");
         if (rewardOpen) {
             rewardOpen = false;
-            inferredAt=-1;
             pending.interrupt(); stationAt = now;
         }
         blocked = -1;
-        if (inferredAt>=0 && now-inferredAt<1000) return Action.WAIT;
         return inspect(now, f);
     }
 }

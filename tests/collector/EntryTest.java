@@ -61,11 +61,46 @@ public final class EntryTest {
             else check(!result.hasTarget());
         }
     }
+    private static void observationChecks(int width)throws Exception{
+        int[] pixels=new int[width*720];
+        Round.Frame f=view("Unknown",10,width,0).frame;
+        EntryMap.View empty=EntryMap.observation(f,pixels,(key,args)->{throw new AssertionError("empty frame OCR");});
+        check(empty==null);
+        int x=width/2+20,y=502;
+        for(int v=y-8;v<=y+8;v++)for(int u=x-20;u<=x+20;u++)pixels[v*width+u]=0xff35bb78;
+        for(String body:new String[]{"已进入观察期","安全风险，观察期内","网络异常，请重试","安全风险","观察期","是否中止生产",""})
+            for(String button:new String[]{"确定","取消","确认",""}){
+                EntryMap.View found=EntryMap.observation(f,pixels,(key,params)->
+                        new EntryMap.Hit("CraftText",0,0,params.contains(",80,36]")?button:body));
+                boolean hit=button.equals("确定") && (body.equals("已进入观察期") || body.equals("安全风险，观察期内"));
+                check((found!=null)==hit);
+                if(!hit)continue;
+                check(found.x==x && found.y==y && found.is("Observation"));
+                for(boolean sort:new boolean[]{false,true}){
+                    EntryFlow e=fresh(Round.Mode.AUTO);
+                    check(e.step(10,found,sort)==TAP && e.x==x && e.y==y);
+                    e.ack(11,SENT);
+                    check(e.step(12,found,sort)==WAIT);
+                    check(e.step(13,view("Play",13,width,0),sort)==TAP && e.x==width/2 && e.y==551);
+                    e.ack(14,SENT);
+                    check(e.step(15,view("Overview",15,width,0),sort)==READY);
+                }
+            }
+    }
     public static void main(String[] args)throws Exception{
+        for(int width:new int[]{1280,1565,1920})observationChecks(width);
         for(int width:new int[]{1280,1565,1920})modeChecks(width);
         for(Round.Mode mode:Round.Mode.values())for(int width:new int[]{1280,1565,1920}){
             boolean auto=mode==Round.Mode.AUTO;
             EntryFlow e=fresh(mode);
+            action(e,"Select",0,width,UNKNOWN);
+            check(e.step(1002,view("Select",1002,width,0))==WAIT);
+            action(e,"Select",1003,width,SENT,4);
+            action(e,"Play",29500,width,SENT);
+            check(e.step(30000,view("OtherMode",30000,width,0))==WAIT);
+            action(e,"Play",32000,width,UNKNOWN,6);
+            check(e.step(59500,view("Play",59500,width,0))==END && e.end.contains("模式选择"));
+            e=fresh(mode);
             check(e.step(0,null)==WAIT);
             check(e.step(90000,view("Unknown",90000,width,0))==WAIT);
             check(e.step(119999,null)==WAIT);
@@ -84,7 +119,7 @@ public final class EntryTest {
             e=fresh(mode);
             action(e,"News",0,width,SENT);
             action(e,"Duty",650,width,SENT);
-            check(e.step(1180,view("News",1180,width,0))==WAIT);
+            check(e.step(802,view("News",802,width,0))==WAIT);
             action(e,"News",2003,width,SENT);
             check(e.step(2800,view("Overview",2800,width,0))==READY);
             e=fresh(mode);
@@ -107,13 +142,13 @@ public final class EntryTest {
             check(e.step(2800,view("Overview",2800,width,0))==READY);
             e=fresh(mode);
             action(e,"Upgrade",100,width,SENT);
-            check(e.step(2102,view("Upgrade",2102,width,0))==WAIT);
-            action(e,"Upgrade",2103,width,SENT,4);
+            check(e.step(902,view("Upgrade",902,width,0))==WAIT);
+            action(e,"Upgrade",903,width,SENT,4);
             check(e.step(2800,view("Overview",2800,width,0))==READY);
             check(e.log.toString().contains("升级制造"));
             e=fresh(mode);
             action(e,"FishPrompt",15,width,SENT);
-            check(e.step(1450,view("FishPrompt",1450,width,0))==WAIT);
+            check(e.step(814,view("FishPrompt",814,width,0))==WAIT);
             action(e,"Upgrade",1800,width,SENT);
             check(e.step(2520,view("Overview",2520,width,0))==READY);
             e=fresh(mode);
@@ -127,8 +162,8 @@ public final class EntryTest {
             check(e.step(140,view("Overview",140,width,0))==READY);
             e=fresh(mode);
             action(e,"Lobby",0,width,SENT);
-            check(e.step(2002,view("Lobby",2002,width,0))==WAIT);
-            action(e,"Lobby",2003,width,SENT,4);
+            check(e.step(1002,view("Lobby",1002,width,0))==WAIT);
+            action(e,"Lobby",1003,width,SENT,4);
             check(e.step(22000,view("Unknown",22000,width,0))==WAIT);
             action(e,"Lobby",28000,width,SENT,4);
             check(e.step(30000,view("Lobby",30000,width,0))==END);
@@ -146,7 +181,7 @@ public final class EntryTest {
             e=fresh(mode);
             action(e,"Lobby",0,width,NOT_SENT);
             action(e,"Lobby",10,width,UNKNOWN);
-            check(e.step(10000,view("Lobby",10000,width,0))==WAIT);
+            action(e,"Lobby",10000,width,UNKNOWN,4);
             check(e.step(30000,view("Lobby",30000,width,0))==END && e.end.contains("未确认"));
             e=fresh(mode);
             check(e.step(500,view("Play",500,width,0))==TAP);

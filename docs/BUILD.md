@@ -37,6 +37,10 @@ $build = @{
 
 核对两个输出可以分别运行 `Get-FileHash -Algorithm SHA256 -LiteralPath $apk`。若整包不一致，先逐项比较 ZIP 内的 classes.dex、resources.arsc、清单、动态库和资源。更换编译器、资源或签名后不可沿用旧校验值。当前构建可能提示使用过时 API 或 D8 局部变量调试信息不完整，应以退出码和产物复核结果为准。
 
+## 1.4.0 识别与配方资源
+
+默认构建仅使用内置资源。联网版本需要在构建时指定资源公钥和至少一个来源。双渠道配置、离线制包、版本兼容及目录布局见[资源更新说明](RECOGNITION.md)。资源签名与 APK 签名各自独立。
+
 ## 1.3.1 原生库瘦身
 
 默认使用 Slim。Windows x64 的 NDK r27d 提供 llvm-strip.exe，默认与 clang.exe 同目录，也可用 `-LlvmStripPath` 指定。构建脚本在临时目录处理 MaaFramework、MaaUtils、MaaControlUnit、MaaCustomControlUnit 和 libc++_shared 五个库，核对工具及[处理前后哈希](../tools/native-size.json)。OpenCV、OCR、桥接库和启动器保持原样。全部 11 个库沿用原加载方式。调试时可用 `-NativeSize Original` 保留原始符号。
@@ -88,7 +92,7 @@ tests/run.ps1 会向所选 Android 设备写入临时测试包与模板并执行
 
 ## 正式包检查
 
-1.3.1（26）使用 App 构建。下列检查在签名后执行。
+1.4.0（28）使用 App 构建。下列检查在签名后执行。
 
 签名在仓库外单独完成。不要把签名文件和口令写入仓库、命令行或日志。用可信渠道预先核对证书 SHA-256，避免从待测包本身取值作为信任依据。文件命名为 `TeqinchuAssistant-版本名-内部号-arm64-v8a.apk`。在空发布目录准备已签名文件。设置下列变量为实际路径和预先登记的证书指纹。
 
@@ -100,7 +104,7 @@ tests/run.ps1 会向所选 Android 设备写入临时测试包与模板并执行
 
 ## 检查更新
 
-正式版标签使用 v 加三段版本名，例如 v1.3.1。仅上传一个符合 TeqinchuAssistant-1.3.1-26-arm64-v8a.apk 格式的正式安装包，26 对应清单中的 versionCode，更新时必须递增。将该版本标记为最新正式版。客户端只查询 releases/latest，草稿和预发布不参与更新。私有仓库尚未公开时匿名查询无法获取版本。
+正式版标签使用 v 加三段版本名，例如 v1.4.0。仅上传一个符合 TeqinchuAssistant-1.4.0-28-arm64-v8a.apk 格式的正式安装包，28 对应清单中的 versionCode，更新时必须递增。将该版本标记为最新正式版。客户端只查询 releases/latest，草稿和预发布不参与更新。私有仓库尚未公开时匿名查询无法获取版本。
 
 应用内安装要求 GitHub 返回安装包的 SHA-256 digest，已装版本和新包均须使用 README 公布的签名。自建版本应自行维护仓库地址和签名指纹。不要将访问令牌或私钥写入应用。
 

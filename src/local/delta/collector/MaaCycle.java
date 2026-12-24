@@ -16,7 +16,7 @@ final class MaaCycle {
         long now();
         default long launchedAt(){return now();}
         void check()throws Exception;
-        void rest()throws Exception;
+        void rest(int ms)throws Exception;
         Screen capture(boolean protect,long deadline)throws Exception;
         String input(int x,int y,int endY,int duration)throws Exception;
         void progress(String text);
@@ -34,7 +34,7 @@ final class MaaCycle {
     final BalanceReader funds=new BalanceReader();
     private long last=-1,at=-1;
     private Screen screen;
-    private boolean carried;
+    private boolean carried,clicked;
     String end="",stage="",balanceResult="";
     String sortWarning="";
     boolean retryable;
@@ -60,7 +60,9 @@ final class MaaCycle {
         last=screen.id;at=screen.at;return true;
     }
     private void waitMore()throws Exception{
-        if(!carried)port.rest();
+        int slow=round==null?0:round.restMs;
+        if(!carried)port.rest(slow>0?slow:clicked?80:160);
+        clicked=false;
     }
     private Round.Frame read(boolean during)throws Exception{
         return during?engine.readDuringRound(screen.image,last,at):engine.read(screen.image,last,at);
@@ -105,14 +107,16 @@ final class MaaCycle {
             port.check();
             sent=Pending.Send.UNKNOWN;
         }
+        clicked=swipe==0 && sent==Pending.Send.SENT;
         port.action(phase,last,point[0],point[1],sent);
         return sent;
     }
     private EntryMap.View entry(long until)throws Exception{
-        return acquire(false,until)?engine.entry(read(false)):null;
+        return acquire(false,until)?engine.arrival(read(false),false):null;
     }
     private boolean enter(boolean beforeSort,long start)throws Exception{
         EntryFlow nav=new EntryFlow(start,mode,retry);
+        nav.data=engine.data;
         int log=0;
         while(nav.end.isEmpty()){
             EntryMap.View v=entry(0);
@@ -130,7 +134,10 @@ final class MaaCycle {
                 Pending.Send result=ready?deliver(phase,nav.x,nav.y,nav.radius,0):reconsider(phase);
                 nav.ack(port.now(),result);
             }
-            if(nav.end.isEmpty())waitMore();
+            if(nav.end.isEmpty()){
+                if(!carried && !clicked && engine.data.poll!=160)port.rest(engine.data.poll);
+                else waitMore();
+            }
         }
         end=nav.notice.isEmpty()?nav.end:nav.notice;
         retryable=nav.retryableFailure;
@@ -139,7 +146,7 @@ final class MaaCycle {
     private void overview(boolean readOnly)throws Exception{
         stage("读取四站等级、产物和倒计时");
         // enter() just confirmed this exact frame. No station or reward action is scheduled here.
-        long until=port.now()+30000;
+        long until=port.now()+(readOnly?30000:5000);
         while(true){
             if(screen!=null){
                 Round.Frame f=read(true);
@@ -198,7 +205,7 @@ final class MaaCycle {
                     Pending.Send ack=route.relocate(port.now(),check)?
                         deliver(phase,route.x,route.y,route.radius,0):reconsider(phase);
                     route.ack(port.now(),ack);
-                    if(action!=null && ack!=Pending.Send.NOT_SENT)continue;
+                    if(action!=null && ack!=Pending.Send.NOT_SENT){clicked=false;continue;}
                 }
                 waitMore();
             }
@@ -258,7 +265,7 @@ final class MaaCycle {
             if(!enter(false,port.now()))return false;
         }
         overview(false);
-        round=new Round(mode,15,retry,plans==null?0:15);
+        round=new Round(mode,15,retry,plans==null?0:15,engine.data);
         CraftPass pass=plans==null?null:new CraftPass(round,plans);
         int printed=0;
         while(round.end.isEmpty()){

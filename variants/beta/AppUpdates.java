@@ -13,7 +13,7 @@ final class AppUpdates {
     void onFocus(){}
     void check(boolean manual){
         if(!manual || app.isFinishing() || app.isDestroyed())return;
-        Toast.makeText(app,"群测版不支持更新",Toast.LENGTH_SHORT).show();
+        Toast.makeText(app,"群测版不支持应用更新",Toast.LENGTH_SHORT).show();
     }
     void project(){browse("https://github.com/"+REPO);}
     private void browse(String url){

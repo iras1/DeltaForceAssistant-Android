@@ -177,6 +177,7 @@ final class Profiles {
         if(idx.getInt("multiTab",TaskPlan.ONCE)==TaskPlan.ONCE)return TaskPlan.MODES[TaskPlan.ONCE];
         int auto=0,timer=0;
         for(String id:ids){
+            if(a.taskActive() && !a.hasWork(id))continue;
             int chosen=choice(idx,id,prefs(a,id));
             if(chosen==TaskPlan.AUTO)auto++;
             if(chosen==TaskPlan.TIMER)timer++;
@@ -219,6 +220,7 @@ final class Profiles {
         for(String id:ids(a)){
             SharedPreferences p=prefs(a,id);
             SharedPreferences.Editor edit=p.edit().remove("rotationDue").remove("patrolRetryReason");
+            if(!due.containsKey(id))edit.remove("rotationStatus");
             if(due.containsKey(id))edit.putInt("taskMode",modes.get(id)).putString("boundTarget",target(p)).putLong("rotationDue",due.get(id))
                     .putString("rotationStatus","排队中");
             if(!edit.commit())throw new IllegalStateException("计划保存失败");

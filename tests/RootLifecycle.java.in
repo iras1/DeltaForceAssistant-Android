@@ -159,6 +159,7 @@ class Main extends Context {
     static class Fake {
         Fake home=this,permissions=this;
         boolean test,due;
+        void log(String text){}
         boolean due(){return due;}
         void refresh(boolean force){} void connected(IScreen service){}
     }
@@ -174,6 +175,18 @@ class Main extends Context {
     void launch(){opens++;} void saveControl(boolean root){rootVerified=root;success++;}
     void detachScreenService(){connection=null;service=null;cancelBinding();}
     void launchFailed(String reason){lost++;}
+    void transientFailure(String reason){launchFailed(reason);}
+    // Binding-only suite. RetryReplay exercises real scheduler branches with active tasks.
+    static class TaskRun { boolean cancelled,serviceLost,retryClosing; }
+    TaskRun task;
+    boolean rotating,rotatingClose,repeat;
+    boolean taskActive(){return task!=null;}
+    java.util.concurrent.Executor worker=Runnable::run;
+    void advanceProfiles(){throw new AssertionError();}
+    void finishRetryWait(){throw new AssertionError();}
+    static class PatrolAlarmReceiver{
+        static boolean current(Main app,Fake pass){return app.waitingPass==pass;}
+    }
     void lockAndTest(){throw new AssertionError();} void runSearch(){throw new AssertionError();}
     void chooseApp(boolean b){throw new AssertionError();} void closeBoundGame(){throw new AssertionError();}
     void handlePatrolAlarm(Fake pass){throw new AssertionError();}

@@ -73,9 +73,7 @@ public final class CraftFlowTest {
         send(recipe(150,Button.FILL),recipe(180,Button.FILL),FILL);
     }
     void submit(long t,String label){
-        expect(quote(t,label),WAIT);
-        expect(quote(t+499,label),WAIT);
-        send(quote(t+500,label),quote(t+550,label),SUBMIT);
+        send(quote(t,label),quote(t+50,label),SUBMIT);
     }
     void singleFrame(){
         r=new Round(Round.Mode.ONCE,1<<station,null,1<<station);
@@ -93,8 +91,7 @@ public final class CraftFlowTest {
         expect(row,SELECT);ok(f.useDecision(row) && f.y==260);f.ack(1501,SENT);
         CraftView open=recipe(1600,Button.FILL);
         expect(open,FILL);ok(f.useDecision(open));f.ack(1601,SENT);
-        expect(quote(1720,"50"),WAIT);
-        CraftView buy=quote(2220,"50");
+        CraftView buy=quote(1720,"50");
         expect(buy,SUBMIT);ok(!f.usesDecisionFrame() && !f.useDecision(buy));
         ok(!f.relocate(2230,quote(2230,"200")));f.ack(2231,NOT_SENT);
         init(0,a);
@@ -110,12 +107,12 @@ public final class CraftFlowTest {
         send(recipe(400,Button.START),recipe(440,Button.START),START);
         ok(f.x==w-165-side && f.quantity==150 && !f.started());
         expect(recipe(900,Button.START),WAIT);
-        expect(recipe(4440,Button.START),WAIT);
-        send(recipe(4441,Button.START),recipe(4470,Button.START),START);
+        expect(recipe(1440,Button.START),WAIT);
+        send(recipe(1441,Button.START),recipe(1470,Button.START),START);
         ok(f.x==w-165-side && f.radius==6);
         send(recipe(5000,Button.STOP),recipe(5040,Button.STOP),BACK);
         ok(f.started() && f.x==29+side);
-        expect(recipe(6000,Button.STOP),WAIT);
+        expect(recipe(5840,Button.STOP),WAIT);
         expect(page(6700,"T"),DONE);
         ok(f.endAt==43206700 && f.started());
         ok(f.log.stream().filter(s->s.contains("已开始制造")).count()==1);
@@ -132,7 +129,7 @@ public final class CraftFlowTest {
         init(0,a);
         send(recipe(120,Button.START),recipe(140,Button.START),START);
         send(recipe(200,Button.STOP),recipe(220,Button.STOP),BACK);
-        expect(page(360,"C"),WAIT);expect(page(30359,"?"),WAIT);expect(page(30360,"?"),DONE);
+        expect(page(360,"C"),WAIT);expect(page(5359,"?"),WAIT);expect(page(5360,"?"),DONE);
         ok(f.started() && f.endAt==0 && f.outcome.contains("待复查"));
         init(0,a);
         send(recipe(100,Button.START),recipe(140,Button.START),START);
@@ -171,14 +168,13 @@ public final class CraftFlowTest {
         ok(!f.relocate(200,list(200,true,a)));
         f.ack(201,NOT_SENT);
         send(list(260,true,a),list(280,true,a),SELECT);
-        expect(list(700,true,a),WAIT);
-        send(list(2350,true,a),list(2380,true,a),SELECT);
+        expect(list(780,true,a),WAIT);
+        send(list(781,true,a),list(820,true,a),SELECT);
         ok(f.x==side+160 && f.radius==4);
     }
     void purchase(){
         fill(180000,a,b);
-        expect(quote(300,"486，610"),WAIT);
-        send(quote(820,"486，610"),quote(860,"486，610"),CLOSE);
+        send(quote(300,"486，610"),quote(360,"486，610"),CLOSE);
         expect(recipe(950,Button.FILL),WAIT);
         ok(f.target().equals(b));
         ok(java.util.Collections.frequency(f.log,Summary.NAMES[station]+" · "+a+" · 报价 486,610，预算 180,000，已跳过")==1);
@@ -192,35 +188,29 @@ public final class CraftFlowTest {
         fill(100000,a,b);
         submit(300,"60,000");
         expect(recipe(1000,Button.FILL),WAIT);
-        expect(recipe(3199,Button.FILL),WAIT);
-        send(recipe(3200,Button.FILL),recipe(3220,Button.FILL),FILL);
+        expect(recipe(1799,Button.FILL),WAIT);
+        send(recipe(1800,Button.FILL),recipe(1820,Button.FILL),FILL);
         submit(3300,"50,000");
         send(recipe(4100,Button.START),recipe(4150,Button.START),START);
         fill(100000,a,b);
         submit(300,"90000");
         ok(f.log.stream().anyMatch(s->s.contains("报价 90,000，预算 100,000，等待确认")));
-        expect(quote(1000,"~110000"),WAIT);
-        expect(quote(2450,"~110000"),WAIT);
-        send(quote(2451,"~110000"),quote(2520,"~"),SUBMIT);
+        send(quote(1000,"~110000"),quote(1040,"~"),SUBMIT);
         expect(quote(2600,"~"),WAIT);
-        send(quote(4121,"~"),quote(4180,"~wrong"),SUBMIT);
+        send(quote(2641,"~"),quote(2700,"~wrong"),SUBMIT);
         submit(5360,"确定");
         send(recipe(6200,Button.START),recipe(6240,Button.START),START);
         fill(100000,a,b);
         submit(300,"90000");
-        expect(quote(1000,"~363,867"),WAIT);
-        send(quote(2500,"~363,867"),quote(2540,"~363,867"),SUBMIT);
+        send(quote(1000,"~363,867"),quote(1040,"~363,867"),SUBMIT);
         expect(recipe(2900,Button.FILL),WAIT);
         send(recipe(5100,Button.FILL),recipe(5200,Button.FILL),FILL);
-        expect(quote(5400,"110000"),WAIT);
         send(quote(6000,"110000"),quote(6200,"110000"),CLOSE);
         expect(recipe(6400,Button.FILL),WAIT);ok(f.target().equals(b));
         fill(100000,a);
-        expect(quote(250,"100000"),WAIT);
-        expect(quote(750,"100000"),SUBMIT);
+        expect(quote(250,"100000"),SUBMIT);
         ok(!f.relocate(790,quote(790,"100001")));f.ack(791,NOT_SENT);
-        expect(quote(820,"100001"),WAIT);
-        send(quote(1320,"100001"),quote(1350,"100001"),CLOSE);
+        send(quote(820,"100001"),quote(850,"100001"),CLOSE);
         expect(recipe(1500,Button.FILL),WAIT);
         send(recipe(1700,Button.FILL),recipe(1790,Button.FILL),BACK);
         expect(page(2000,"I"),DONE);ok(f.outcome.contains("预算"));
@@ -233,8 +223,7 @@ public final class CraftFlowTest {
         }
         for(String blocked:new String[]{"!已售罄","!已售空","!暂无售卖","!对局内拾取","1"}){
             fill(0,a,b);
-            expect(quote(300,blocked),WAIT);
-            send(quote(800,blocked),quote(840,blocked),CLOSE);
+            send(quote(300,blocked),quote(340,blocked),CLOSE);
             expect(recipe(980,Button.FILL),WAIT);ok(f.target().equals(b));
             ok(f.log.stream().anyMatch(s->s.contains("报价 1，预算 0，已跳过"))==blocked.equals("1"));
         }
@@ -242,21 +231,19 @@ public final class CraftFlowTest {
         expect(quote(300,"~5000"),WAIT);
         expect(quote(2100,"~5000"),WAIT);
         expect(quote(2600,""),WAIT);
-        expect(quote(5100,"0"),WAIT);
         expect(quote(6000,"0"),SUBMIT);
         ok(!f.relocate(6020,quote(6020,"!已售罄")));f.ack(6022,NOT_SENT);
         fill(100000,a,b);
-        expect(quote(300,"500"),WAIT);
-        expect(quote(800,"500"),SUBMIT);
+        expect(quote(300,"500"),SUBMIT);
         ok(f.relocate(870,quote(870,"500")));f.ack(880,UNKNOWN);
-        expect(quote(4200,"500"),WAIT);
-        expect(quote(5600,"500"),WAIT);
-        send(quote(60150,"500"),quote(60200,"500"),CLOSE);
+        expect(quote(2479,"500"),WAIT);
+        send(quote(2480,"500"),quote(2560,"500"),SUBMIT);
+        send(quote(60300,"500"),quote(60350,"500"),CLOSE);
         expect(recipe(60700,Button.FILL),WAIT);
         ok(f.target().equals(b));
         fill(100000,a);
         submit(300,"500");
-        send(quote(60150,"500"),quote(60200,"500"),CLOSE);
+        send(quote(60300,"500"),quote(60350,"500"),CLOSE);
         send(recipe(60700,Button.START),recipe(60800,Button.START),START);
     }
     void link(){
@@ -268,17 +255,18 @@ public final class CraftFlowTest {
         expect(quote(78500,"500"),WAIT);
         expect(quote(79000,"500"),WAIT);
         expect(quote(81499,"500"),WAIT);
-        send(quote(81500,"500"),quote(81540,"500"),CLOSE);
-        expect(recipe(82500,Button.FILL),WAIT);
+        expect(quote(81500,"500"),WAIT);
+        send(quote(82451,"500"),quote(82500,"500"),SUBMIT);
+        expect(recipe(82800,Button.FILL),WAIT);
         send(recipe(84700,Button.FILL),recipe(84800,Button.FILL),FILL);
         submit(85000,"300");
         init(500,a);
         send(recipe(200,Button.START),recipe(300,Button.START),START);
         expect(page(1400,"Wait"),WAIT);
         expect(recipe(66000,Button.START),WAIT);
-        expect(recipe(66600,Button.START),WAIT);
-        expect(recipe(69500,Button.START),WAIT);
-        send(recipe(69501,Button.START),recipe(69620,Button.START),START);
+        send(recipe(66500,Button.START),recipe(66600,Button.START),START);
+        expect(recipe(67600,Button.START),WAIT);
+        send(recipe(67601,Button.START),recipe(67620,Button.START),START);
         init(500,a);
         send(recipe(200,Button.START),recipe(300,Button.START),START);
         expect(page(2000,"Wait"),WAIT);
@@ -292,7 +280,7 @@ public final class CraftFlowTest {
         expect(page(92000,"Confirm"),INTERRUPTED);ok(f.outcome.equals("连接超时"));
         init(500,a);
         expect(page(600,"Unknown"),WAIT);
-        ok(f.step(30600,page(600,"I"))==INTERRUPTED && f.outcome.contains("读取不到"));
+        ok(f.step(30600,page(600,"I"))==INTERRUPTED && f.outcome.contains("读取不到") && f.retryable);
         init(500,a);
         expect(page(150,"Reward"),RESCAN);
         init(500,a);
@@ -325,7 +313,7 @@ public final class CraftFlowTest {
         EditorFake editor=new EditorFake();editor.active=false;
         pendingPayment(editor);
         expect(dialog(1000,false),WAIT);expect(dialog(1300,false),INTERRUPTED);
-        ok(editor.writes==0 && f.outcome.contains("设置游戏二级密码"));
+        ok(f.retryable && editor.writes==0 && f.outcome.contains("设置游戏二级密码"));
         for(boolean success:new boolean[]{true,false}){
             editor=new EditorFake();
             pendingPayment(editor);
@@ -349,13 +337,13 @@ public final class CraftFlowTest {
         pendingPayment(editor);
         expect(dialog(1050,false),WAIT);
         send(dialog(1180,false),dialog(1240,false),FOCUS_VERIFY);
-        expect(dialog(1510,false),INTERRUPTED);ok(editor.writes==1);
+        expect(dialog(1510,false),INTERRUPTED);ok(f.retryable && editor.writes==1);
         editor=new EditorFake();pendingPayment(editor);
         expect(dialog(1050,false),WAIT);
         send(dialog(1180,false),dialog(1240,false),FOCUS_VERIFY);
         expect(dialog(1800,true),WAIT);
         send(dialog(2200,true),dialog(2300,true),CONFIRM_VERIFY);
-        expect(dialog(4500,true),WAIT);expect(dialog(60120,true),INTERRUPTED);ok(editor.writes==1);
+        expect(dialog(61049,true),WAIT);expect(dialog(61050,true),INTERRUPTED);ok(f.retryable && editor.writes==1);
     }
     EditorFake afterConfirmation(Pending.Send reply){
         EditorFake editor=new EditorFake();pendingPayment(editor);
@@ -374,25 +362,23 @@ public final class CraftFlowTest {
         CraftView other=recipe(2990,Button.FILL);other.station=(station+1)%4;
         expect(other,WAIT);
         expect(recipe(3000,Button.FILL),WAIT);
-        expect(recipe(5199,Button.FILL),WAIT);
-        send(recipe(5200,Button.FILL),recipe(5340,Button.FILL),FILL);
-        expect(quote(5900,"600"),WAIT);
+        expect(recipe(3799,Button.FILL),WAIT);
+        send(recipe(3800,Button.FILL),recipe(3840,Button.FILL),FILL);
         send(quote(6500,"600"),quote(6610,"600"),CLOSE);
         ok(editor.writes==1 && !f.started());
         editor=afterConfirmation(SENT);
-        expect(quote(2900,"200"),WAIT);
-        expect(quote(3399,"200"),WAIT);
-        send(quote(3400,"200"),quote(3490,"200"),SUBMIT);
+        send(quote(2900,"200"),quote(2950,"200"),SUBMIT);
         ok(editor.writes==1 && !f.started());
         editor=afterConfirmation(SENT);
-        CraftView out=quote(3000,"120"),out2=quote(3600,"120"),out3=quote(3690,"120");
-        out.restriction=out2.restriction=out3.restriction="已售罄";
-        expect(out,WAIT);send(out2,out3,CLOSE);ok(editor.writes==1);
+        CraftView out=quote(3000,"120"),out2=quote(3600,"120");
+        out.restriction=out2.restriction="已售罄";
+        send(out,out2,CLOSE);ok(editor.writes==1);
         editor=afterConfirmation(SENT);
         expect(recipe(59000,Button.FILL),WAIT);
-        expect(recipe(61200,Button.FILL),WAIT);
-        send(recipe(61400,Button.FILL),recipe(61600,Button.FILL),BACK);
-        expect(page(62200,"I"),DONE);
+        send(recipe(59800,Button.FILL),recipe(59900,Button.FILL),FILL);
+        expect(recipe(119000,Button.FILL),WAIT);
+        send(recipe(119400,Button.FILL),recipe(119600,Button.FILL),BACK);
+        expect(page(120000,"I"),DONE);
         ok(f.outcome.contains("补料超时") && editor.writes==1);
         for(Pending.Send state:new Pending.Send[]{NOT_SENT,UNKNOWN}){
             editor=afterConfirmation(state);
@@ -403,38 +389,75 @@ public final class CraftFlowTest {
         editor=afterConfirmation(SENT);
         expect(recipe(2600,Button.FILL),WAIT);
         CraftView failed=page(2850,"VerifyResult");failed.verificationFailed=true;
-        expect(failed,INTERRUPTED);ok(editor.writes==1 && f.outcome.contains("验证失败"));
+        expect(failed,INTERRUPTED);ok(!f.retryable && editor.writes==1 && f.outcome.contains("验证失败"));
     }
     void discontinuities(){
         fill(Long.MAX_VALUE,a,b);
-        expect(quote(250,"19800000"),WAIT);
         expect(quote(750,"19800000"),SUBMIT);
-        f.quoteCheck=i->i!=0;
-        ok(!f.relocate(810,quote(810,"19800000")));f.ack(811,NOT_SENT);
-        send(quote(950,"19800000"),quote(1020,"19800000"),CLOSE);
-        expect(recipe(1150,Button.FILL),WAIT);ok(f.target().equals(b));
-        fill(Long.MAX_VALUE,a);
-        submit(250,"19800000");
-        f.quoteCheck=i->false;
-        expect(quote(2500,"~"),WAIT);
+        // The actual game price must still match at dispatch, even with no cap.
+        ok(!f.relocate(810,quote(810,"19800001")));f.ack(811,NOT_SENT);
+        submit(840,"19800001");
+        ok(f.target().equals(a));
         send(quote(3000,"~"),quote(3040,"~"),SUBMIT);
         ok(f.radius==0);
         init(100,a);
         send(recipe(120,Button.START),recipe(190,Button.START),START);
-        expect(recipe(4100,Button.START),WAIT);expect(page(4500,"Unknown"),WAIT);
-        expect(recipe(4601,Button.START),WAIT);
-        send(recipe(5101,Button.START),recipe(5170,Button.START),START);
+        expect(recipe(1190,Button.START),WAIT);expect(page(1200,"Unknown"),WAIT);
+        send(recipe(1201,Button.START),recipe(1270,Button.START),START);
         fill(100,a);
-        expect(quote(300,"50"),WAIT);expect(page(710,"Unknown"),WAIT);
-        expect(quote(800,"50"),WAIT);send(quote(1300,"50"),quote(1390,"50"),SUBMIT);
-        expect(quote(3100,"~999"),WAIT);expect(quote(3800,"~999"),SUBMIT);
+        expect(quote(300,""),WAIT);expect(page(710,"Unknown"),WAIT);
+        send(quote(800,"50"),quote(900,"50"),SUBMIT);
+        expect(quote(3100,"~999"),SUBMIT);
         ok(!f.relocate(3900,quote(3900,"999")));f.ack(3901,NOT_SENT);
-        expect(quote(4000,"999"),WAIT);send(quote(4500,"999"),quote(4560,"999"),CLOSE);
+        send(quote(4000,"999"),quote(4060,"999"),CLOSE);
         init(100,a);
         send(list(120,false,"丙"),list(190,false,"丙"),TO_TOP);
         send(list(1720,false,"丙"),list(1830,false,"丙"),NEXT_PAGE);
         send(list(3460,false,"丙"),list(3530,false,"丙"),NEXT_PAGE);
         send(list(5200,false,a),list(5330,false,a),SELECT);
+    }
+    void progressAndRetry(){
+        // Read failure and scroll stall share one re-entry, including a late first visit.
+        init(100,a,b);
+        expect(list(200,false),WAIT);
+        expect(list(30199,false),WAIT);
+        send(list(30200,false),list(30250,false),BACK);
+        expect(list(31050,false),WAIT);
+        send(list(31051,false),list(31060,false),BACK);
+        send(page(31100,"I"),page(31150,"I"),OPEN);
+        expect(page(31950,"I"),WAIT);
+        send(page(31951,"I"),page(32000,"I"),OPEN);
+        send(list(32050,true,"丙"),list(32100,true,"丙"),NEXT_PAGE);
+        send(list(62050,true,"丙"),list(62100,true,"丙"),BACK);
+        expect(page(62200,"I"),DONE);
+        ok(f.outcome.contains("滚动") && f.log.stream().filter(s->s.contains("重新进入")).count()==1);
+        init(100,a,b);
+        expect(recipe(200,Button.UNKNOWN),WAIT);
+        expect(recipe(30200,Button.UNKNOWN),WAIT);
+        ok(f.target().equals(b));
+        send(recipe(30400,Button.START),recipe(30460,Button.START),START);
+
+        fill(100,a,b);
+        submit(59000,"90");
+        submit(117000,"~99");
+        expect(recipe(118000,Button.FILL),WAIT);
+        send(recipe(118800,Button.FILL),recipe(118850,Button.FILL),FILL);
+        submit(119000,"60");
+        submit(177000,"55"); // Same sheet. A different reading alone is not progress.
+        send(quote(179051,"55"),quote(179100,"55"),CLOSE);
+        expect(quote(179600,"55"),WAIT);
+        send(quote(179601,"55"),quote(179620,"55"),CLOSE);
+        expect(recipe(179650,Button.FILL),WAIT);
+        ok(f.target().equals(b));
+        fill(100,a,b);
+        submit(500,"90");
+        expect(recipe(1000,Button.FILL),WAIT);
+        send(recipe(1800,Button.FILL),recipe(1850,Button.FILL),FILL);
+        submit(30000,"90");
+        expect(list(90499,false),WAIT);
+        send(list(90500,false),list(90550,false),BACK);
+        expect(page(91000,"I"),DONE);
+        ok(f.outcome.contains("待核对"));
     }
     void exclusions(){
         java.util.List<String> saved=new java.util.ArrayList<>();
@@ -493,7 +516,6 @@ public final class CraftFlowTest {
         expect(recipe(150,Button.LOCKED),WAIT);
         ok(saved.isEmpty() && f.target().equals(b));
         fill(50,a,b);f.restricted=saved::add;
-        expect(quote(210,"51"),WAIT);
         send(quote(800,"51"),quote(950,"51"),CLOSE);
         expect(recipe(1200,Button.FILL),WAIT);
         ok(saved.isEmpty() && f.target().equals(b));
@@ -510,8 +532,7 @@ public final class CraftFlowTest {
         }
         fill(100,a);
         expect(page(240,"Full"),WAIT);
-        expect(quote(350,"50"),WAIT);
-        expect(quote(925,"50"),SUBMIT);
+        expect(quote(350,"50"),SUBMIT);
         ok(!f.relocate(960,page(960,"Full")));f.ack(968,NOT_SENT);
         expect(page(975,"Full"),WAIT);
         submit(1100,"50");
@@ -522,7 +543,7 @@ public final class CraftFlowTest {
     public static void main(String[] args){
         for(int width:new int[]{1280,1565,1920})for(int station=0;station<4;station++){
             CraftFlowTest test=new CraftFlowTest(width,station);
-            test.singleFrame();test.normal();test.choose();test.purchase();test.link();
+            test.progressAndRetry();test.singleFrame();test.normal();test.choose();test.purchase();test.link();
             test.verification();test.missedPaymentToast();test.discontinuities();test.warehouse();test.exclusions();
         }
         System.out.println("PASS "+checks+" station flow assertions across three widths and four stations");

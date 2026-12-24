@@ -45,6 +45,12 @@ final class PatrolStateChecks {
         check(LoginTiming.retryDelay(NOW,new long[]{NOW+2000},10,false)==2000);
         check(LoginTiming.retryDelay(NOW,new long[]{NOW+1799000},15,true)==1800000);
         check(LoginTiming.retryDelay(NOW,new long[]{NOW+1799000},0,true)==1799000);
+        check(LoginTiming.nextDelay(NOW,Long.MAX_VALUE,true,10,false)==1800000);
+        check(LoginTiming.nextDelay(NOW,NOW+3600000,true,0,false)==1800000);
+        check(LoginTiming.nextDelay(NOW,NOW+1800000,true,0,false)==1800000);
+        check(LoginTiming.nextDelay(NOW,NOW+600000,true,10,false)==590000);
+        check(LoginTiming.nextDelay(NOW,NOW+1799000,true,10,true)==1800000);
+        check(LoginTiming.nextDelay(NOW,NOW+3600000,false,10,false)==3590000);
         System.out.println(n+" patrol UI and retry timing checks passed");
     }
 }

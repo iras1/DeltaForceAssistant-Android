@@ -63,6 +63,7 @@ final class ManualRecipePanel extends Panel {
         String name=input.getText().toString().trim();
         try{
             Set<String> known=new HashSet<>(app.recipeCatalog().get(station));
+            known.addAll(app.gameData().season.recipes.get(station).keySet());
             for(String id:Profiles.ids(app))
                 known.addAll(Profiles.prefs(app,id).getStringSet("marketRecipes:"+station,Collections.emptySet()));
             String error=ManualRecipes.add(file,station,name,known);

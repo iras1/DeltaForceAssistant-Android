@@ -11,7 +11,6 @@ import org.json.JSONObject;
 final class CraftSettings implements CraftPass.Host {
     interface Catalog {
         Iterable<String> ranked(int station);
-        default boolean current(){return true;}
         boolean allowed(int station,String recipe);
         Long estimatedNet(int station,String recipe);
         void changed();
@@ -28,9 +27,6 @@ final class CraftSettings implements CraftPass.Host {
         this.prefs=prefs;this.catalog=catalog;this.editor=editor;
     }
     public PaymentCheck.Editor editor(){return editor;}
-    public boolean quoteValid(int candidate){
-        return !Production.TOP.equals(sources.get(candidate)) || catalog.current();
-    }
     static List<String> choices(SharedPreferences prefs,int station)throws JSONException{
         List<String> choices=new ArrayList<>();
         String mode=prefs.getString(Production.ACTIVE,"");

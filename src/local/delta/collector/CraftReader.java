@@ -7,6 +7,22 @@ import static local.delta.collector.StartCheck.Button;
 final class CraftReader {
     interface Directory { Iterable<String> names(int station)throws Exception; }
     Directory directory;
+    SeasonData season=GameData.BUILTIN.season;
+
+    private String correctLabel(String raw,int station,ExactRecipe recipe){
+        if(raw==null || season.aliases.get(station).isEmpty() || directory==null)return raw;
+        int end=raw.length();
+        java.util.regex.Matcher count=java.util.regex.Pattern.compile("[*＊×✕][1-9][0-9]{0,4}$").matcher(raw);
+        if(count.find())end=count.start();
+        String label=raw.substring(0,end).trim();
+        String target=season.aliases.get(station).get(label);
+        if(target==null || !recipe.row(target))return raw;
+        try{
+            for(String item:directory.names(station))
+                if(new ExactRecipe(item).row(label))return raw;
+        }catch(Exception ignored){return raw;}
+        return target+raw.substring(end);
+    }
     HudFrame legacy;
     EntryMap.Graph fallback;
     void correct(CraftView view,ExactRecipe recipe,int station){
@@ -140,10 +156,10 @@ final class CraftReader {
         RecipeView layout=new RecipeView(image,inset,(key,x,y,w,h,d)->read(image,g,x,y,w,h),scratch);
         RecipeView.Box title=layout.title();
         if(title!=null){
-            view.title=layout.detail(title,false);
+            view.title=correctLabel(layout.detail(title,false),station,recipe);
             view.units=recipe.title(view.title);
             if(!view.selected()){
-                String wide=layout.detail(title,true);
+                String wide=correctLabel(layout.detail(title,true),station,recipe);
                 int count=recipe.title(wide);
                 if(count>=0 || view.title.isEmpty()){view.units=count;view.title=wide;}
             }
@@ -151,9 +167,9 @@ final class CraftReader {
         // A second reader may fill a missing title, never override a confirmed selection.
         if(title!=null && !view.selected() && fallback!=null){
             RecipeView alt=new RecipeView(image,inset,(key,x,y,w,h,d)->read(image,fallback,x,y,w,h),scratch);
-            String label=alt.detail(title,false);
+            String label=correctLabel(alt.detail(title,false),station,recipe);
             int units=recipe.title(label);
-            if(units<0){label=alt.detail(title,true);units=recipe.title(label);}
+            if(units<0){label=correctLabel(alt.detail(title,true),station,recipe);units=recipe.title(label);}
             if(units>=0){view.units=units;view.title=label;}
         }
         if(legacy!=null){
@@ -200,7 +216,7 @@ final class CraftReader {
     }
     private void readRows(CraftView view,ExactRecipe recipe,int station,RecipeView layout)throws Exception{
         for(RecipeView.Box b:layout.rows()){
-            String name=layout.row(b);
+            String name=correctLabel(layout.row(b),station,recipe);
             if(!name.isEmpty() && !name.matches("已解锁|未解锁|[0-9]+"))
                 view.rows.add(new CraftView.Row(name,b.x(),b.y(),recipe.row(name)));
         }

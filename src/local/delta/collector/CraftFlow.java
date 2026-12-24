@@ -22,7 +22,6 @@ final class CraftFlow {
     private final PaymentCheck.Editor editor;
     private PaymentCheck verification;
     private RefillCheck.Decision quote;
-    java.util.function.IntPredicate quoteCheck=ignored->true;
     java.util.function.Consumer<String> restricted=ignored->{},missing=ignored->{};
     private final java.util.Set<String> skipped=new java.util.HashSet<>();
     private boolean detail,returning,closeSheet,skipAfterClose,credited,opened;
@@ -33,7 +32,8 @@ final class CraftFlow {
     private Move lastMove,proposed,terminal;
     private CraftView verified;
     private String proposedRows;
-    private boolean navUncertain,reviewOrder;
+    private boolean reenter,reentered,sawSheet,sawRequote,sawVerification,passedVerification;
+    private long lastPaidAmount=-1;
     private String submittedPage="",submittedLabel="";
     private String loggedSkip;
     int x,y,offsetX,radius,quantity=-1;
@@ -88,7 +88,9 @@ final class CraftFlow {
             reason=why;returning=true;progressAt=t;return;
         }
         index=next;progressAt=t;fillAt=missingAt=selectedAt=-1;opened=false;
-        lastRows="";lastMove=null;navUncertain=false;
+        lastRows="";lastMove=null;
+        sawSheet=sawRequote=sawVerification=passedVerification=false;
+        lastPaidAmount=-1;
         search=new RecipeSearch();start=new StartCheck();sheet=null;quantity=-1;reason="";
         verification=new PaymentCheck(editor);
     }
@@ -99,10 +101,17 @@ final class CraftFlow {
     private void read(CraftView v){
         latestId=v.frame.id;latestCapture=v.frame.captured;
     }
+    private static int interval(Move move){
+        switch(move){
+            case OPEN:case BACK:return 800;
+            case SELECT:case CLOSE:return 500;
+            default:return 2000;
+        }
+    }
     private Move offer(Move move,CraftView v,long t){
         if(move!=Move.START && move!=Move.SUBMIT && move!=Move.RECONNECT && move!=Move.OK &&
                 move!=Move.TO_TOP && move!=Move.NEXT_PAGE && lastMove==move &&
-                (navUncertain || t-lastNav<2000))return Move.WAIT;
+                t-lastNav<interval(move))return Move.WAIT;
         proposed=move;verified=null;proposedRows=v.rowsKey();
         aim(move,v);
         return move;
@@ -158,9 +167,9 @@ final class CraftFlow {
                 return freeToSelect(v) && !v.rows.isEmpty() && v.matchingRow()==null &&
                     proposedRows.equals(v.rowsKey()) && !(proposed==Move.TO_TOP && v.top);
             case START:return start.maySend(time) && own(v) && v.selected() && v.button==Button.START;
-            case FILL:return own(v) && v.selected() && v.button==Button.FILL && time-fillAt<60000 && quoteCheck.test(index);
+            case FILL:return own(v) && v.selected() && v.button==Button.FILL && time-fillAt<60000;
             case SUBMIT:return refillPage(v) && target().equals(v.target) && time-fillAt<60000
-                    && ("Requote".equals(v.page) || quoteCheck.test(index)) && sheet.verify(v,quote);
+                    && sheet.verify(v,quote);
             case FOCUS_VERIFY:case CONFIRM_VERIFY:
                 return time-fillAt<60000 && target().equals(v.target)
                     && verification.valid(v,time,proposed==Move.CONFIRM_VERIFY);
@@ -210,15 +219,22 @@ final class CraftFlow {
             if(move!=Move.RECONNECT && move!=Move.OK){
                 if(move==Move.START)quantity=verified.units;
                 if(move==Move.SELECT)selectedAt=now;
-                if(move==Move.FILL){opened=true;missingAt=-1;sheet.returnedToStation();reviewOrder=false;}
+                if(move==Move.FILL){opened=true;missingAt=-1;sheet.returnedToStation();}
                 if(move==Move.SUBMIT){
                     missingAt=-1;submittedPage=verified.page;submittedLabel=verified.quote;
+                    if(quote==RefillCheck.Decision.PAY){
+                        long amount=RefillCheck.amount(verified.quote);
+                        // Only the rechecked, submitted lower quote after a return to the station
+                        // is evidence of fewer missing materials. Plain repeated clicks never reset.
+                        if(lastMove==Move.FILL && lastPaidAmount>=0 && amount<lastPaidAmount)fillAt=now;
+                        if(lastPaidAmount<0 || amount<lastPaidAmount)lastPaidAmount=amount;
+                    }
                     String detail=quote==RefillCheck.Decision.ACCEPT_CHANGE?"材料变价，按新价补齐":
                             quote==RefillCheck.Decision.FREE?"本次补料免费":quoteText(verified.quote);
                     log.add(label()+detail+"，等待确认");
                 }
                 navCount=lastMove==move?navCount+1:1;
-                lastMove=move;lastNav=now;navUncertain=result==Pending.Send.UNKNOWN;
+                lastMove=move;lastNav=now;
             }
         }
         log.add(target()+" · "+move+" "+result);
@@ -241,12 +257,29 @@ final class CraftFlow {
         missingAt=-1;
         if(sheet!=null)sheet.resetReading();
     }
+    boolean retryable;
+    private Move verificationError(){
+        retryable=verification.retryable;
+        return finish(Move.INTERRUPTED,verification.error);
+    }
+    private Move expiredPage(String reason){
+        retryable=true;
+        return finish(Move.INTERRUPTED,reason);
+    }
     private Move unavailable(long now,String failure){
         interrupted();
         if(stalled<0)stalled=now;
-        return now-stalled>=30000?finish(Move.INTERRUPTED,failure):Move.WAIT;
+        return now-stalled>=30000?expiredPage(failure):Move.WAIT;
     }
     private Move overview(long now,CraftView v){
+        if(reenter){
+            reenter=false;
+            detail=returning=false;
+            lastMove=null;lastRows="";selectedAt=-1;
+            reason="";
+            search=new RecipeSearch();
+            progressAt=now;
+        }
         if(!detail){
             if(!idleCard(v))return finish(Move.RESCAN,"重新核对制造站");
             if(now-progressAt>=30000)return finish(Move.DONE,"未进入制造站");
@@ -266,23 +299,21 @@ final class CraftFlow {
         if(!returning){
             returning=true;progressAt=now;reason=why;
         }
-        if(now-progressAt>=30000)return finish(Move.INTERRUPTED,"返回制造总览超时");
+        if(now-progressAt>=30000)return expiredPage("返回制造总览超时");
         return offer(Move.BACK,v,now);
     }
     private Move refill(long now,CraftView v){
         missingAt=-1;
-        if(reviewOrder && !closeSheet && submittedPage.equals(v.page)){
-            log.add(target()+" · 重连后先关闭原清单，核对补料结果");
-            closeSheet=true;progressAt=now;
+        // Opening the same list or seeing an OCR fluctuation never buys more time.
+        boolean change=v.page.equals("Requote");
+        if(!closeSheet && (change?!sawRequote:!sawSheet)){
+            if(change)sawRequote=true;
+            else sawSheet=true;
+            fillAt=now;
         }
-        reviewOrder=false;
         if(!closeSheet && now-fillAt>=60000){
             closeSheet=true;
             reason="补料超时";progressAt=now;
-        }
-        if(!closeSheet && "Sheet".equals(v.page) && !quoteCheck.test(index)){
-            closeSheet=skipAfterClose=true;
-            reason="行情已变化，未继续补料";progressAt=now;
         }
         if(!closeSheet){
             quote=sheet.observe(v,v.frame.captured);
@@ -300,18 +331,22 @@ final class CraftFlow {
             closeSheet=skipAfterClose=true;
             progressAt=now;
         }
-        if(now-progressAt>=30000)return finish(Move.INTERRUPTED,"补齐清单未关闭");
+        if(now-progressAt>=30000)return expiredPage("补齐清单未关闭");
         if(v.backX<0 || v.backY<0)return Move.WAIT;
         return offer(Move.CLOSE,v,now);
     }
     private Move select(long now,CraftView v){
-        if(selectedAt>=0 && now-selectedAt<2000)return Move.WAIT;
+        if(selectedAt>=0 && now-selectedAt<500)return Move.WAIT;
         String rows=v.rowsKey();
         if(!rows.isEmpty() && !lastRows.equals(rows)){
             lastRows=rows;progressAt=now;
         }
         if(now-progressAt>=30000){
             String why=rows.isEmpty()?"配方列表未读清":selectedAt>=0?"目标配方未选中":"配方列表未能继续滚动";
+            if(!reentered && (rows.isEmpty() || selectedAt<0)){
+                reentered=reenter=true;
+                log.add(label()+why+"，重新进入本站一次");
+            }
             return goBack(now,v,why);
         }
         RecipeSearch.Move action=search.step(v,v.frame.captured);
@@ -325,7 +360,6 @@ final class CraftFlow {
     }
     private Move station(long now,CraftView v){
         detail=true;
-        reviewOrder=false;
         if(closeSheet){
             closeSheet=false;
             if(skipAfterClose){
@@ -364,24 +398,24 @@ final class CraftFlow {
             return Move.WAIT;
         }
         if(v.button==Button.FILL){
-            if(!quoteCheck.test(index)){
-                newTarget(now,"行情已变化，跳过补料");return Move.WAIT;
-            }
             if(fillAt<0){
                 fillAt=now;sheet=new RefillCheck(caps[index]);
             }
             if(sheet.attempts>0 && lastMove!=Move.FILL){
                 if(missingAt<0)missingAt=v.frame.captured;
-                if(v.frame.captured-missingAt<2200 || sheet.unresolved())return Move.WAIT;
+                if(v.frame.captured-missingAt<800)return Move.WAIT;
             }
             return offer(Move.FILL,v,now);
         }
-        if(fillAt<0 && now-progressAt>=30000)return goBack(now,v,"未识别到配方操作");
+        if(fillAt<0 && now-progressAt>=30000){
+            newTarget(now,"未识别到配方操作");
+            if(returning)return goBack(now,v,reason);
+        }
         return Move.WAIT;
     }
     Move step(long now,CraftView v){
         if(terminal!=null)return terminal;
-        if(!verification.error.isEmpty())return finish(Move.INTERRUPTED,verification.error);
+        if(!verification.error.isEmpty())return verificationError();
         if(proposed!=null || now<previous)throw new IllegalStateException("invalid manufacture step");
         previous=now;
         boolean newer=fresh(v,now);
@@ -404,7 +438,6 @@ final class CraftFlow {
         if(net==LinkGate.Decision.RESUME){
             pauseFor(now-paused);
             paused=-1;
-            reviewOrder=lastMove==Move.SUBMIT;
             log.add("网络恢复，重新核对"+target());
         }else if(net!=LinkGate.Decision.PASS){
             if(paused<0)paused=now;
@@ -417,9 +450,11 @@ final class CraftFlow {
         if(!detail && "Reward".equals(page))return finish(Move.RESCAN,"奖励页延迟显示");
         if(password){
             sheet.resetReading();missingAt=-1;stalled=-1;
-            if(now-fillAt>=60000)return finish(Move.INTERRUPTED,"二级密码验证超时");
+            if(!sawVerification){sawVerification=true;fillAt=now;}
+            if(v.verificationPassed && !passedVerification){passedVerification=true;fillAt=now;}
+            if(now-fillAt>=60000)return expiredPage("二级密码验证超时");
             switch(verification.read(v,now)){
-                case STOP:return finish(Move.INTERRUPTED,verification.error);
+                case STOP:return verificationError();
                 case FOCUS:return offer(Move.FOCUS_VERIFY,v,now);
                 case CONFIRM:return offer(Move.CONFIRM_VERIFY,v,now);
                 default:return Move.WAIT;
@@ -431,9 +466,10 @@ final class CraftFlow {
             boolean sameFill=selected && v.button==Button.FILL;
             boolean sameSheet=orderFrame && page.equals(submittedPage) && v.quoteX>=0 && v.quoteY>=0;
             if((sameFill || sameSheet) && verification.returnedToAction()){
+                fillAt=now;
                 log.add(target()+" · 验证框已关闭，回到原操作，重新核对材料和报价");
             }else if(!(selected && v.button==Button.START)){
-                if(now-fillAt>=60000)return finish(Move.INTERRUPTED,"二级密码验证超时");
+                if(now-fillAt>=60000)return expiredPage("二级密码验证超时");
                 return Move.WAIT;
             }
         }

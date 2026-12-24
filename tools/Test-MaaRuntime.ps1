@@ -35,13 +35,19 @@ try{
     & "$PSScriptRoot/Test-MaaSources.ps1" -UpstreamGit $UpstreamGit
     $kotlinTests=@('maa-runtime','maa-display','privilege-runtime')
     $suites=$kotlinTests+@('runtime-command','connection','root-control','permissions','integration',
-        'GameAudioReplay','RoundAudioReplay','diagnostics','market','collector')
+        'GameAudioReplay','RoundAudioReplay','diagnostics','market','collector','resources')
     foreach($name in $suites){
         $options=@{Jdk=$Jdk}
         if($name -in $kotlinTests){
             $options.Platform=$Platform
             $options.KotlinCache=$KotlinCache
             $options.Work=Join-Path $Work $name
+        }elseif($name -eq 'resources'){
+            $options.Work=Join-Path $Work $name
+            if($AppStage){$options.AppStage=$AppStage}
+            $options.MaaShared="$root/src/local/delta/collector"
+            $options.MaaGraph="$root/assets/maa_claims.json"
+            $options.JsonJar=$JsonJar
         }elseif($name -in 'connection','runtime-command','GameAudioReplay','RoundAudioReplay'){
             $options.Work=Join-Path $Work $name
         }elseif($name -eq 'root-control'){

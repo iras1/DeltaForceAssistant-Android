@@ -48,7 +48,7 @@ final class HomePanel {
             TextView versionLabel=desk.label(header,"v"+version,13,desk.muted);
             versionLabel.setPadding(0,0,desk.d(10),0);
         }catch(PackageManager.NameNotFoundException ignored){}
-        Button update=desk.compact(header,AppUpdates.BUTTON,()->app.updates.check(true));
+        Button update=desk.compact(header,AppUpdates.BUTTON,app::checkUpdates);
 
         update.setTextColor(desk.accent);
         desk.press(update,desk.soft,12);

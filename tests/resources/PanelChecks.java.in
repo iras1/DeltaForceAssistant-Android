@@ -1,0 +1,184 @@
+package local.delta.collector;
+
+import java.nio.file.Paths;
+import java.security.KeyPair;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+
+// Exercise the actual ResourcePanel callbacks with lightweight desktop controls.
+class View {
+    static final int GONE=8,VISIBLE=0;
+    boolean enabled=true;
+    int visibility=VISIBLE;
+    void setVisibility(int v){visibility=v;}
+    void setEnabled(boolean value){enabled=value;}
+    void setAlpha(float alpha){}
+    void setPadding(int l,int t,int r,int b){}
+}
+class LinearLayout extends View {
+    Runnable posted;
+    void addView(View view,int w,int h){}
+    void setBackground(Object shape){}
+    void removeCallbacks(Runnable r){if(posted==r)posted=null;}
+    void postDelayed(Runnable r,long millis){posted=r;}
+}
+class TextView extends View {
+    String text;
+    void setText(String value){text=value;}
+}
+class Button extends TextView {
+    Runnable action;
+    void press(){if(enabled)action.run();}
+}
+class Switch extends TextView {
+    boolean checked;
+    BiConsumer<Switch,Boolean> change;
+    void setOnCheckedChangeListener(BiConsumer<Switch,Boolean> c){change=c;}
+    void setChecked(boolean value){
+        if(checked==value)return;
+        checked=value;
+        if(change!=null)change.accept(this,value);
+    }
+}
+class Console {
+    final int soft=0,ink=1,accent=2,muted=3;
+    RecognitionResources recognition;
+    List<TextView> labels=new ArrayList<>();
+    List<Button> buttons=new ArrayList<>();
+    Switch toggle;
+    void gap(LinearLayout p,int s){}
+    Object shape(int color,int size){return null;}
+    LinearLayout row(LinearLayout p){return column();}
+    LinearLayout column(){return new LinearLayout();}
+    TextView label(LinearLayout p,String text,int size,int color){
+        TextView v=new TextView();v.setText(text);labels.add(v);return v;
+    }
+    TextView strong(LinearLayout p,String text,int size,int color){return label(p,text,size,color);}
+    Button action(LinearLayout p,String text,Runnable action){
+        Button b=new Button();b.setText(text);b.action=action;buttons.add(b);return b;
+    }
+    Switch toggle(LinearLayout p,String text,boolean value){
+        toggle=new Switch();toggle.setChecked(value);return toggle;
+    }
+    boolean shows(String text){
+        return labels.stream().anyMatch(t->t.visibility==View.VISIBLE && t.text.contains(text));
+    }
+}
+class Panel {
+    final Console ui,app;
+    final Panel dialog=this;
+    boolean showing;
+    Consumer<Panel> dismiss;
+    LinearLayout root=new LinearLayout(),content=new LinearLayout(),footer=new LinearLayout();
+    Panel(Console ui,String title){this.ui=ui;this.app=ui;}
+    void primary(Button b){}
+    void show(){showing=true;}
+    boolean isShowing(){return showing;}
+    int d(int n){return n;}
+    void setOnDismissListener(Consumer<Panel> listener){dismiss=listener;}
+    void close(){showing=false;dismiss.accept(this);}
+}
+
+public final class PanelChecks {
+    static int n;
+    static void check(boolean ok){if(!ok)throw new AssertionError("panel "+(n+1));n++;}
+    public static void main(String[] args)throws Exception{
+        Console offline=new Console();
+        offline.recognition=RecognitionResources.offline("未配置");
+        ResourcePanel disabled=new ResourcePanel(offline);
+        disabled.show();
+        check(offline.shows("当前资源版本：内置") && offline.shows("未配置") && !offline.shows("仅使用内置资源"));
+        check(!offline.toggle.enabled && !offline.buttons.get(2).enabled);
+        disabled.close();
+        try(LocalRelease mirror=new LocalRelease()){
+            KeyPair keys=ResourcePackager.ephemeral();
+            ResourcePack.Verifier key=new ResourcePack.Verifier(keys.getPublic().getEncoded(),25,"test");
+            Console ui=new Console();
+            ResourceStore store=new ResourceStore(Paths.get(args[0]),key);
+            java.util.concurrent.atomic.AtomicLong now=new java.util.concurrent.atomic.AtomicLong(0);
+            ui.recognition=new RecognitionResources(store,new ResourceMirrors(mirror.client,null),Runnable::run,now::get);
+            ResourcePanel panel=new ResourcePanel(ui);
+            panel.show();
+            check(ui.shows("当前资源版本：内置") && !ui.shows("GitHub Releases"));
+            Button previous=ui.buttons.get(0),builtin=ui.buttons.get(1),fetch=ui.buttons.get(2);
+            check(ui.toggle.enabled && !ui.toggle.checked && !fetch.enabled && !builtin.enabled);
+            ui.toggle.setChecked(true);
+            check(fetch.enabled);
+            mirror.set(keys,1,ResourceChecks.EMPTY);
+            fetch.press();
+            check(ui.shows("当前资源版本：1") && !ui.shows("测试资源 1") && !ui.shows("仓满提示") && builtin.enabled);
+            int requests=mirror.requests.size();
+            check(!fetch.enabled && fetch.text.startsWith("60 秒"));
+            fetch.press();
+            check(!ui.recognition.check(true) && requests==mirror.requests.size());
+            panel.close();
+            panel.show();
+            ui.toggle.setChecked(false);
+            ui.toggle.setChecked(true);
+            check(!fetch.enabled && !ui.recognition.check(true));
+            now.set(59999);
+            panel.root.posted.run();
+            check(!fetch.enabled && fetch.text.startsWith("1 秒") && !ui.recognition.check(true));
+            now.set(60000);
+            panel.root.posted.run();
+            check(fetch.enabled && fetch.text.equals("检查资源更新") && requests==mirror.requests.size());
+            try(RoundResources r=ui.recognition.acquireRound("busy")){
+                mirror.set(keys,2,java.nio.file.Files.readAllBytes(Paths.get(args[1])));
+                fetch.press();
+                check(r.version.equals("1") && ui.shows("当前资源版本：1") && ui.shows("本轮结束后切换至资源 2"));
+                check(panel.root.posted!=null);
+            }
+            panel.root.posted.run();
+            check(ui.shows("当前资源版本：2") && !ui.shows("上一版　") && !ui.shows("本轮结束后切换至") && previous.enabled);
+            previous.press();
+            check(ui.shows("当前资源版本：1") && !ui.toggle.checked && !fetch.enabled);
+            ui.toggle.setChecked(true);
+            ui.toggle.setChecked(false);
+            check(ui.shows("当前资源版本：1") && !ui.recognition.status().state.enabled);
+            try(RoundResources r=ui.recognition.acquireRound("restore")){
+                builtin.press();
+                check(ui.shows("本轮结束后切换至应用内置") && !ui.toggle.checked && r.version.equals("1"));
+                panel.close();
+                check(panel.root.posted==null);
+            }
+            check(ui.recognition.status().state.active==ResourcePack.BUILTIN);
+        }
+        try(LocalRelease gh=new LocalRelease();LocalRelease r2=new LocalRelease()){
+            KeyPair keys=ResourcePackager.ephemeral();
+            ResourcePack.Verifier key=new ResourcePack.Verifier(keys.getPublic().getEncoded(),25,"test");
+            Console ui=new Console();
+            ResourceStore store=new ResourceStore(Paths.get(args[0],"dual"),key);
+            ui.recognition=new RecognitionResources(store,new ResourceMirrors(gh.client,r2.cloud),Runnable::run,ResourceChecks.spacedChecks());
+            ResourcePanel panel=new ResourcePanel(ui);
+            panel.show();
+            check(ui.shows("当前资源版本：内置") && !ui.shows("双渠道") && !ui.shows("Cloudflare"));
+            ui.toggle.setChecked(true);
+            gh.set(keys,1,ResourceChecks.EMPTY);
+            r2.set(keys,1,ResourceChecks.EMPTY);
+            Button fetch=ui.buttons.get(2);
+            fetch.press();
+            check(ui.shows("当前资源版本：1") && !ui.shows("当前来源"));
+            gh.failStatus=503;
+            fetch.press();
+            check(ui.recognition.status().state.lastOrigin==ResourcePack.Origin.R2
+                    && ui.shows("当前资源版本：1") && !ui.shows("Cloudflare") && !ui.shows("GitHub Releases"));
+            try(RoundResources inUse=ui.recognition.acquireRound("changing")){
+                r2.set(keys,2,java.nio.file.Files.readAllBytes(Paths.get(args[1])));
+                fetch.press();
+                check(inUse.version.equals("1") && ui.shows("本轮结束后切换至资源 2"));
+                check(ui.shows("当前资源版本：1") && !ui.shows("当前来源"));
+            }
+            panel.root.posted.run();
+            check(ui.shows("当前资源版本：2") && !ui.shows("上一版　") && !ui.shows("当前来源"));
+            r2.failStatus=503;
+            fetch.press();
+            check(ui.shows("无法取得有效清单") && ui.shows("当前资源版本：2"));
+            ui.buttons.get(0).press();
+            check(ui.shows("当前资源版本：1") && !ui.toggle.checked);
+            panel.close();
+        }
+        System.out.println("PASS settings callbacks="+n+" compact version, hidden route details, pending, fallback, disable and rollback (UI doubles)");
+    }
+}

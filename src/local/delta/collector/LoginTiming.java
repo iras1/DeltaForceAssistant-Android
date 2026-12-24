@@ -30,6 +30,11 @@ final class LoginTiming {
         return !collectOnly || (!state.equals("空闲") && !state.equals("已领取"));
     }
     static final long RETRY_MS=30L*60_000;
+    static long nextDelay(long now,long first,boolean unknown,int seconds,boolean late){
+        if(first==Long.MAX_VALUE)return RETRY_MS;
+        long due=delay(first-now,seconds,late);
+        return unknown?Math.min(due,RETRY_MS):due;
+    }
     // Past-due stations may still be waiting to be claimed. They cannot create a tight loop.
     static long retryDelay(long now,long[] ends,int seconds,boolean late){
         long best=RETRY_MS;

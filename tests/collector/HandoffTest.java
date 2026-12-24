@@ -36,7 +36,6 @@ public final class HandoffTest {
         try{r.resume(offer,610,"已开始制造",611000);throw new AssertionError();}
         catch(IllegalStateException expected){check(r.ends[0]==600000);}
         check(r.step(700,frame(590,"IRII"))==WAIT && r.station==-1);
-        expect(r,800,"TRII",WAIT);
         expect(r,1300,"TRII",CLAIM);
         check(r.station==1);
         r.ack(1301,SENT);
@@ -47,7 +46,7 @@ public final class HandoffTest {
 
         for(boolean reward:new boolean[]{true,false}){
             r=new Round(mode,15,null,3);
-            expect(r,0,"RRII",WAIT);expect(r,500,"RRII",CLAIM);
+            expect(r,500,"RRII",CLAIM);
             r.ack(501,SENT);
             if(reward){
                 expect(r,800,"Reward",CLOSE);r.ack(801,SENT);
@@ -55,7 +54,7 @@ public final class HandoffTest {
                 expect(r,800,"IRII",WAIT);expect(r,1300,"IRII",WAIT);
                 check(r.idleStation()==null && r.receipts[0]==1);
                 expect(r,2299,"IRII",WAIT);
-                check(r.idleStation()==null);
+                check(r.idleStation()!=null);
             }
             expect(r,2300,"IRII",WAIT);
             offer=r.idleStation();
@@ -68,12 +67,12 @@ public final class HandoffTest {
             check(r.idleStation()!=null && offer!=r.idleStation());
             r.resume(r.idleStation(),3200,"已开始制造，时间待复查",0);
             check(r.states[0].contains("已领取") && r.states[0].contains("时间待复查"));
-            expect(r,4000,"IRII",WAIT);expect(r,4500,"IRII",CLAIM);
+            expect(r,4500,"IRII",CLAIM);
             check(r.station==1 && r.receipts[0]==1);
         }
         for(String s:new String[]{"TIII","LIII","CIII","?III","RIII","Wait","Unknown"}){
             r=new Round(mode,15,null,15);
-            expect(r,0,s,WAIT);check(r.idleStation()==null);
+            expect(r,0,s,s.equals("RIII")?CLAIM:WAIT);check(r.idleStation()==null);
         }
         r=new Round(mode,2,null,15);
         expect(r,0,"IIII",WAIT);check(r.idleStation().index==1);

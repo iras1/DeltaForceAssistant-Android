@@ -438,8 +438,9 @@ final class StrategyPanel {
 
     String[] catalog(int dept) {
         int level=StationLevel.current(prefs,dept);
-        return Arrays.stream(ManualRecipes.catalog(app.getSharedPreferences(ManualRecipes.FILE,0),dept,
-                RecipeAccess.catalog(prefs, dept, bundled.get(dept))))
+        String[] regular=RecipeAccess.catalog(prefs,dept,bundled.get(dept));
+        String[] merged=app.gameData().season.merge(dept,regular);
+        return Arrays.stream(ManualRecipes.catalog(app.getSharedPreferences(ManualRecipes.FILE,0),dept,merged))
                 .filter(name->StationLevel.allowed(prefs,dept,level,name)).toArray(String[]::new);
     }
 

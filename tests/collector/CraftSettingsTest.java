@@ -32,8 +32,9 @@ public final class CraftSettingsTest implements CraftSettings.Catalog {
             throw new AssertionError(method);
         });
     final CraftSettings settings=new CraftSettings(prefs,this);
-    public Iterable<String> ranked(int station){return Arrays.asList("乙","锁定","丙","乙");}
-    public boolean current(){return pricesReady;}
+    public Iterable<String> ranked(int station){
+        return pricesReady?Arrays.asList("乙","锁定","丙","乙"):Collections.emptyList();
+    }
     public boolean allowed(int station,String recipe){return !recipe.equals("锁定");}
     public Long estimatedNet(int station,String name){return null;}
     public void changed(){changed++;}
@@ -49,7 +50,36 @@ public final class CraftSettingsTest implements CraftSettings.Catalog {
     Production.Queue read(int station)throws Exception{
         return Production.Queue.read(new JSONObject(prefs.getString(Production.SAVED,"{}")).getJSONObject("日常"),station);
     }
+    // Lose the ranking at any of the four former checks from FILL through SUBMIT.
+    // A later plan must still skip unavailable rankings and honor an explicit cap.
+    void rankingExpires(int station,int width,int phase)throws Exception{
+        data.clear();data.put("budgetLimited",true);data.put(StationBudget.key(station),50L);
+        create(station,Production.TOP,1,"甲",2,false);
+        CraftFlowTest sim=new CraftFlowTest(width,station);
+        Round round=new Round(Round.Mode.ONCE,1<<station,null,1<<station);
+        ok(round.step(0,sim.page(0,"I").frame)==Round.Action.WAIT);
+        CraftPass pass=new CraftPass(round,settings);
+        ok(pass.take(0));
+        sim.f=pass.current();
+        sim.send(sim.page(50,"I"),sim.page(80,"I"),CraftFlow.Move.OPEN);
+        if(phase==0)pricesReady=false;
+        sim.expect(sim.recipe(150,StartCheck.Button.FILL),CraftFlow.Move.FILL);
+        if(phase==1)pricesReady=false;
+        ok(pass.relocate(180,sim.recipe(180,StartCheck.Button.FILL)));
+        pass.ack(181,Pending.Send.SENT);
+        if(phase==2)pricesReady=false;
+        sim.expect(sim.quote(250,"120"),CraftFlow.Move.SUBMIT);
+        pricesReady=false;
+        ok(pass.relocate(810,sim.quote(810,"120")));
+        pass.ack(811,Pending.Send.SENT);
+        ok(sim.f.target().equals("乙"));
+        CraftPass.Plan next=settings.planFor(station);
+        ok(Arrays.equals(next.candidates,new String[]{"甲"}) && next.caps[0]==50);
+        pricesReady=true;
+    }
     void run()throws Exception{
+        for(int width:new int[]{1280,1565,1920})for(int i=0;i<4;i++)
+            for(int phase=0;phase<4;phase++)rankingExpires(i,width,phase);
         for(int mask=0;mask<16;mask++)for(boolean enabled:new boolean[]{true,false}){
             data.clear();data.put("budgetLimited",enabled);
             for(int i=0;i<4;i++){
@@ -78,9 +108,6 @@ public final class CraftSettingsTest implements CraftSettings.Catalog {
             CraftPass.Plan p=settings.planFor(i);
             ok(Arrays.equals(p.candidates,new String[]{"乙","丙","甲"}));
             ok(Arrays.equals(p.caps,new long[]{Long.MAX_VALUE,Long.MAX_VALUE,0}));
-            pricesReady=false;
-            ok(!settings.quoteValid(0) && !settings.quoteValid(1) && settings.quoteValid(2));
-            pricesReady=true;
             ok(!CraftBudget.editable(true,CraftBudget.rankMask(prefs),i));
             settings.started(i,1,"丙",150);
             ok(read(i).recipe().equals("甲") && read(i).rows.size()==1);

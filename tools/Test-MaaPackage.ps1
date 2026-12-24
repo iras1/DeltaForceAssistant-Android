@@ -17,8 +17,8 @@ $local=$PSCmdlet.ParameterSetName -eq 'Local'
 $label=if($Beta){'特勤处助手Beta'}else{'特勤处助手'}
 $package=if($Beta){'local.delta.integrationtest021'}elseif($local){'local.delta.maatest'}else{'local.delta.collector'}
 $other=if($local){'local.delta.collector'}else{'local.delta.maatest'}
-$code=if($local -and !$Beta){31}else{26}
-$version='1.3.1'
+$code=if($local -and !$Beta){32}else{28}
+$version='1.4.0'
 $apkPath=if($local){(Resolve-Path -LiteralPath $Signed).Path}else{$Unsigned}
 $root=Split-Path $PSScriptRoot
 $certs=@(& "$Jdk/bin/java.exe" -jar "$BuildTools/lib/apksigner.jar" verify --verbose --print-certs $apkPath 2>&1)
@@ -98,6 +98,7 @@ for($n=0;$n -lt $count;$n++){
 $index=Get-Content -LiteralPath "$root/docs/MaaSources.json" -Raw|ConvertFrom-Json
 $prefix=$package.Replace('.','/')
 $required=@("$prefix/Main","$prefix/CompatService","$prefix/PatrolService","$prefix/AppUpdates",
+    "$prefix/RecognitionResources","$prefix/ResourcePack","$prefix/ResourceUpdates","$prefix/ResourcePanel","$prefix/SeasonData","$prefix/GameData","$prefix/ResourceMirrors",
     "$prefix/LegacyVision","$prefix/LegacyOcr","$prefix/EventNotice","$prefix/MaaInput","$prefix/DisplayUse","$prefix/GestureData","$prefix/ScreenPower",
     "$prefix/ScreenService","$prefix/PatrolHandoff","$prefix/GameFrames","$prefix/CollectTask",'kotlin/jvm/internal/Intrinsics','kotlinx/coroutines/BuildersKt')
 if($classes.Contains("L$prefix/AppUpdates`$Result;") -eq $local){throw 'Mismatched update channel'}
@@ -119,7 +120,7 @@ foreach($item in (Get-Content "$root/tools/assets.json" -Raw|ConvertFrom-Json)){
     if("assets/$($item.name) $($item.sha256)" -notin $after){throw "Wrong asset: $($item.name)"}
 }
 if($after -match '^assets/event_(left|right)\.png '){throw 'Retired template'}
-foreach($old in 'ReconnectPrompt','RecipeNames','Scenes','DisplayOccupancy','FeedbackReport','ResourceUpdates'){
+foreach($old in 'ResourcePackager','MirrorChecks','ResourceChecks','LocalRelease','ReconnectPrompt','RecipeNames','Scenes','DisplayOccupancy','FeedbackReport'){
     if($classes.Contains("L$prefix/$old;")){throw "Unexpected class: $old"}
 }
 $required+=@("$prefix/MaaReader","$prefix/MaaCycle","$prefix/CraftTaskHost","$prefix/ManualRecipes")

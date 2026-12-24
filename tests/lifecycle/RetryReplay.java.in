@@ -3,6 +3,7 @@ import java.util.*;
 
 class SharedPreferences extends HashMap<String,Object>{
     SharedPreferences edit(){return this;}
+    String getString(String k,String v){return (String)getOrDefault(k,v);}
     boolean contains(String k){return containsKey(k);}
     long getLong(String k,long v){return (long)getOrDefault(k,v);}
     int getInt(String k,int v){return (int)getOrDefault(k,v);}
@@ -34,7 +35,16 @@ class Context{
     String getPackageName(){return "app";}
     Object getContentResolver(){return this;}
 }
-class PatrolAlarmReceiver{static final String INTERRUPTION="interrupted";}
+class PatrolAlarmReceiver{
+    static final String INTERRUPTION="interrupted";
+    static boolean current(RetryReplay app,RetryReplay.Pass pass){return app.waitingPass==pass && pass.current;}
+}
+class Diagnostics{static void step(String phase,String reason){}}
+class Profiles{
+    static SharedPreferences prefs(RetryReplay a,String id){return id.equals("second")?a.prefs:a.first;}
+    static String id(RetryReplay a){return "second";}
+    static boolean ready(SharedPreferences p){return p.getBoolean("ready",true);}
+}
 class TaskPlan{static final int AUTO=1;static int mode(SharedPreferences p){return p.getInt("mode",AUTO);}}
 class Console{static String stamp(long time){return Long.toString(time);}}
 class PatrolService{
@@ -50,17 +60,48 @@ class PatrolService{
 class RetryReplay extends Context {
     static long clock=86_400_000;
     static String[] DEPT={"a","b","c","d"};
-    class Task{
-        boolean cancelled,inspectOnly,flowTest,retryClosing;
+    class TaskRun{
+        boolean cancelled,inspectOnly,flowTest,retryClosing,serviceLost;
         int singleMode=1;
         TaskPlan timerPlan;
         DailyExclusions exclusions=DailyExclusions.OFF;
     }
-    Task task=new Task();
+    TaskRun task=new TaskRun();
+    static class Pass{
+        boolean test,current=true,elapsed;
+        boolean due(){return elapsed;}
+    }
+    int advances,arms;
+    static class ScreenConnection{
+        boolean root;
+        void release(){}
+    }
+    boolean rootVerified,unlockInFlight,openAfterBind;
+    ScreenConnection binding,connection=new ScreenConnection();
+    Object closeAfterBind,pendingGameClose;
+    SharedPreferences first=new SharedPreferences();
+    ArrayDeque<Runnable> pending=new ArrayDeque<>();
+    java.util.concurrent.Executor worker=pending::add;
+    void runOnUiThread(Runnable f){f.run();}
+    void cancelBinding(){binding=null;}
+    void detachScreenService(){connection=null;live=false;service=null;activeLaunch=null;}
+    void progress(String note){}
+    void planRemoteWake(){}
+    String profileId(){return "second";}
+    boolean taskActive(){return task!=null;}
+    void advanceProfiles(){advances++;}
+    void retryPatrolWait(){arms++;}
+    static class SystemPicker{static final String CHANGED="changed",UNSUPPORTED="unsupported";}
+    static class ActivityUtils{static final String STALE="stale";}
+    int paused;
+    void launchFailed(String reason,Object frame,String context,boolean canRetry){
+        if(!canRetry || !retry())paused++;
+    }
+    Pass waitingPass;
     boolean destroying,repeat=true,closingGame,closingService,busy,live=true,rotating,rotatingClose;
     boolean startOnLaunch=true,waitForGame=true,sleeping;
     String activeEntry="game",entry="game";
-    Object waitingPass,activeLaunch=new Object(),service=new Object();
+    Object activeLaunch=new Object(),service=new Object();
     SharedPreferences prefs=new SharedPreferences();
     SharedPreferences getPreferences(int ignored){return prefs;}
     int notices,closes,ends,saves,waits;
@@ -77,7 +118,7 @@ class RetryReplay extends Context {
         if(test)throw new AssertionError();
         nextPass=task.exclusions.next(clock+delay);
         if(nextPass==Long.MAX_VALUE)throw new IllegalStateException();
-        waitingPass=new Object();waits++;
+        waitingPass=new Pass();waits++;
     }
     /* methods */
     static int checks;
@@ -121,7 +162,7 @@ class RetryReplay extends Context {
                 case 6:r.task.singleMode=0;break;
                 case 7:r.rotating=true;r.prefs.putInt("mode",2);break;
                 case 8:r.activeEntry="other";break;
-                case 9:r.live=false;break;
+                case 9:r.entry="";break;
                 case 10:r.service=null;break;
                 case 11:r.closingGame=true;break;
                 case 12:r.task.exclusions=new DailyExclusions(List.of("invalid"));break;
@@ -129,6 +170,92 @@ class RetryReplay extends Context {
             }
             check(!r.retry() && r.notices+r.closes+r.waits==0 && !r.prefs.contains(PatrolHistory.RETRY));
         }
+    }
+    static void recovery(){
+        for(boolean rotate:new boolean[]{false,true}){
+            for(int phase=0;phase<3;phase++){
+                RetryReplay r=new RetryReplay();
+                r.rotating=rotate;r.live=false;r.service=null;r.activeLaunch=null;
+                if(phase==1){r.waitingPass=new Pass();r.waitingPass.elapsed=true;}
+                if(phase==2)r.prefs.putLong("end1",clock+240000);
+                r.prefs.putInt("lead",0).putLong("end0",clock-30);
+                r.afterServiceLoss(r.task,"lost",false);
+                long due=rotate?r.prefs.getLong("rotationDue",0):r.nextPass;
+                check(due==clock+(phase==2?240000:1800000));
+                check(r.notices==1 && r.closes==0);
+                check(rotate?r.advances==1 && r.waits==0:r.sleeping && r.ends==1 && r.waits==1);
+                if(rotate){
+                    List<String> ids=List.of("first","second");
+                    Map<String,Long> queue=Map.of("first",clock+600000,"second",due);
+                    check(ProfileQueue.choose(ids,queue,"second",clock).equals(phase==2?"second":"first"));
+                    check("first".equals(ProfileQueue.choose(ids,queue,"second",clock+1800000)));
+                    check("second".equals(ProfileQueue.choose(ids,queue,"first",clock+1800000)));
+                }
+            }
+            RetryReplay r=new RetryReplay();r.live=false;r.rotating=rotate;
+            if(rotate)r.prefs.putLong("rotationDue",clock+120000);
+            else {r.waitingPass=new Pass();r.nextPass=clock+120000;}
+            r.afterServiceLoss(r.task,"lost while closing",true);
+            check(r.notices==0 && r.closes==0 && r.waits==0);
+            check(rotate?r.advances==1 && r.prefs.getLong("rotationDue",0)==clock+120000:
+                    r.sleeping && r.arms==1 && r.nextPass==clock+120000);
+            r=new RetryReplay();r.rotating=rotate;r.live=false;r.waitingPass=new Pass();
+            r.waitingPass.elapsed=true;r.waitingPass.current=false;
+            check(!r.retry() && r.waits+r.advances==0);
+            RetryReplay.TaskRun stopped=r.task;r.task=null;
+            r.afterServiceLoss(stopped,"late",false);
+            check(r.notices+r.waits+r.advances==0);
+        }
+        RetryReplay invalid=new RetryReplay();invalid.rotating=true;invalid.prefs.putBoolean("ready",false);
+        check(!invalid.retry());
+    }
+    static void disconnects(){
+        for(boolean rotate:new boolean[]{false,true}){
+            for(boolean closing:new boolean[]{false,true}){
+                for(boolean stop:new boolean[]{false,true}){
+                    RetryReplay r=new RetryReplay();
+                    r.rotating=rotate;r.busy=!closing;r.closingGame=closing;
+                    if(closing){
+                        if(rotate)r.prefs.putLong("rotationDue",clock+123456);
+                        else r.waitingPass=new Pass();
+                    }
+                    ScreenConnection dead=r.connection;
+                    r.bindingFailed(dead,"offline");
+                    r.bindingFailed(dead,"duplicate");
+                    check(r.pending.size()==1 && r.task.serviceLost && !r.live && r.advances+r.notices==0);
+                    r.busy=false;r.closingGame=false;
+                    if(stop){r.task.cancelled=true;r.task=null;}
+                    r.pending.remove().run();
+                    check(r.notices==(stop || closing?0:1));
+                    check(r.advances==(!stop && rotate?1:0) && r.closes==0);
+                    if(!stop && closing && rotate)check(r.prefs.getLong("rotationDue",0)==clock+123456);
+                    if(!stop && closing && !rotate)check(r.arms==1);
+                }
+            }
+        }
+        for(String reason:List.of(SystemPicker.CHANGED,SystemPicker.UNSUPPORTED,ActivityUtils.STALE)){
+            RetryReplay unsafe=new RetryReplay();
+            unsafe.transientFailure(reason);
+            check(unsafe.paused==1 && unsafe.notices+unsafe.closes==0);
+        }
+        for(boolean rotate:new boolean[]{false,true}){
+            RetryReplay r=new RetryReplay();
+            r.live=false;r.sleeping=true;r.rotating=rotate;r.startOnLaunch=false;
+            r.waitingPass=new Pass();r.waitingPass.elapsed=true;
+            r.bindingFailed(r.connection,"old connection lost at deadline");
+            check(r.arms==1 && r.notices+r.paused==0);
+            r.binding=new ScreenConnection();
+            r.bindingFailed(r.binding,"new binding failed");
+            check(r.notices==1 && r.paused==0 && r.advances==(rotate?1:0));
+        }
+        RetryReplay ui=new RetryReplay();
+        ui.rotating=true;
+        ui.first.putString("rotationStatus","已暂停：入口失效\n详情");
+        check(!ui.hasWork("first") && ui.rotationNote("first").equals("已暂停：入口失效"));
+        ui.first.putLong("rotationDue",clock+5400000).putString("rotationStatus","异常重试 01:30");
+        check(ui.hasWork("first") && ui.rotationNote("first").equals("重试 "+(clock+5400000)));
+        ui.task=null;
+        check(!ui.hasWork("first") && ui.rotationNote("first").isEmpty());
     }
     static void history(){
         for(int i=0;i<8;i++){
@@ -150,7 +277,7 @@ class RetryReplay extends Context {
         }
     }
     public static void main(String[] args){
-        scenarios();history();
+        scenarios();recovery();disconnects();history();
         System.out.println("PASS "+checks+" retry routing, exclusions, cooldown, owner, close, alert and interruption history checks");
     }
 }

@@ -17,11 +17,8 @@ final class CraftTaskHost implements CraftSettings.Catalog,PaymentCheck.Editor {
         CraftTaskHost task=new CraftTaskHost(app,prices);
         return new CraftSettings(task.prefs,task,task);
     }
-    public boolean current(){
-        return app.market!=null && app.market.usable(prices);
-    }
     public Iterable<String> ranked(int station){
-        if(!current()){
+        if(app.market==null || !app.market.usable(prices)){
             app.progress("收益快照不可用，跳过最高时薪候选");
             return Collections.emptyList();
         }

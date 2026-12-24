@@ -503,7 +503,9 @@ final class Console extends Ui {
                     Toast.makeText(app,"无法复制，请手动输入群号 "+qqGroup,Toast.LENGTH_LONG).show();
                 }
             });
-            option("info","关于","特勤处助手 "+versionLabel(),()->new AlertDialog.Builder(app).setTitle("关于特勤处助手").setNeutralButton("爱发电",(dialog,which)->new CreatorCard(this).open()).setMessage("作者 Ciallmiu · 免费开源\n\n安卓运行层改编自 MaaFwApp。配方目录与 OCR 模型来自 MaaDeltaForce v1.0.3（MIT）。使用 Shizuku API、libsu 与 ONNX Runtime。行情来源为 moligod。").setPositiveButton("关闭",null).show());
+            option("info","关于","特勤处助手 "+versionLabel(),()->new AlertDialog.Builder(app).setTitle("关于特勤处助手")
+                    .setNegativeButton("资源更新",(dialog,which)->new ResourcePanel(this).show())
+                    .setNeutralButton("爱发电",(dialog,which)->new CreatorCard(this).open()).setMessage("应用版本　"+versionLabel()+"\n资源版本　"+app.recognition.status().state.active.displayVersion()+"\n\n作者 Ciallmiu · 免费开源\n\n安卓运行层改编自 MaaFwApp。配方目录与 OCR 模型来自 MaaDeltaForce v1.0.3（MIT）。使用 Shizuku API、libsu 与 ONNX Runtime。行情来源为 moligod。").setPositiveButton("关闭",null).show());
             new CreatorCard(this).home(overlay);
             gap(overlay,12);
         }
@@ -795,6 +797,8 @@ final class Console extends Ui {
         }
         void dot(TextView title){
             if(title==null)return;
+            String note=app.rotationNote(id);
+            update(title,Profiles.label(app,id)+(note.isEmpty()?"":" · "+note));
             int color=app.hasWork(id)?good:muted;
             if(Objects.equals(title.getTag(),color))return;
             GradientDrawable dot=shape(color,5);

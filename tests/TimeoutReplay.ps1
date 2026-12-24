@@ -15,9 +15,16 @@ foreach($name in 'LoginTiming','PatrolHistory'){
     if($name -eq 'PatrolHistory'){$code=$code.Replace('INTERRUPTION','PatrolAlarmReceiver.INTERRUPTION')}
     Set-Content "$Work/$name.java" $code
 }
+$from=$main.IndexOf('String rotationNote(')
+$retry+="`n"+$main.Substring($from,$main.IndexOf('void withProfile(',$from)-$from)
+$from=$main.IndexOf('private void transientFailure(')
+$retry+="`n"+$main.Substring($from,$main.IndexOf('void launchFailed(String text)',$from)-$from)
+$from=$main.IndexOf('private void bindingFailed(')
+$until=$main.IndexOf('void closeScreenService()', $from)
+$retry+="`n"+$main.Substring($from,$until-$from)
 $fixture=Get-Content "$PSScriptRoot/lifecycle/RetryReplay.java.in" -Raw
 Set-Content "$Work/RetryReplay.java" $fixture.Replace('/* methods */',$retry.Replace('System.currentTimeMillis()', 'clock'))
-& "$Jdk/bin/javac.exe" --release 17 -encoding UTF-8 -d $Work "$Work/RetryReplay.java" "$Work/PatrolHistory.java" "$Work/LoginTiming.java" "$src/PatrolState.java" "$src/DailyExclusions.java"
+& "$Jdk/bin/javac.exe" --release 17 -encoding UTF-8 -d $Work "$Work/RetryReplay.java" "$Work/PatrolHistory.java" "$Work/LoginTiming.java" "$src/ProfileQueue.java" "$src/PatrolState.java" "$src/DailyExclusions.java"
 if($LASTEXITCODE){throw 'Retry replay compile'}
 & "$Jdk/bin/java.exe" '-Duser.timezone=UTC' -cp $Work local.delta.collector.RetryReplay
 if($LASTEXITCODE){throw 'Retry replay failure'}

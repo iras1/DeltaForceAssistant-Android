@@ -1,0 +1,11 @@
+{
+  "additionalTerms": ["仓库已无空位"],
+  "recipes": ["0|样例物品|样例材料*2,合金*1","1|样例子弹|","2|样例药品|","3|样例护甲|"],
+  "aliases": ["0|样例物晶|样例物品"],
+  "stationOrder": "3102",
+  "navigation": ["NavPlay|-610,540,860,164|74","NavWar|-640,54,800,210|65"],
+  "notices": ["活动提示|-180,220,360,48|知道了|-75,460,150,50"],
+  "entryRepeatMs": 850,
+  "modeRepeatMs": 1800,
+  "entryPollMs": 130
+}

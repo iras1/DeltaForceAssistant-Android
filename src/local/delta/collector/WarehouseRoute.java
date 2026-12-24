@@ -35,7 +35,7 @@ final class WarehouseRoute {
             String label=OverviewSync.text(g,center-38,v.y-19,76,38,f.width);
             return new EntryMap.View(f,"Lobby","仓库".equals(label.replace(" ",""))?center:-1,v.y);
         }
-        if(v.is("Warehouse") || v.is("Confirm") || v.is("Exception") || v.is("Wait"))return v;
+        if(v.is("Warehouse") || v.is("Confirm") || v.is("Exception") || v.is("Wait") || v.is("Observation") || v.is("ResourceNotice"))return v;
         return new EntryMap.View(f,"Unknown",-1,-1);
     }
     private Step finish(String text){result=text;return Step.END;}
@@ -51,7 +51,7 @@ final class WarehouseRoute {
             v.frame.captured>lastTap && v.frame.captured<=now;
         String page=valid?v.page:"Stale";
         if(valid){lastId=v.frame.id;lastCapture=v.frame.captured;}
-        boolean normal="Overview".equals(page)||"Lobby".equals(page)||"Warehouse".equals(page)
+        boolean normal="Overview".equals(page)||"Lobby".equals(page)||"Warehouse".equals(page)||"Observation".equals(page)||"ResourceNotice".equals(page)
             || sorting() && "SortPanel".equals(page);
         LinkGate.Decision network=net.step(now,page,normal);
         if(network==LinkGate.Decision.RESUME){
@@ -67,10 +67,16 @@ final class WarehouseRoute {
             previous=page;since=now;
             uncertain=false;
         }
+        if("Observation".equals(page) || "ResourceNotice".equals(page)){
+            if(now-since>=30000)return finish("通知未关闭");
+            return sent.equals(page) && now-lastTap<800?Step.WAIT:offer(v);
+        }
         if("Lobby".equals(page) && visited)return finish(saved?"已刷新哈夫币余额":"哈夫币识别失败，保留原记录");
         if("Warehouse".equals(page) || "SortPanel".equals(page))visited=true;
         if(sorting() && visited){
+            boolean searching=!sort.opening();
             if(normal)sort.step(now,v,now-since);
+            if(searching && sort.opening())since=now;
             if(sort.action!=null){
                 if(now-since>=32000){sort.action=null;return finish("整理失败，返回仓库超时");}
                 if(sort.action==WarehouseSort.Action.BACK && sent.equals(page) && (uncertain || now-lastTap<2000)){

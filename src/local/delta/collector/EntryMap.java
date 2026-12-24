@@ -31,6 +31,53 @@ final class EntryMap {
     }
     private static View noTap(Round.Frame f,String page){return new View(f,page,-1,-1);}
     static boolean recovery(String page){return "Upgrade".equals(page) || "FishPrompt".equals(page);}
+    // The notice can cover any launch page. Use the green lettering to locate the
+    // two OCR crops on this frame, never as a reason to press a generic OK.
+    static View observation(Round.Frame f,int[] pixels,Graph g)throws Exception{
+        int w=f.width,mid=w/2,count=0,sx=0,sy=0;
+        for(int y=450;y<=540;y+=2){
+            int n=0,sum=0;
+            for(int x=mid-76;x<=mid+76;x+=2){
+                int c=pixels[y*w+x],green=(c>>8)&255;
+                if(green>78 && green-((c>>16)&255)>30 && green-(c&255)>10){
+                    n++;sum+=x;
+                }
+            }
+            if(n>0 && n<45){count+=n;sx+=sum;sy+=n*y;} // Ignore long border lines.
+        }
+        if(count<12)return null;
+        int x=sx/count,y=sy/count;
+        String button=OverviewSync.text(g,x-40,y-18,80,36,w).replace(" ","");
+        if(!"确定".equals(button))return null;
+        String body=OverviewSync.text(g,x-360,y-230,270,29,w).replace(" ","");
+        if(!body.contains("进入观察期") && !(body.contains("安全风险") && body.contains("观察期")))return null;
+        return new View(f,"Observation",x,y);
+    }
+    static String adjust(String changes,int width,GameData data)throws Exception{
+        org.json.JSONObject overrides=new org.json.JSONObject(changes);
+        for(String name:data.navigation.keySet()){
+            org.json.JSONObject node=overrides.optJSONObject(name);
+            if(node==null || node.has("threshold"))continue;
+            GameData.Area area=data.navigation.get(name);
+            node.put("roi",new org.json.JSONArray().put(area.x(width)).put(area.y).put(area.w).put(area.h));
+            node.put("threshold",area.score/100.0);
+        }
+        return overrides.toString();
+    }
+
+    static View resourceNotice(Round.Frame f,int[] pixels,Graph g,GameData data)throws Exception{
+        if(!"Unknown".equals(f.page) && !"Error".equals(f.page))return null;
+        for(GameData.Notice rule:data.notices){
+            if(!rule.matches(pixels,f.width))continue;
+            GameData.Area b=rule.button,t=rule.text;
+            String button=OverviewSync.text(g,b.x(f.width),b.y,b.w,b.h,f.width).replace(" ","");
+            if(!rule.label.equals(button))continue;
+            String title=OverviewSync.text(g,t.x(f.width),t.y,t.w,t.h,f.width).replace(" ","");
+            if(rule.title.equals(title))return new View(f,"ResourceNotice",b.x(f.width)+b.w/2,b.y+b.h/2);
+        }
+        return null;
+    }
+
     // A full-screen best match is only a crop proposal, never permission to tap.
     // Overrides belong to this query only. Keep the normal template path intact.
     private static Hit proposal(Graph g,String key,int width)throws Exception{

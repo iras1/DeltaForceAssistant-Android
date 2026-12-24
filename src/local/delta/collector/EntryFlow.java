@@ -15,7 +15,7 @@ final class EntryFlow {
     private String current="Boot", lastTap="", pending="";
     private long since, boot, loading=-1, paused=-1, sent=-1;
     private long lastId=-1, captured=-1, nowAt=-1;
-    private boolean uncertain, issued, loginLast;
+    private boolean uncertain, issued, loginLast, modeSelected;
     private int moves,sameButton;
     int x,y,offsetX,radius;
     long retryAt;
@@ -34,7 +34,9 @@ final class EntryFlow {
             case "Enter":return "进入游戏确认";
             case "News":return "重返行动";
             case "Duty":return "执勤报道";
+            case "ResourceNotice":return "活动通知";
             case "Notice":return "活动弹窗";
+            case "Observation":return "设备安全风险 · 已进入观察期";
             case "Lobby":return "大厅特勤处入口";
             case "Upgrade":return "切回升级制造";
             case "FishPrompt":return "取消钓鱼资源下载";
@@ -104,6 +106,14 @@ final class EntryFlow {
             RetryAim.button(pending,pending.equals(lastTap)?sameButton:0);
         x=v.x;y=v.y;offsetX=0;
     }
+    GameData data=GameData.BUILTIN;
+    private int repeatMs(String page) {
+        switch(page) {
+            case "Lobby":case "Select":case "Reward":return 1000;
+            case "Play":case "Enter":return data.modeRepeat;
+            default:return data.repeat;
+        }
+    }
     private Move propose(EntryMap.View v) {
         pending=v.page;issued=true;target(v);
         return Move.TAP;
@@ -138,12 +148,16 @@ final class EntryFlow {
         if(fresh)loginLast=page.equals("Login");
         if(visible(page) && !current.equals(identity(page))){
             current=identity(page);since=now;loading=-1;moves=0;
+            modeSelected="Play".equals(page);
             lastTap="";uncertain=false;log.add("已识别"+label(page));
+        }else if("Play".equals(page) && !modeSelected){
+            // Credit a mode change once, never a tap or flickering title.
+            modeSelected=true;since=now;moves=0;uncertain=false;
         }
         if(now>=deadline(page))return timeout(page,now);
         if(!fresh || !v.hasTarget() || !visible(page))return Move.WAIT;
         Long prior=taps.get(page);
-        if(page.equals(lastTap) && uncertain || prior!=null && now-prior<2000)return Move.WAIT;
+        if(prior!=null && now-prior<repeatMs(page))return Move.WAIT;
         return propose(v);
     }
     boolean relocate(long now,EntryMap.View v) {

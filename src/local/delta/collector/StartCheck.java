@@ -4,9 +4,9 @@ package local.delta.collector;
 final class StartCheck {
     enum Move { WAIT, START, BACK, FINISH }
     enum Button { START, STOP, REMAINING, FILL, LOCKED, BLOCKED, UNKNOWN }
-    private long began=-1,greenAt=-1,lastSent=-1,reviewAt=-1;
+    private long began=-1,lastSent=-1,reviewAt=-1;
     private int sends;
-    private boolean proposed,uncertain,review,started;
+    private boolean proposed,review,started;
     private String result="";
     long endAt;
 
@@ -21,9 +21,9 @@ final class StartCheck {
         if(reviewAt>=0)reviewAt+=delay;
         interrupt();
     }
-    void interrupt(){greenAt=-1;}
+    void interrupt(){proposed=false;}
     boolean maySend(long now) {
-        return proposed && !expired(now) && !review && !uncertain && !started && result.isEmpty();
+        return proposed && !expired(now) && !review && !started && result.isEmpty();
     }
     private Move back(){review=true;interrupt();return Move.BACK;}
     private Move finish(String value){result=value;return Move.FINISH;}
@@ -37,13 +37,10 @@ final class StartCheck {
             if(sent())started=true;
             return back();
         }
-        if(review || uncertain || expired(now) || button==Button.REMAINING)return back();
+        if(review || expired(now) || button==Button.REMAINING)return back();
         if(!sameTarget || button!=Button.START){interrupt();return Move.WAIT;}
         if(began<0)began=now;
-        if(sent()){
-            if(greenAt<0)greenAt=captured;
-            if(now-lastSent<4000 || captured-greenAt<500)return Move.WAIT;
-        }
+        if(sent() && now-lastSent<1000)return Move.WAIT;
         proposed=true;
         return Move.START;
     }
@@ -54,7 +51,6 @@ final class StartCheck {
         if(result==Pending.Send.NOT_SENT)return;
         sends++;
         lastSent=now;
-        uncertain=result==Pending.Send.UNKNOWN;
     }
     // This method is called after the confirmation step has returned to the overview.
     // A confirmed start survives a missing timer. Never fabricate a manufacturing time.
@@ -69,7 +65,7 @@ final class StartCheck {
             return finish(started?"已开始制造":"制造中");
         }
         if(!started && card=='I' && (!sent() || expired(now)))return finish("未开工");
-        if(now-reviewAt<30000)return Move.WAIT;
+        if(now-reviewAt<5000)return Move.WAIT;
         return finish(started?"已开始制造，时间待复查":"开工结果待复查");
     }
 }

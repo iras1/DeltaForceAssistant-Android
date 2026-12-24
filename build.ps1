@@ -14,6 +14,9 @@ param(
     [switch]$Offline,
     [ValidateSet('Original','Slim')]
     [string]$NativeSize='Slim',
+    [string]$ResourceRepository="",
+    [string]$ResourceDomain="",
+    [string]$ResourcePublicKey="",
     [string]$LlvmStripPath
 )
 $ErrorActionPreference='Stop'
@@ -24,6 +27,20 @@ if(!(Select-String -Path "$Jdk/release" -Pattern '^JAVA_VERSION="17(\.|")' -Quie
 if(!(Select-String -Path "$Jdk/release" -Pattern '^JAVA_VERSION="17\.0\.6"' -Quiet)){Write-Warning 'Different JDK build: classes.dex can change'}
 if(!(Select-String -Path "$BuildTools/source.properties" -Pattern '^Pkg.Revision\s*=\s*35\.0\.0\s*$' -Quiet)){throw 'Use Build Tools 35.0.0'}
 if(!(Select-String -Path "$Platform/source.properties" -Pattern '^AndroidVersion.ApiLevel\s*=\s*35\s*$' -Quiet)){throw 'Use SDK 35'}
+$trust=""
+if($ResourceRepository -or $ResourceDomain -or $ResourcePublicKey){
+    if(!$ResourcePublicKey -or (!$ResourceRepository -and !$ResourceDomain)){throw 'Supply public SPKI plus at least one source'}
+    if($ResourceRepository -and ($ResourceRepository -cnotmatch '\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/(?!\.{1,2}\z)[A-Za-z0-9_.-]{1,100}\z')){throw 'Invalid resource repository'}
+    if($ResourceDomain -and ($ResourceDomain.Length -gt 253 -or $ResourceDomain -cnotmatch '\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z')){throw 'Use a dedicated custom hostname'}
+    $spki=[IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $ResourcePublicKey).Path)
+    $ec=[Security.Cryptography.ECDsa]::Create()
+    try{
+        $used=0
+        $ec.ImportSubjectPublicKeyInfo($spki,[ref]$used)
+        if($used -ne $spki.Length -or $ec.ExportParameters($false).Curve.Oid.Value -ne '1.2.840.10045.3.1.7'){throw 'Expected a P-256 SPKI'}
+        $trust=[Convert]::ToBase64String($spki)
+    }finally{$ec.Dispose()}
+}
 $assets=Get-Content "$PSScriptRoot/tools/assets.json" -Raw | ConvertFrom-Json
 if(Compare-Object @($assets.name) @(Get-ChildItem "$PSScriptRoot/assets" -Force -Name)){throw 'Unexpected or missing assets'}
 foreach($item in $assets){
@@ -78,7 +95,7 @@ if(([xml]$manifest).manifest.package -cne 'local.delta.collector'){throw 'Unexpe
 $application='local.delta.collector'
 if($Variant -eq 'Local'){
     $application='local.delta.maatest'
-    $manifest=$manifest.Replace('local.delta.collector',$application).Replace('android:versionCode="26"','android:versionCode="31"')
+    $manifest=$manifest.Replace('local.delta.collector',$application).Replace('android:versionCode="28"','android:versionCode="32"')
 }elseif($Variant -eq 'Beta'){
     $application='local.delta.integrationtest021'
     $manifest=$manifest.Replace('local.delta.collector',$application).Replace('android:label="特勤处助手','android:label="特勤处助手Beta')
@@ -101,6 +118,9 @@ foreach($file in Get-ChildItem -File -Recurse -LiteralPath "$PSScriptRoot/src/lo
         $sourceFile=Join-Path $PSScriptRoot ("variants/"+$Variant.ToLowerInvariant()+"/AppUpdates.java")
     }
     $content=[IO.File]::ReadAllText($sourceFile,$utf8).Replace('local.delta.collector',$application)
+    if($trust -and $file.Name -ceq 'ResourceUpdates.java'){
+        $content=$content.Replace('REPOSITORY=""','REPOSITORY="'+$ResourceRepository+'"').Replace('R2_DOMAIN=""','R2_DOMAIN="'+$ResourceDomain+'"').Replace('PUBLIC_KEY_SPKI=""','PUBLIC_KEY_SPKI="'+$trust+'"')
+    }
     [IO.File]::WriteAllText($target,$content,$utf8)
 }
 $maaSources=Join-Path $PSScriptRoot 'maa'

@@ -35,6 +35,8 @@ final class MaaReader implements AutoCloseable {
     private final JSONObject graph;
     private final LocateOverrides locations;
     void recipeDirectory(CraftReader.Directory directory){craftReader.directory=directory;}
+    GameData data=GameData.BUILTIN;
+    void gameData(GameData game){data=game;craftReader.season=game.season;}
     private final CraftReader craftReader=new CraftReader();
     final RoundTerms resources;
     private int[] pixels;
@@ -189,6 +191,16 @@ final class MaaReader implements AutoCloseable {
         if(f.id!=currentId)throw new IllegalStateException("entry frame changed");
         return navigation(f,false);
     }
+    EntryMap.View arrival(Round.Frame f,boolean sort)throws Exception{
+        if(f.id!=currentId)throw new IllegalStateException("entry frame changed");
+        if("Unknown".equals(f.page) || "Error".equals(f.page)){
+            EntryMap.View notice=EntryMap.observation(f,pixels,this::find);
+            if(notice!=null)return notice;
+            notice=EntryMap.resourceNotice(f,pixels,this::find,data);
+            if(notice!=null)return notice;
+        }
+        return navigation(f,sort);
+    }
     private EntryMap.View navigation(Round.Frame f,boolean sort)throws Exception{
         if(active!=null){
             if(networkX>=0)return new EntryMap.View(f,f.page,networkX,networkY);
@@ -200,6 +212,8 @@ final class MaaReader implements AutoCloseable {
         return EntryMap.read(f,this::visual,sort);
     }
     private EntryMap.Hit visual(String key,String changes)throws Exception{
+        if(!data.navigation.isEmpty() && ("NavFront".equals(key) || "NavModeTitle".equals(key)))
+            changes=EntryMap.adjust(changes,pixels.length/720,data);
         if(active!=null && key.equals("NavOverlay") && active.hud.close.found()){
             ImageSearch.Hit c=active.hud.close;
             return new EntryMap.Hit("NavClose",c.x-15,c.y-14);
@@ -216,7 +230,7 @@ final class MaaReader implements AutoCloseable {
     EntryMap.View warehouse(Round.Frame frame,WarehouseRoute route)throws Exception{
         if(!route.sorting())return warehouse(frame);
         if(frame.id!=currentId)throw new IllegalStateException("warehouse frame changed");
-        EntryMap.View page=navigation(frame,true);
+        EntryMap.View page=arrival(frame,true);
         if(page.is("Warehouse") || page.is("SortPanel"))return route.sort.locate(page,this::find);
         return WarehouseRoute.locate(page,this::find);
     }

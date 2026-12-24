@@ -12,6 +12,7 @@ final class PaymentCheck {
     private int x,y,length;
     private boolean attempted,submitted,acknowledged,resolved;
     String error="";
+    boolean retryable;
     PaymentCheck(Editor editor){this.editor=editor;}
     boolean pending(){return attempted && !resolved;}
     // A verified return can resume the original checks. It is not proof of purchase.
@@ -23,6 +24,7 @@ final class PaymentCheck {
     int expected(){return length;}
     void clearReading(){prior=-1;}
     private Request fail(String message){error=message;return Request.STOP;}
+    private Request retryNextRound(String message){retryable=true;return fail(message);}
     private boolean same(CraftView v){
         return Math.abs(v.backX-x)<=5 && Math.abs(v.backY-y)<=5;
     }
@@ -42,7 +44,7 @@ final class PaymentCheck {
         prior=v.frame.captured;x=v.backX;y=v.backY;
         if(!stable)return Request.WAIT;
         if(!attempted && (editor==null || !editor.configured()))
-            return fail("请在更多选项中设置游戏二级密码");
+            return retryNextRound("请在更多选项中设置游戏二级密码");
         return attempted?Request.CONFIRM:Request.FOCUS;
     }
     boolean valid(CraftView v,long now,boolean confirm){
@@ -56,7 +58,7 @@ final class PaymentCheck {
         if(result==Pending.Send.NOT_SENT)return;
         if(confirm){submitted=true;acknowledged=result==Pending.Send.SENT;return;}
         if(attempted || result!=Pending.Send.SENT){
-            fail("未确认二级密码输入框，未尝试再次输入");return;
+            retryNextRound("未确认二级密码输入框，未尝试再次输入");return;
         }
         attempted=true;
         try{length=editor.fill();}
@@ -64,6 +66,6 @@ final class PaymentCheck {
             if(ex instanceof InterruptedException)Thread.currentThread().interrupt();
             length=0;
         }
-        if(length<=0)fail("未能确认二级密码输入，请手动核对，未重复操作");
+        if(length<=0)retryNextRound("未能确认二级密码输入，请手动核对，未重复操作");
     }
 }
