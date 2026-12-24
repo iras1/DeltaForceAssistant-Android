@@ -14,7 +14,11 @@ import org.json.JSONObject;
 final class MaaReader implements AutoCloseable {
     private static native String open(String bundle);
     private static native void bitmap(int[] argb, int width);
-    private static native String query(String entry, String overrides);
+    private static native long postQuery(String entry,String overrides);
+    private static native String finishQuery(long id);
+    private static String query(String entry,String overrides){
+        return finishQuery(postQuery(entry,overrides));
+    }
     private static native int dispatch(Object handler,int x,int y,int endY,int duration,int span);
     private static native void release();
     private LegacyVision vision;
@@ -161,9 +165,6 @@ final class MaaReader implements AutoCloseable {
     private void moveAll(JSONObject out,JSONArray nodes,int dx,int dy)throws Exception {
         for(int i=0;i<nodes.length();i++)locations.move(out,nodes.getString(i),dx,dy);
     }
-    private String[] locate(int w)throws Exception {
-        return query("Locate",locations.forWidth(w)).split("\n",4);
-    }
     private String[] inspect(int dx,int dy)throws Exception {
         JSONObject override=new JSONObject();
         moveAll(override,graph.getJSONObject("Inspect").getJSONArray("next"),dx,dy);
@@ -275,35 +276,54 @@ final class MaaReader implements AutoCloseable {
             networkY=confirm?active.confirm.y:495;
             return new Round.Frame(id,capture,confirm?"Confirm":"Exception","----",ms,w,0,0);
         }
-        String[] loc=locate(w);
-        String page=loc[0].startsWith("Wait") && !loc[0].equals("WaitFull")?"Wait":loc[0];
-        if(!page.equals("Confirm") && !page.equals("Exception") && !page.startsWith("Wait")){
-            // A transient network toast has no button. Keep dialog priority and use
-            // the same bitmap to catch faint reconnect text during the icon animation.
-            String toast=OverviewSync.text(this::find,w/2-104,192,208,34,w).replace(" ","");
-            if(toast.contains("网络异常") && toast.contains("错误码"))page="Wait";
-            else{
-                String center=OverviewSync.text(this::find,w/2-66,397,133,24,w).replace(" ","");
-                if(center.contains("正在重新连") || center.contains("重新连接"))page="Wait";
-            }
-        }
+        // Maa checks overlays on its native copy while legacy reads the same frame.
+        // Always join before any further query, input, frame replacement or release.
+        boolean legacy=cardsNeeded && active!=null;
+        boolean reward=false,overview=false;
+        Round.Frame pending=null;
+        char[] known=null;
+        String location;
         int dx=0,dy=0;
-        if(cardsNeeded && active!=null && ("Unknown".equals(page) || "Reward".equals(page) || "Overview".equals(page))){
-            if(active.reward())page="Reward";
-            else if(active.overview()){
-                page="Overview";dx=active.hud.grid();dy=active.hud.cardOffset();
-            }else if("Overview".equals(page)){
-                dx=Integer.parseInt(loc[1])-153;dy=Integer.parseInt(loc[2])-134;
+        long job=postQuery("Locate",locations.forWidth(w,legacy));
+        try{
+            if(legacy){
+                reward=active.reward();
+                overview=!reward && active.overview();
+                if(overview){
+                    dx=active.hud.grid();dy=active.hud.cardOffset();
+                    known=new char[4];
+                    for(int i=0;i<4;i++)known[i]=active.card(i,dx,dy,ms);
+                }else if(!reward){
+                    // HudFrame remembers the readings, never an action or a prior frame.
+                    pending=new Round.Frame(id,capture,"Unknown","----",ms,w,0,0);
+                    active.navigation(pending);
+                }
             }
-        }else if("Overview".equals(page)){
+        }catch(Exception|LinkageError failure){
+            // A failed speculative read cannot hide an alert or authorize input.
+            active=null;reward=overview=false;known=null;pending=null;
+            Arrays.fill(ms,-1);
+            reportLegacy(failure);
+        }finally{location=finishQuery(job);}
+        String[] loc=location.split("\n",4);
+        if(legacy && "Unknown".equals(loc[0]) && !reward && !overview)
+            loc=query("Locate",locations.fallback(w)).split("\n",4);
+        String page=loc[0].startsWith("Wait") && !loc[0].equals("WaitFull")?"Wait":loc[0];
+        if("Unknown".equals(page) && reward)page="Reward";
+        else if("Unknown".equals(page) && overview)page="Overview";
+        else if("Overview".equals(page)){
             dx=Integer.parseInt(loc[1])-153;dy=Integer.parseInt(loc[2])-134;
         }
-        if(!cardsNeeded || !page.equals("Overview"))return new Round.Frame(id,capture,page,"----",ms,w,0,0);
+        if(!cardsNeeded || !page.equals("Overview")){
+            if(pending!=null && "Unknown".equals(page))return pending;
+            if(known!=null)Arrays.fill(ms,-1);
+            return new Round.Frame(id,capture,page,"----",ms,w,0,0);
+        }
         StringBuilder cards=new StringBuilder();
         for(int i=0;i<4;i++){
             if(active!=null){
-                char known=active.card(i,dx,dy,ms);
-                if(known!='?'){cards.append(known);continue;}
+                char state=known!=null?known[i]:active.card(i,dx,dy,ms);
+                if(state!='?'){cards.append(state);continue;}
             }
             String[] result=inspect(dx+258*(i%2),dy+270*(i/2));
             char state;

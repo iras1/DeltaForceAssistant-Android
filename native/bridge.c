@@ -141,15 +141,19 @@ JNIEXPORT void JNICALL Java_local_delta_collector_MaaReader_bitmap(JNIEnv* env,j
     (*env)->ReleaseIntArrayElements(env,argb,p,JNI_ABORT);
     width=w;
 }
-JNIEXPORT jstring JNICALL Java_local_delta_collector_MaaReader_query(JNIEnv* env,jclass type,jstring entry,jstring param) {
+JNIEXPORT jlong JNICALL Java_local_delta_collector_MaaReader_postQuery(JNIEnv* env,jclass type,jstring entry,jstring param) {
     (void)type;
-    if (!tasker || !width) { fail(env,"no frame"); return NULL; }
+    if (!tasker || !width) { fail(env,"no frame"); return 0; }
     const char* e=(*env)->GetStringUTFChars(env,entry,NULL);
-    if (!e) return NULL;
+    if (!e) return 0;
     const char* p=(*env)->GetStringUTFChars(env,param,NULL);
     MaaTaskId id=p ? MaaTaskerPostTask(tasker,e,p) : MaaInvalidId;
     (*env)->ReleaseStringUTFChars(env,entry,e);
     if (p) (*env)->ReleaseStringUTFChars(env,param,p);
+    return id;
+}
+JNIEXPORT jstring JNICALL Java_local_delta_collector_MaaReader_finishQuery(JNIEnv* env,jclass type,jlong id) {
+    (void)type;
     if (!id || MaaTaskerWait(tasker,id)!=MaaStatus_Succeeded) { fail(env,"pipeline"); return NULL; }
     MaaNodeId ids[16];
     MaaSize n=16;

@@ -8,6 +8,9 @@ import org.json.JSONObject;
 final class LocateOverrides {
     private final JSONObject graph;
     private final RoundTerms terms;
+    // Only cache graph parameters. Never carry pixels, matches or coordinates into another frame.
+    private int cachedWidth=-1;
+    private String full,alerts,pages;
 
     LocateOverrides(JSONObject localGraph, RoundTerms round) {
         graph=localGraph;
@@ -21,13 +24,55 @@ final class LocateOverrides {
     }
 
     String forWidth(int width)throws Exception {
+        return forWidth(width,false);
+    }
+
+    // Reward may overlay an otherwise readable navigation target.
+    String fallback(int width)throws Exception{
+        forWidth(width,true);
+        return pages;
+    }
+
+    private static JSONObject notice(int x,int y,int w,int h,String pattern)throws Exception{
+        return new JSONObject().put("recognition","OCR").put("only_rec",true)
+                .put("pre_delay",0).put("post_delay",0).put("rate_limit",0).put("timeout",1000)
+                .put("roi",new JSONArray().put(x).put(y).put(w).put(h))
+                .put("expected",new JSONArray().put(pattern));
+    }
+
+    String forWidth(int width,boolean alertsOnly)throws Exception {
+        if(width!=cachedWidth){
+            cachedWidth=width;
+            full=alerts=pages=null;
+        }
+        if(alertsOnly && alerts!=null)return alerts;
+        if(!alertsOnly && full!=null)return full;
         JSONObject override=new JSONObject();
+        // The two extra, narrow reconnect crops used to be separate CraftRead tasks.
+        // Keep WaitFull above them and the transient network warning above Full/Error.
+        override.put("WaitToast",notice(width/2-104,192,208,34,
+                "网 *络 *异 *常.*错 *误 *码|错 *误 *码.*网 *络 *异 *常"));
+        override.put("WaitCenter",notice(width/2-66,397,133,24,"正 *在 *重 *新 *连|重 *新 *连 *接"));
+        JSONArray order=graph.getJSONObject("Locate").getJSONArray("next"),next=new JSONArray();
+        for(int i=0;i<order.length();i++){
+            String node=order.getString(i);
+            if("Full".equals(node))next.put("WaitToast").put("WaitCenter");
+            if(alertsOnly && ("Reward".equals(node) || "Overview".equals(node)))continue;
+            next.put(node);
+        }
+        override.put("Locate",new JSONObject().put("next",next));
         for(String n:new String[]{"NetworkError","Accept","Confirm","Triangle","Reconnecting","WaitIcon",
                 "WaitText","WaitOCR","Full","Error","Reward"})
             move(override,n,(width-1280)/2,0);
         move(override,"Overview",0,0);
         JSONArray header=override.getJSONObject("Overview").getJSONArray("roi");
         header.put(2,Math.max(header.getInt(2),(width-1280)/2+220));
+        if(alertsOnly){
+            JSONArray normal=new JSONArray().put("Reward").put("Overview").put("Unknown");
+            pages=new JSONObject().put("Reward",override.remove("Reward"))
+                    .put("Overview",override.remove("Overview"))
+                    .put("Locate",new JSONObject().put("next",normal)).toString();
+        }
         // Wide OCR also reads the reference price behind a short notice on AN94.
         // Try the original crop first. Both crops resolve to Full, including in WaitFull.
         JSONObject small=override.getJSONObject("Full");
@@ -49,6 +94,9 @@ final class LocateOverrides {
                 escaped.append("\\u").append(Integer.toHexString(c));
             }else if(escaped!=null)escaped.append(c);
         }
-        return escaped==null?json:escaped.toString();
+        String result=escaped==null?json:escaped.toString();
+        if(alertsOnly)alerts=result;
+        else full=result;
+        return result;
     }
 }

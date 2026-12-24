@@ -89,4 +89,4 @@ tests/reference 中的旧实现和图片只供历史对照。tests/collector.ps1
 
 修改日期为 2026-12-21。保留 [MaaFwApp 许可](../licenses/MaaFwApp-AGPL-3.0.txt)、[改动与来源](../licenses/Maa-Runtime-NOTICE.txt) 以及 [第三方声明](../assets/THIRD-PARTY.md)。对应源码与构建脚本随正式版提供。未引入 MaaEnd 业务脚本、全局系统限制修改或上游品牌。
 
-Android ARM64 包内的 ONNX Runtime 版本为 1.29.0。参见[该版本的第三方声明](../licenses/ONNXRuntime-1.29.0-ThirdPartyNotices.txt) 和 [Microsoft 上游原文](https://github.com/microsoft/onnxruntime/blob/v1.29.0/ThirdPartyNotices.txt)。MaaFramework 6.0.0 的[源码](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0)与[编译依赖](BUILD.md)可供复核。
+Android ARM64 包内的 ONNX Runtime 版本为 1.29.0。参见[该版本的第三方声明](ONNXRuntime-1.29.0-ThirdPartyNotices.txt) 和 [Microsoft 上游原文](https://github.com/microsoft/onnxruntime/blob/v1.29.0/ThirdPartyNotices.txt)。MaaFramework 6.0.0 的[源码](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0)与[编译依赖](BUILD.md)可供复核。

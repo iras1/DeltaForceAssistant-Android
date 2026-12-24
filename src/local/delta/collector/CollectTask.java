@@ -70,19 +70,12 @@ final class CollectTask implements MaaCycle.Port,CraftPass.Host {
         return new MaaCycle.Screen(frame,stamp[0],stamp[1]);
     }
     public String input(int x,int y,int endY,int duration)throws Exception{
-        return input(x,y,endY,duration,false);
-    }
-    public String doubleTap(int x,int y)throws Exception{
-        return input(x,y,y,0,true);
-    }
-    private String input(int x,int y,int endY,int duration,boolean twice)throws Exception{
         check();
         if(area==null || nativeMode!=host.nativeMode() || now()-stamp[1]>=4500)
             return "entry_frame_changed_no_input screen";
         int u=nativeMode?x:area.x(x),v=nativeMode?y:area.y(y);
         try{
-            if(twice)host.taskWarehouseDoubleTap(u,v);
-            else if(duration>0)host.taskRecipeScroll(u,v,u,nativeMode?endY:area.y(endY),duration);
+            if(duration>0)host.taskRecipeScroll(u,v,u,nativeMode?endY:area.y(endY),duration);
             else host.taskTap(u,v);
             return "";
         }catch(FrameChanged changed){

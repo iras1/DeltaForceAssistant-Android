@@ -13,6 +13,25 @@ public final class WarehouseRouteTest {
         EntryMap.View v=view(t,page,w);
         return new EntryMap.View(v.frame,v.page,v.x,v.y,text);
     }
+    static void openAndConfirm(int w){
+        WarehouseRoute r=new WarehouseRoute(0,true);
+        ok(r.step(1,marked(1,"Warehouse",w,"整理"),false)==TAP && r.sort.action==WarehouseSort.Action.OPEN);
+        ok(r.relocate(2,marked(2,"Warehouse",w,"整理")) && r.x==w-316 && r.y==664);
+        r.ack(3,SENT);
+        ok(r.step(150,marked(150,"Warehouse",w,"整理"),false)==WAIT);
+        ok(r.step(270,view(270,"Unknown",w),false)==WAIT);
+        ok(r.step(500,view(500,"SortPanel",w),false)==WAIT);
+        ok(r.step(650,marked(650,"SortPanel",w,"整理"),false)==TAP && r.sort.action==WarehouseSort.Action.CONFIRM);
+        ok(r.relocate(700,marked(700,"SortPanel",w,"整理")) && r.x==w-118 && r.y==664);
+        r.ack(710,SENT);
+        ok(r.step(850,marked(850,"SortPanel",w,"整理"),false)==WAIT);
+        ok(r.step(1000,view(1000,"Warehouse",w),false)==WAIT && "整理成功".equals(r.sort.result));
+        ok(!r.sorting() && r.inReadingWindow(1000));
+        ok(r.step(1200,marked(1200,"Warehouse",w,"整理"),true)==TAP && r.sort.action==null);
+        ok(r.relocate(1250,view(1250,"Warehouse",w)) && r.x==30);
+        r.ack(1300,SENT);
+        ok(r.step(1500,view(1500,"Lobby",w),true)==END && r.result.contains("已刷新"));
+    }
     static void sorting(int w)throws Exception{
         WarehouseRoute r=new WarehouseRoute(0,true);
         EntryMap.View sign=marked(1,"Warehouse",w,"整理");
@@ -42,6 +61,7 @@ public final class WarehouseRouteTest {
     }
     public static void main(String[] args)throws Exception{
         for(int w:new int[]{1280,1565,1920}){
+            openAndConfirm(w);
             sorting(w);
             for(boolean success:new boolean[]{true,false}){
                 WarehouseRoute r=new WarehouseRoute(0);

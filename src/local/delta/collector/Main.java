@@ -1585,10 +1585,6 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             return ok?size:0;
         }finally{java.util.Arrays.fill(data,(byte)0);}
     }
-    void taskWarehouseDoubleTap(int x,int y)throws Exception{
-        TaskRun run=workerTask.get();
-        taskGesture(x,y,x,y,0,run==null?null:run.roundService,false,true);
-    }
     void taskTap(int x,int y) throws Exception {
         TaskRun run=workerTask.get();
         taskGesture(x,y,x,y,0,run==null?null:run.roundService,false);
@@ -1598,9 +1594,6 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         taskGesture(x,y,endX,endY,duration,run==null?null:run.roundService,true);
     }
     private void taskGesture(int x,int y,int endX,int endY,int duration,IScreen original,boolean recipeScroll) throws Exception {
-        taskGesture(x,y,endX,endY,duration,original,recipeScroll,false);
-    }
-    private void taskGesture(int x,int y,int endX,int endY,int duration,IScreen original,boolean recipeScroll,boolean twice) throws Exception {
         TaskRun current=workerTask.get();
         if(current!=null)current.opening=null;
         IScreen remote=service;
@@ -1610,8 +1603,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
         Diagnostics.input(x,y,endX,endY,duration);
         requireRoundService(original,remote);
         String error;
-        if(twice)error=remote.warehouseDoubleTap(nativeMode(),nativeToken,x,y);
-        else if(!nativeMode())error=remote.gesture(x,y,endX,endY,duration);
+        if(!nativeMode())error=remote.gesture(x,y,endX,endY,duration);
         else if(recipeScroll && x==endX)error=remote.nativeRecipeScroll(nativeToken,x,y,endY,duration);
         else error=remote.nativeGesture(nativeToken,x,y,endX,endY,duration);
         requireRoundService(original,remote);

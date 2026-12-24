@@ -19,7 +19,6 @@ final class MaaCycle {
         void rest()throws Exception;
         Screen capture(boolean protect,long deadline)throws Exception;
         String input(int x,int y,int endY,int duration)throws Exception;
-        default String doubleTap(int x,int y)throws Exception{throw new UnsupportedOperationException();}
         void progress(String text);
         default void observed(OverviewSync cards)throws Exception{}
         default void checkpoint(OverviewSync cards,Round round)throws Exception{}
@@ -76,9 +75,6 @@ final class MaaCycle {
         return skipped(phase,screen==null?"no fresh frame":"target changed on recheck");
     }
     private Pending.Send deliver(String phase,int x,int y,int radius,int swipe)throws Exception{
-        return deliver(phase,x,y,radius,swipe,false);
-    }
-    private Pending.Send deliver(String phase,int x,int y,int radius,int swipe,boolean twice)throws Exception{
         port.check();
         if(screen==null || port.now()-at>=4500)return skipped(phase,"frame expired before location");
         // A Maa callback runs on its own thread. Only return coordinates from that thread.
@@ -98,7 +94,7 @@ final class MaaCycle {
         if(port.now()-at>=4500)return skipped(phase,"frame expired after location");
         Pending.Send sent;
         try{
-            String reply=twice?port.doubleTap(point[0],point[1]):port.input(point[0],point[1],point[2],point[3]);
+            String reply=port.input(point[0],point[1],point[2],point[3]);
             sent=InputResult.classify(reply);
             if(sent==Pending.Send.NOT_SENT && reply.startsWith("entry_frame_changed_no_input "))
                 return skipped(phase,"frame changed at input");
@@ -197,10 +193,10 @@ final class MaaCycle {
                 if(move==WarehouseRoute.Step.TAP){
                     EntryMap.View check=warehouse(route);
                     WarehouseSort.Action action=route.sorting()?route.sort.action:null;
-                    String phase=action==null?"查余额 · "+v.page:action==WarehouseSort.Action.DOUBLE?
-                        "整理 · 快速双击整理":action==WarehouseSort.Action.CONFIRM?"整理 · 确认整理":"整理 · 退出整理面板";
+                    String phase=action==null?"查余额 · "+v.page:action==WarehouseSort.Action.OPEN?
+                        "整理 · 打开整理面板":action==WarehouseSort.Action.CONFIRM?"整理 · 确认整理":"整理 · 退出整理面板";
                     Pending.Send ack=route.relocate(port.now(),check)?
-                        deliver(phase,route.x,route.y,route.radius,0,action==WarehouseSort.Action.DOUBLE):reconsider(phase);
+                        deliver(phase,route.x,route.y,route.radius,0):reconsider(phase);
                     route.ack(port.now(),ack);
                     if(action!=null && ack!=Pending.Send.NOT_SENT)continue;
                 }

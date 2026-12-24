@@ -1,9 +1,9 @@
 package local.delta.collector;
 
-/** One sort attempt per ordinary round. The double tap is a single gesture. */
+/** Open the panel once and confirm the game's existing selection. */
 final class WarehouseSort {
     static final String KEY="sortWarehouseAtLogin";
-    enum Action { DOUBLE, CONFIRM, BACK }
+    enum Action { OPEN, CONFIRM, BACK }
     Action action;
     private long first=-1,confirmed=-1;
     private boolean leaving;
@@ -39,7 +39,7 @@ final class WarehouseSort {
             else if(confirmed>=0 || "整理成功".equals(v.heading))result="整理成功";
             else if(first>=0){
                 if(now-first>=2000)result="整理结果未确认，不重复整理";
-            }else if("整理".equals(v.heading))action=Action.DOUBLE;
+            }else if("整理".equals(v.heading))action=Action.OPEN;
             else if(elapsed>=30000)result="整理失败，未找到仓库整理按钮";
         }else if(v.is("SortPanel")){
             if(leaving || first<0 || confirmed>=0 && now-confirmed>=2000 || elapsed>=30000)
@@ -52,7 +52,7 @@ final class WarehouseSort {
     }
     void ack(long now,Pending.Send sent){
         if(sent!=Pending.Send.NOT_SENT){
-            if(action==Action.DOUBLE)first=now;
+            if(action==Action.OPEN)first=now;
             else if(action==Action.CONFIRM)confirmed=now;
             else leaving=true;
         }
