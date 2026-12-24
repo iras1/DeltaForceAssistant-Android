@@ -3,8 +3,31 @@ package local.delta.collector;
 import android.graphics.Bitmap;
 import static local.delta.collector.StartCheck.Button;
 
-/** Shared Android/desktop extraction. The existing geometry supplies boxes; Maa recognizes them. */
+/** Shared Android/desktop extraction. Both readers share the same geometry. */
 final class CraftReader {
+    interface Directory { Iterable<String> names(int station)throws Exception; }
+    Directory directory;
+    HudFrame legacy;
+    EntryMap.Graph fallback;
+    void correct(CraftView view,ExactRecipe recipe,int station){
+        if(directory==null)return;
+        int candidate=-1;
+        for(int i=0;i<view.rows.size();i++){
+            CraftView.Row row=view.rows.get(i);
+            if(row.matches)return;
+            if(!recipe.possible(row.name))continue;
+            if(candidate>=0)return;
+            candidate=i;
+        }
+        if(candidate<0)return;
+        CraftView.Row row=view.rows.get(candidate);
+        try{
+            if(recipe.unique(row.name,directory.names(station)))
+                view.rows.set(candidate,new CraftView.Row(row.name,row.x,row.y,true));
+        }catch(Exception unavailable){
+            // An incomplete catalog cannot establish uniqueness. Keep exact matches only.
+        }
+    }
     private final RecipeView.Scratch scratch=new RecipeView.Scratch();
     private static String roi(String node,int x,int y,int w,int h){
         return "{\""+node+"\":{\"roi\":["+x+","+y+","+w+","+h+"]}}";
@@ -77,6 +100,8 @@ final class CraftReader {
             boolean failed=note.contains("验证失败") || note.contains("密码错误");
             boolean passed=note.contains("二级密码验证成功");
             PaymentDialog dialog=PaymentDialog.read(image,(key,x,y,w,h,d)->read(image,g,x,y,w,h));
+            if(!failed && !passed && dialog==null && fallback!=null)
+                dialog=PaymentDialog.read(image,(key,x,y,w,h,d)->read(image,fallback,x,y,w,h));
             if(failed || passed || dialog!=null){
                 EntryMap.View page=new EntryMap.View(entry.frame,failed || passed?"VerifyResult":"Verify",
                     dialog==null?-1:dialog.x,dialog==null?-1:dialog.y);
@@ -90,6 +115,8 @@ final class CraftReader {
         if(entry.is("Notice") || entry.is("Unknown") || entry.is("Sheet")){
             ImageSearch.Hit close=entry.hasTarget()?new ImageSearch.Hit(entry.x,entry.y,1000):ImageSearch.Hit.NONE;
             PriceChange.Offer changed=PriceChange.read(image,close,(key,x,y,w,h,d)->read(image,g,x,y,w,h));
+            if(changed==null && fallback!=null)
+                changed=PriceChange.read(image,close,(key,x,y,w,h,d)->read(image,fallback,x,y,w,h));
             if(changed!=null){
                 CraftView dialog=new CraftView(new EntryMap.View(entry.frame,"Requote",entry.x,entry.y));
                 dialog.target=target;
@@ -102,6 +129,9 @@ final class CraftReader {
         view.target=target;
         if(entry.is("Sheet")){
             readSheet(view,image,g);
+            if(fallback!=null && view.restriction.isEmpty() && view.quoteX>=0 &&
+                    !view.quote.equals("确认") && !view.quote.equals("确定") && RefillCheck.amount(view.quote)<0)
+                readSheet(view,image,fallback);
             return view;
         }
         if(view.station!=station || !entry.is("Station"))return view;
@@ -118,6 +148,65 @@ final class CraftReader {
                 if(count>=0 || view.title.isEmpty()){view.units=count;view.title=wide;}
             }
         }
+        // A second reader may fill a missing title, never override a confirmed selection.
+        if(title!=null && !view.selected() && fallback!=null){
+            RecipeView alt=new RecipeView(image,inset,(key,x,y,w,h,d)->read(image,fallback,x,y,w,h),scratch);
+            String label=alt.detail(title,false);
+            int units=recipe.title(label);
+            if(units<0){label=alt.detail(title,true);units=recipe.title(label);}
+            if(units>=0){view.units=units;view.title=label;}
+        }
+        if(legacy!=null){
+            HudFrame.Command cmd=legacy.command();
+            view.label=legacy.action();
+            view.time=legacy.timer();
+            switch(cmd){
+                case RUNNING:
+                    view.button=command(view.label,view.time)==Button.STOP?Button.STOP:Button.REMAINING;
+                    break;
+                case LOCKED:view.button=Button.LOCKED;break;
+                case RESTRICTED:view.button=Button.BLOCKED;break;
+                case START:case REFILL:
+                    if(legacy.right()>=0){
+                        int cx=image.getWidth()-165-legacy.right(),cy=662+legacy.actionOffset();
+                        // Keep the current green-button guard independent of text recognition.
+                        if(g.run("CraftReady",roi("CraftGreen",cx-67,cy-25,134,47)).is("CraftGreen")){
+                            view.button=cmd==HudFrame.Command.START?Button.START:Button.FILL;
+                            view.actionX=cx;view.actionY=cy;
+                        }
+                    }
+                    break;
+                default:break;
+            }
+        }
+        if(view.button==Button.UNKNOWN){
+            readMaaAction(view,image,fallback==null?g:fallback,inset,dy);
+        }
+        if(!inspectList || view.selected() || view.button==Button.STOP ||
+                view.button==Button.REMAINING)return view;
+        view.top=read(image,g,10+inset,124+dy,115,39).contains("已解锁");
+        readRows(view,recipe,station,layout);
+        if(fallback!=null){
+            for(CraftView.Row row:view.rows)if(row.matches)return view;
+            // A non-empty OCR string may still have missed the requested recipe.
+            CraftView alt=new CraftView(entry);
+            readRows(alt,recipe,station,new RecipeView(image,inset,(key,x,y,w,h,d)->read(image,fallback,x,y,w,h),scratch));
+            if(alt.matchingRow()!=null){
+                view.rows.clear();
+                view.rows.addAll(alt.rows);
+            }
+        }
+        return view;
+    }
+    private void readRows(CraftView view,ExactRecipe recipe,int station,RecipeView layout)throws Exception{
+        for(RecipeView.Box b:layout.rows()){
+            String name=layout.row(b);
+            if(!name.isEmpty() && !name.matches("已解锁|未解锁|[0-9]+"))
+                view.rows.add(new CraftView.Row(name,b.x(),b.y(),recipe.row(name)));
+        }
+        correct(view,recipe,station);
+    }
+    private static void readMaaAction(CraftView view,Bitmap image,EntryMap.Graph g,int inset,int dy)throws Exception{
         int[] vertical={0};
         int edge=HudGeometry.action(image,vertical);
         int x=image.getWidth()-165-(edge<0?inset:edge);
@@ -143,14 +232,5 @@ final class CraftReader {
                 view.actionX=x;view.actionY=y;
             }else view.button=Button.UNKNOWN;
         }
-        if(!inspectList || view.selected() || view.button==Button.STOP ||
-                view.button==Button.REMAINING)return view;
-        view.top=read(image,g,10+inset,124+dy,115,39).contains("已解锁");
-        for(RecipeView.Box b:layout.rows()){
-            String name=layout.row(b);
-            if(!name.isEmpty() && !name.matches("已解锁|未解锁|[0-9]+"))
-                view.rows.add(new CraftView.Row(name,b.x(),b.y(),recipe.row(name)));
-        }
-        return view;
     }
 }

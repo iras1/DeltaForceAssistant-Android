@@ -31,6 +31,26 @@ final class EntryMap {
     }
     private static View noTap(Round.Frame f,String page){return new View(f,page,-1,-1);}
     static boolean recovery(String page){return "Upgrade".equals(page) || "FishPrompt".equals(page);}
+    // A full-screen best match is only a crop proposal, never permission to tap.
+    // Overrides belong to this query only. Keep the normal template path intact.
+    private static Hit proposal(Graph g,String key,int width)throws Exception{
+        return g.run("NavModeTitle","{\"NavModeTitle\":{\"next\":[\""+key+"\",\"Unknown\"]},"+
+                roi(key,0,0,width,720,",\"threshold\":0.0")+"}");
+    }
+    private static boolean reads(Graph g,Hit hit,int width,int w,int h,String word)throws Exception{
+        int x=Math.max(0,Math.min(width-w,hit.x-12));
+        int y=Math.max(0,Math.min(720-h,hit.y-10));
+        String text=g.run("CraftRead","{"+roi("CraftText",x,y,w,h)+"}").text.replace(" ","");
+        return text.contains(word);
+    }
+    private static View modeFallback(Round.Frame f,Graph g,Hit button)throws Exception{
+        View miss=noTap(f,button==null?"Unknown":"OtherMode");
+        Hit play=button==null?proposal(g,"NavPlay",f.width):button;
+        if(!play.is("NavPlay") || !reads(g,play,f.width,206,68,"前往游玩"))return miss;
+        Hit title=proposal(g,"NavWar",f.width);
+        if(!title.is("NavWar") || !reads(g,title,f.width,352,106,"烽火地带"))return miss;
+        return new View(f,"Play",play.x+84,play.y+23);
+    }
     static Hit close(int w,Graph g)throws Exception{
         int x=w/2+160;
         return g.run("NavOverlay","{"+roi("NavClose",x,5,w-x-5,209)+","+
@@ -85,8 +105,9 @@ final class EntryMap {
                 Hit card=g.run("NavOtherCard","{"+roi("NavWarCard",x,638,156,42)+"}");
                 if(card.is("NavWarCard"))return new View(f,"Select",x+78,659);
             }
-            return noTap(f,"OtherMode");
+            return modeFallback(f,g,item);
         }
+        if(item.is("Unknown") && "Unknown".equals(f.page))return modeFallback(f,g,null);
         if(item.is("NavService"))return new View(f,"Lobby",item.x+33,item.y+14);
         if(item.is("NavUpgrade")){
             // The same title remains visible on the overview. Look for the selected

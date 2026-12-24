@@ -170,7 +170,7 @@ final class Round {
         x = u; y = v;offsetX=0;
         return proposal = action;
     }
-    // The Android host checks a second, newly captured image immediately before dispatch.
+    // Only transitions requiring revalidation call relocate. Claims and reward closes use propose coordinates.
     // An observation that changed the target is returned to step(), never discarded.
     boolean relocate(long now, Frame check) {
         if (!issued || check==null || check.id<=lastId || check.captured<=lastCapture || check.captured>now)

@@ -30,6 +30,32 @@ final class ExactRecipe {
     boolean row(String raw){
         return !expected.isEmpty() && expected.equals(key(label(raw)));
     }
+    // Only direct OCR substitutions. In particular O and 8 never match each other.
+    private static boolean similar(String a,String b){
+        if(a.length()!=b.length())return false;
+        for(int i=0;i<a.length();i++){
+            char x=a.charAt(i),y=b.charAt(i);
+            if(x==y)continue;
+            if(x=='0' && (y=='o' || y=='8'))continue;
+            if(y=='0' && (x=='o' || x=='8'))continue;
+            return false;
+        }
+        return true;
+    }
+    boolean possible(String raw){
+        return !expected.isEmpty() && similar(expected,key(label(raw)));
+    }
+    boolean unique(String raw,Iterable<String> catalog){
+        String seen=key(label(raw));
+        if(expected.isEmpty() || !similar(expected,seen))return false;
+        boolean found=false;
+        for(String item:catalog){
+            String candidate=key(item);
+            if(expected.equals(candidate))found=true;
+            else if(similar(candidate,seen))return false;
+        }
+        return found;
+    }
     // Parse only the suffix of a complete title. ASCII X may be a model designation.
     int title(String raw){
         String line=label(raw);

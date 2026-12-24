@@ -48,6 +48,8 @@ final class CollectTask implements MaaCycle.Port,CraftPass.Host {
     }
     public void rest()throws InterruptedException{Thread.sleep(160);}
     public void progress(String message){
+        // A skipped decision is traced at the source. Actual dispatch failures use action().
+        if(message.endsWith(" NOT_SENT") || message.endsWith(" · 未发送"))return;
         step=MaaReport.log(message);trace.update(context());host.progress(step);
     }
     private void release(){
@@ -87,11 +89,14 @@ final class CollectTask implements MaaCycle.Port,CraftPass.Host {
             return "entry_frame_changed_no_input "+changed.getMessage();
         }
     }
+    public void skipped(String phase,long frame,String reason){
+        if(Diagnostics.enabled())Diagnostics.event("maa.skip frame="+frame+" "+phase+" "+reason);
+    }
     public void action(String phase,long id,int x,int y,Pending.Send sent){
         int separator=phase.indexOf(" · ");
         String key=separator<0?phase:phase.substring(separator+3);
         String label=phase.startsWith("进入 · ") || phase.startsWith("查余额 · ")?EntryFlow.label(key):MaaReport.action(key);
-        lastAction=label+" · "+(sent==Pending.Send.SENT?"已发送":sent==Pending.Send.NOT_SENT?"未发送":"结果待核对");
+        lastAction=label+" · "+(sent==Pending.Send.SENT?"已发送":sent==Pending.Send.NOT_SENT?"未取得操作位置，未发送":"结果待核对");
         trace.update(context());
         if(Diagnostics.enabled())Diagnostics.event("maa.action frame="+id+" "+lastAction);
         if(sent!=Pending.Send.SENT || phase.startsWith("整理 · "))host.progress(lastAction);

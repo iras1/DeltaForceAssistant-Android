@@ -33,7 +33,7 @@
   },
   {
     "name": "THIRD-PARTY.md",
-    "sha256": "960ca49393f134104b7421ca7d5de3bf84be49b0ff9ac2ab4d7f82a8c4ea47eb"
+    "sha256": "f7f183c9ee8154874b36c29c56424c788218069f8e593671a9b943f509426e60"
   },
   {
     "name": "MaaCommonAssets-LICENSE.txt",
@@ -142,5 +142,17 @@
   {
     "name": "maa.index",
     "sha256": "6e6169d65a6b9a6faae6cac63bda4cc21169b0c32b4194d230a4bce0b97cb095"
+  },
+  {
+    "name": "disconnect_prompt.png",
+    "sha256": "6a016c2d39411f961c2767717ae6d3ee4c99bb204f159538293d2b222c53aef2"
+  },
+  {
+    "name": "event_close.png",
+    "sha256": "f94cd7017fdc72d9df67a9241a25f19bc35bfe6cadd12a3c593356c5256c2a9e"
+  },
+  {
+    "name": "reconnect_button.png",
+    "sha256": "9c6966095e82bd9ffb915b8ddebb3b28ee684f6c951d7a5d2ce6a3e58997d9f3"
   }
 ]

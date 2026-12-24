@@ -58,6 +58,8 @@ final class MaaInstall {
     }
     static synchronized MaaReader open(Context app,RoundTerms round)throws Exception{
         File nativeDir=new File(app.getApplicationInfo().nativeLibraryDir);
-        return new MaaReader(unpack(app),round,new File(nativeDir,"libstation.so"));
+        MaaReader reader=new MaaReader(unpack(app),round,new File(nativeDir,"libstation.so"));
+        reader.useLegacy(app);
+        return reader;
     }
 }

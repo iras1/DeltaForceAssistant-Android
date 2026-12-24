@@ -28,7 +28,41 @@ public final class EntryTest {
         check(e.x==w/2+17 && e.radius==radius);
         e.ack(t+3,result);
     }
-    public static void main(String[] args){
+    private static void modeChecks(int width)throws Exception{
+        Round.Frame frame=view("Unknown",1,width,0).frame;
+        EntryMap.Hit miss=new EntryMap.Hit("Unknown",0,0);
+        for(String scenario:new String[]{"template","select","ocr","hidden","other","moved","login","partial"}){
+            EntryMap.View result=EntryMap.read(frame,(key,params)->{
+                if(key.equals("NavFront")){
+                    if(scenario.equals("login"))return new EntryMap.Hit("NavLogin",0,0);
+                    if(scenario.equals("template") || scenario.equals("partial") || scenario.equals("select"))
+                        return new EntryMap.Hit("NavPlay",scenario.equals("select")?450:150,624);
+                }
+                if(key.equals("NavModeTitle") && scenario.equals("template"))return new EntryMap.Hit("NavWar",0,0);
+                if(key.equals("NavOtherCard") && scenario.equals("select"))return new EntryMap.Hit("NavWarCard",0,0);
+                if(key.equals("NavModeTitle") && params.contains("threshold")){
+                    check(params.contains("[0,0,"+width+",720]"));
+                    if(params.contains("NavPlay"))
+                        return scenario.equals("moved")?new EntryMap.Hit("NavPlay",900,310):new EntryMap.Hit("NavPlay",148,626);
+                    return new EntryMap.Hit("NavWar",140,130);
+                }
+                if(!key.equals("CraftRead"))return miss;
+                if(scenario.equals("template") || scenario.equals("select") || scenario.equals("login"))
+                    throw new AssertionError("OCR displaced a known page");
+                String text=params.contains(",352,106]")?(scenario.equals("other")?"全面战场":"烽火地带"):
+                    (scenario.equals("hidden")?"前往":"前往游玩");
+                return new EntryMap.Hit("CraftText",0,0,text);
+            });
+            if(scenario.equals("template") || scenario.equals("partial"))check(result.is("Play") && result.x==234);
+            else if(scenario.equals("select"))check(result.is("Select"));
+            else if(scenario.equals("login"))check(result.is("Login"));
+            else if(scenario.equals("moved"))check(result.is("Play") && result.x==984 && result.y==333);
+            else if(scenario.equals("ocr"))check(result.is("Play") && result.x==232);
+            else check(!result.hasTarget());
+        }
+    }
+    public static void main(String[] args)throws Exception{
+        for(int width:new int[]{1280,1565,1920})modeChecks(width);
         for(Round.Mode mode:Round.Mode.values())for(int width:new int[]{1280,1565,1920}){
             boolean auto=mode==Round.Mode.AUTO;
             EntryFlow e=fresh(mode);

@@ -11,7 +11,10 @@ param(
     [Parameter(Mandatory)][string]$MaaArchive,
     [ValidateSet('Local','Beta','App')][string]$Variant='Local',
     [string]$OutputDirectory,
-    [switch]$Offline
+    [switch]$Offline,
+    [ValidateSet('Original','Slim')]
+    [string]$NativeSize='Slim',
+    [string]$LlvmStripPath
 )
 $ErrorActionPreference='Stop'
 $Jdk=(Resolve-Path -LiteralPath $Jdk).Path
@@ -59,6 +62,8 @@ $abi='arm64-v8a'
 . "$PSScriptRoot/tools/MaaNative.ps1"
 New-Item -Type Directory "$out/lib/$abi" -Force | Out-Null
 $native=@(Expand-MaaRuntime $MaaArchive $out $abi)
+# Compile with the versioned C API. The only runtime comes from MaaFramework.
+Expand-Component "$Cache/ort.aar" 'headers/onnxruntime_c_api.h' "$out/include/onnxruntime_c_api.h"
 if (!$Ndk) { throw 'Set ANDROID_NDK_HOME to the Android NDK r27d directory' }
 $clang = Join-Path $Ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe'
 Run $clang @('--target=aarch64-linux-android30','-std=c11','-Oz','-fPIE','-pie','-Wall','-Wextra','-Werror',
@@ -73,13 +78,17 @@ if(([xml]$manifest).manifest.package -cne 'local.delta.collector'){throw 'Unexpe
 $application='local.delta.collector'
 if($Variant -eq 'Local'){
     $application='local.delta.maatest'
-    $manifest=$manifest.Replace('local.delta.collector',$application).Replace('android:versionCode="25"','android:versionCode="31"')
+    $manifest=$manifest.Replace('local.delta.collector',$application).Replace('android:versionCode="26"','android:versionCode="31"')
 }elseif($Variant -eq 'Beta'){
     $application='local.delta.integrationtest021'
     $manifest=$manifest.Replace('local.delta.collector',$application).Replace('android:label="特勤处助手','android:label="特勤处助手Beta')
 }
 New-MaaBridge $clang $out $abi $application
 $native += 'libstation.so'
+if($NativeSize -eq 'Slim'){
+    if(!$LlvmStripPath){ $LlvmStripPath=Join-Path (Split-Path $clang) 'llvm-strip.exe' }
+    & "$PSScriptRoot/tools/Strip-MaaNative.ps1" -Stage $out -Abi $abi -StripPath $LlvmStripPath
+}
 $client=Join-Path $src $application.Replace('.','/')
 [void][IO.Directory]::CreateDirectory($client)
 $utf8=[Text.UTF8Encoding]::new($false,$true)
@@ -130,7 +139,7 @@ Push-Location $out
 try { Run "$BuildTools/aapt.exe" (@('add','base.apk','classes.dex') + @($native | ForEach-Object { "lib/$abi/$_" })) } finally { Pop-Location }
 Run "$BuildTools/zipalign.exe" @('-f','-P','16','4',"$out/base.apk","$out/aligned.apk")
 
-Run "$BuildTools/zipalign.exe" @('-c','4',"$out/aligned.apk")
+Run "$BuildTools/zipalign.exe" @('-c','-P','16','4',"$out/aligned.apk")
 $bundle=[IO.Compression.ZipFile]::OpenRead("$out/aligned.apk")
 try {
     foreach($f in (Get-ChildItem "$out/assets","$out/lib/$abi" -File)){

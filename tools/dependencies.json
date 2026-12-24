@@ -28,5 +28,10 @@
     "name": "libsu-service.aar",
     "url": "https://jitpack.io/com/github/topjohnwu/libsu/service/6.0.0/service-6.0.0.aar",
     "sha256": "528bbcc3f057e8b5ea6f69a2deea1e0ff536880602e99e98763d7b74cf1d0659"
+  },
+  {
+    "name": "ort.aar",
+    "url": "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.20.0/onnxruntime-android-1.20.0.aar",
+    "sha256": "07a8f71ef890afed8c6087a56220e6d558a492804276ee2dd7cb7f6262242027"
   }
 ]

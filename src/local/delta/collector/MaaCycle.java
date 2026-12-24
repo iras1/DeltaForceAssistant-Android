@@ -4,7 +4,7 @@ import android.graphics.Bitmap;
 
 /**
  * One foreground task or isolated device replay. The caller owns the profile, screenshots,
- * lifecycle and persistence. Maa can only choose a point on a freshly re-identified target.
+ * lifecycle and persistence. Maa can only choose a point on the current frame.
  */
 final class MaaCycle {
     static final class Screen {
@@ -24,6 +24,7 @@ final class MaaCycle {
         default void observed(OverviewSync cards)throws Exception{}
         default void checkpoint(OverviewSync cards,Round round)throws Exception{}
         default void balance(String value,long captured)throws Exception{}
+        default void skipped(String phase,long frame,String reason){}
         default void action(String phase,long id,int x,int y,Pending.Send result){}
     }
     private final Port port;
@@ -65,17 +66,21 @@ final class MaaCycle {
     private Round.Frame read(boolean during)throws Exception{
         return during?engine.readDuringRound(screen.image,last,at):engine.read(screen.image,last,at);
     }
-    private Pending.Send reconsider(){
+    private Pending.Send skipped(String phase,String reason){
+        port.skipped(phase,last,reason);
+        return Pending.Send.NOT_SENT;
+    }
+    private Pending.Send reconsider(String phase){
         // A recheck can itself be the first useful result, e.g. reward or verification.
         carried=screen!=null;
-        return Pending.Send.NOT_SENT;
+        return skipped(phase,screen==null?"no fresh frame":"target changed on recheck");
     }
     private Pending.Send deliver(String phase,int x,int y,int radius,int swipe)throws Exception{
         return deliver(phase,x,y,radius,swipe,false);
     }
     private Pending.Send deliver(String phase,int x,int y,int radius,int swipe,boolean twice)throws Exception{
         port.check();
-        if(screen==null || port.now()-at>=4500)return Pending.Send.NOT_SENT;
+        if(screen==null || port.now()-at>=4500)return skipped(phase,"frame expired before location");
         // A Maa callback runs on its own thread. Only return coordinates from that thread.
         // Send on the owning task thread to preserve its cancellation, profile and service lease.
         int[] point={-1,-1,-1,0};
@@ -85,14 +90,18 @@ final class MaaCycle {
                 point[0]=u;point[1]=v;point[2]=endY;point[3]=ms;return "";
             });
         if(!"".equals(selected) || point[0]<0 || point[1]<0){
+            if("entry_frame_changed_no_input changed Maa frame".equals(selected) ||
+               "entry_frame_changed_no_input changed recipe frame".equals(selected))return skipped(phase,"Maa frame changed");
             port.action(phase,last,x,y,Pending.Send.NOT_SENT);return Pending.Send.NOT_SENT;
         }
         port.check();
-        if(port.now()-at>=4500)return Pending.Send.NOT_SENT;
+        if(port.now()-at>=4500)return skipped(phase,"frame expired after location");
         Pending.Send sent;
         try{
             String reply=twice?port.doubleTap(point[0],point[1]):port.input(point[0],point[1],point[2],point[3]);
             sent=InputResult.classify(reply);
+            if(sent==Pending.Send.NOT_SENT && reply.startsWith("entry_frame_changed_no_input "))
+                return skipped(phase,"frame changed at input");
         }catch(InterruptedException | java.util.concurrent.CancellationException cancel){
             throw cancel;
         }catch(Exception lost){
@@ -115,9 +124,14 @@ final class MaaCycle {
             while(log<nav.log.size())stage(nav.log.get(log++));
             if(move==EntryFlow.Move.READY)return true;
             if(move==EntryFlow.Move.TAP){
-                EntryMap.View check=entry(0);
-                Pending.Send result=nav.relocate(port.now(),check)?
-                    deliver("进入 · "+v.page,nav.x,nav.y,nav.radius,0):reconsider();
+                String phase="进入 · "+v.page;
+                boolean network=v.is("Confirm") || v.is("Exception");
+                boolean ready=true;
+                if(network){
+                    EntryMap.View check=entry(0);
+                    ready=nav.relocate(port.now(),check);
+                }
+                Pending.Send result=ready?deliver(phase,nav.x,nav.y,nav.radius,0):reconsider(phase);
                 nav.ack(port.now(),result);
             }
             if(nav.end.isEmpty())waitMore();
@@ -186,7 +200,7 @@ final class MaaCycle {
                     String phase=action==null?"查余额 · "+v.page:action==WarehouseSort.Action.DOUBLE?
                         "整理 · 快速双击整理":action==WarehouseSort.Action.CONFIRM?"整理 · 确认整理":"整理 · 退出整理面板";
                     Pending.Send ack=route.relocate(port.now(),check)?
-                        deliver(phase,route.x,route.y,route.radius,0,action==WarehouseSort.Action.DOUBLE):reconsider();
+                        deliver(phase,route.x,route.y,route.radius,0,action==WarehouseSort.Action.DOUBLE):reconsider(phase);
                     route.ack(port.now(),ack);
                     if(action!=null && ack!=Pending.Send.NOT_SENT)continue;
                 }
@@ -228,10 +242,15 @@ final class MaaCycle {
         CraftView v=detail(flow);
         CraftFlow.Move move=pass.step(port.now(),v);
         if(!pass.active() || move==CraftFlow.Move.WAIT)return;
-        CraftView check=detail(flow);
+        boolean ready;
+        if(flow.usesDecisionFrame())ready=flow.useDecision(v);
+        else{
+            CraftView check=detail(flow);
+            ready=pass.relocate(port.now(),check);
+        }
         int swipe=move==CraftFlow.Move.TO_TOP?-1:move==CraftFlow.Move.NEXT_PAGE?1:0;
-        Pending.Send result=pass.relocate(port.now(),check)?
-            deliver("制造 · "+move,flow.x,flow.y,flow.radius,swipe):reconsider();
+        String phase="制造 · "+move;
+        Pending.Send result=ready?deliver(phase,flow.x,flow.y,flow.radius,swipe):reconsider(phase);
         pass.ack(port.now(),result);
         if(result!=Pending.Send.NOT_SENT && move==CraftFlow.Move.SUBMIT)funds.invalidate();
     }
@@ -257,9 +276,13 @@ final class MaaCycle {
                     port.checkpoint(cards,round);
                     if(pass.take(port.now()))stage(Summary.NAMES[round.station]+" · 核对制造计划");
                 }else if(action!=Round.Action.WAIT && action!=Round.Action.DONE){
-                    Round.Frame check=acquire(false,0)?read(true):null;
-                    Pending.Send result=round.relocate(port.now(),check)?
-                        deliver("领取 · "+action,round.x,round.y,round.radius,0):reconsider();
+                    boolean ready=action==Round.Action.CLAIM || action==Round.Action.CLOSE;
+                    if(!ready){
+                        Round.Frame check=acquire(false,0)?read(true):null;
+                        ready=round.relocate(port.now(),check);
+                    }
+                    String phase="领取 · "+action;
+                    Pending.Send result=ready?deliver(phase,round.x,round.y,round.radius,0):reconsider(phase);
                     round.ack(port.now(),result);
                 }
             }

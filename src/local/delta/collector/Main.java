@@ -1621,7 +1621,8 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             if(Diagnostics.enabled())Diagnostics.event("native.input recipeScroll="+recipeScroll+" "+error);
             throw new CollectTask.FrameChanged();
         }
-        if(!error.isEmpty())throw new IOException(error);
+        if(!error.isEmpty())throw new IOException("SecurityException: INJECT_EVENTS permission denied".equals(error)
+                ?"系统拒绝触控，请检查输入权限 · "+error:error);
     }
     private void requireRoundService(IScreen original,IScreen remote)throws Exception{
         checkTaskCancellation();
@@ -1665,6 +1666,11 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                 checkTaskCancellation();
                 try(MaaReader reader=MaaInstall.open(this,RoundTerms.builtIn())){
                     checkTaskCancellation();
+                    reader.recipeDirectory(station->{
+                        java.util.Set<String> names=new java.util.HashSet<>(RecipeAccess.bundled(getAssets()).get(station));
+                        names.addAll(ManualRecipes.names(getSharedPreferences(ManualRecipes.FILE,0),station));
+                        return names;
+                    });
                     progress("MaaFramework "+reader.version+" 已就绪");
                     CollectTask collector=new CollectTask(this,reader,run.trace,balance,runMode);
                     result=collector.run(inspectOnly,run.flowTest);

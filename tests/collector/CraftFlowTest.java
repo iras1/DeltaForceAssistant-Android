@@ -77,6 +77,31 @@ public final class CraftFlowTest {
         expect(quote(t+499,label),WAIT);
         send(quote(t+500,label),quote(t+550,label),SUBMIT);
     }
+    void singleFrame(){
+        r=new Round(Round.Mode.ONCE,1<<station,null,1<<station);
+        ok(r.step(0,page(0,"I").frame)==Round.Action.WAIT);
+        f=new CraftFlow(r.idleStation(),new CraftPass.Plan(new String[]{a},100),0);
+        CraftView overview=page(50,"I");
+        expect(overview,OPEN);ok(f.useDecision(overview));f.ack(51,SENT);
+        CraftView top=list(100,false,"丙");
+        expect(top,TO_TOP);ok(f.useDecision(top));f.ack(101,SENT);
+        expect(list(250,true,"丁"),WAIT);
+        CraftView down=list(960,true,"丁");
+        expect(down,NEXT_PAGE);ok(f.useDecision(down));f.ack(961,SENT);
+        expect(list(1000,false,a),WAIT);
+        CraftView row=list(1500,false,"乙",a);
+        expect(row,SELECT);ok(f.useDecision(row) && f.y==260);f.ack(1501,SENT);
+        CraftView open=recipe(1600,Button.FILL);
+        expect(open,FILL);ok(f.useDecision(open));f.ack(1601,SENT);
+        expect(quote(1720,"50"),WAIT);
+        CraftView buy=quote(2220,"50");
+        expect(buy,SUBMIT);ok(!f.usesDecisionFrame() && !f.useDecision(buy));
+        ok(!f.relocate(2230,quote(2230,"200")));f.ack(2231,NOT_SENT);
+        init(0,a);
+        CraftView start=recipe(160,Button.START);
+        expect(start,START);ok(!f.usesDecisionFrame() && !f.useDecision(start));
+        ok(!f.relocate(200,recipe(200,Button.STOP)));f.ack(201,NOT_SENT);
+    }
     void normal(){
         init(0,a);
         expect(recipe(200,Button.START),START);
@@ -497,7 +522,7 @@ public final class CraftFlowTest {
     public static void main(String[] args){
         for(int width:new int[]{1280,1565,1920})for(int station=0;station<4;station++){
             CraftFlowTest test=new CraftFlowTest(width,station);
-            test.normal();test.choose();test.purchase();test.link();
+            test.singleFrame();test.normal();test.choose();test.purchase();test.link();
             test.verification();test.missedPaymentToast();test.discontinuities();test.warehouse();test.exclusions();
         }
         System.out.println("PASS "+checks+" station flow assertions across three widths and four stations");

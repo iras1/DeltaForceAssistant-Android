@@ -5,6 +5,7 @@ public final class UpdateChecks {
     static void test(boolean ok){if(!ok)throw new AssertionError(n);n++;}
     public static void main(String[] args)throws Exception{
         String tag="v0.19.15",name="TeqinchuAssistant-0.19.15-56-arm64-v8a.apk";
+        test(UpdatePolicy.code("TeqinchuAssistant-1.3.1-26-arm64-v8a.apk","v1.3.1")==26);
         test(UpdatePolicy.code("TeqinchuAssistant-1.3.0-25-arm64-v8a.apk","v1.3.0")==25);
         test(UpdatePolicy.code("TeqinchuAssistant-1.2.0-24-arm64-v8a.apk","v1.2.0")==24);
         test(UpdatePolicy.code("TeqinchuAssistant-1.0.1-2-arm64-v8a.apk","v1.0.1")==2);

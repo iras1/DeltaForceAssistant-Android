@@ -77,6 +77,17 @@ public final class NameChecks {
         expect(!direct.row("AB7    X") && direct.verify("AB7    X *4","AB7 *4")<0,"separated suffix");
         expect(new ExactRecipe("OLIGHT WARRIOR 3S战术手电").verify("OLIGHTWARRIOR3S战术手电","olight warrior 3s 战术手电")==0,"mixed script");
         expect(new ExactRecipe("未上市测试型号X").verify("未上市测试型号X*12","未上市测试型号X ×12")==12,"no catalog");
+        ExactRecipe rk=new ExactRecipe("RK-0前握把");
+        List<String> rkOnly=Arrays.asList("RK-0前握把","RK-1前握把");
+        expect(rk.unique("RK-O前握把",rkOnly),"O read for zero");
+        expect(rk.unique("RK-8前握把",rkOnly),"8 read for zero");
+        expect(new ExactRecipe("A8").unique("A0",Arrays.asList("A8")),"zero read for 8");
+        expect(new ExactRecipe("AO").unique("A0",Arrays.asList("AO")),"zero read for O");
+        expect(!new ExactRecipe("AO").unique("A8",Arrays.asList("AO")),"no transitive correction");
+        expect(!rk.unique("RK-O前握把",Arrays.asList("RK-0前握把","RK-O前握把")),"manual collision");
+        expect(!new ExactRecipe("AO").unique("A0",Arrays.asList("AO","A8")),"ambiguous zero");
+        expect(!rk.unique("RK-O前握把",Collections.emptyList()),"missing target");
+        expect(!rk.row("RK-O前握把") && rk.title("RK-8前握把 *2")<0,"strict detail");
         System.out.println("PASS "+n+" name checks, "+recipes+" recipes, "+overlap+" overlapping pairs");
     }
 }

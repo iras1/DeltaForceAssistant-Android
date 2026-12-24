@@ -22,7 +22,10 @@ function New-MaaBridge([string]$Compiler,[string]$Temp,[string]$Abi,[string]$App
     $bridge=[IO.File]::ReadAllText("$PSScriptRoot/../native/bridge.c")
     $bridge=$bridge.Replace('Java_local_delta_collector_MaaReader_',('Java_'+$Application.Replace('.','_')+'_MaaReader_'))
     [IO.File]::WriteAllText("$Temp/bridge.c",$bridge,[Text.UTF8Encoding]::new($false))
+    $ocr=[IO.File]::ReadAllText("$PSScriptRoot/../native/legacy_ocr.c")
+    $ocr=$ocr.Replace('Java_local_delta_collector_LegacyOcr_',('Java_'+$Application.Replace('.','_')+'_LegacyOcr_'))
+    [IO.File]::WriteAllText("$Temp/legacy_ocr.c",$ocr,[Text.UTF8Encoding]::new($false))
     Run $Compiler @('--target=aarch64-linux-android30','-std=c11','-O2','-Wall','-Wextra','-Werror','-fPIC','-shared',
        '-fstack-protector-strong','-D_FORTIFY_SOURCE=2','-Wl,-z,relro,-z,now,-z,max-page-size=16384',
-       '-Wl,--no-undefined','-Wl,--build-id=sha1','-s',"-I$Temp/include","-L$Temp/lib/$Abi","$Temp/bridge.c",'-lMaaFramework','-o',"$Temp/lib/$Abi/libstation.so")
+       '-Wl,--no-undefined','-Wl,--build-id=sha1','-s',"-I$Temp/include","-L$Temp/lib/$Abi","$Temp/bridge.c","$Temp/legacy_ocr.c",'-lMaaFramework','-ldl','-o',"$Temp/lib/$Abi/libstation.so")
 }

@@ -8,7 +8,7 @@
 - [Shizuku 管理器 v13.6.0](https://github.com/RikkaApps/Shizuku/releases/tag/v13.6.0)（RikkaApps）。shizuku.apk 为官方发布的原始独立安装包，未修改、未重签。代码许可见 Shizuku-Manager-LICENSE.txt，图标与分发例外见[上游说明](https://github.com/RikkaApps/Shizuku/tree/v13.6.0#license)。
 - [Shizuku API](https://github.com/RikkaApps/Shizuku-API) 13.1.5（RikkaW，MIT），api、provider、shared、aidl。见 Shizuku-LICENSE.txt。
 - [libsu](https://github.com/topjohnwu/libsu/tree/6.0.0) 6.0.0（topjohnwu，Apache-2.0），core、service 及 service 内的 main.jar。见 libsu-LICENSE.txt。
-- ONNX Runtime（Microsoft，MIT）原生库由 MaaFramework Android ARM64 发行包提供。随附 ONNXRuntime-LICENSE.txt 和历史 ONNXRuntime-ThirdPartyNotices.txt。
+- ONNX Runtime（Microsoft，MIT）原生库由 MaaFramework Android ARM64 发行包提供。旧版文字识别使用 onnxruntime-android 1.20.0 的 C API 头文件编译，与 Maa 共用一份原生库。随附 ONNXRuntime-LICENSE.txt 和历史 ONNXRuntime-ThirdPartyNotices.txt。
 - 行情来自 [moligod](https://moligod.com/crafting/)。recipe_icons.json 保存链接与品质信息，未内置远端物品图。游戏名称、界面片段、第三方图像及行情数据的权利归各权利人，软件许可不延伸到这些内容。
 - 应用图标为以《三角洲行动》麦晓雯形象及哈夫币元素为基础的二次创作，构图参考《明日方舟》维什戴尔表情图。应用图标与游戏界面识别模板均不在原创代码许可范围内。本项目与相关游戏官方及其他 MAA 项目没有合作或隶属关系。
 

@@ -17,8 +17,20 @@ final class MaaReader implements AutoCloseable {
     private static native String query(String entry, String overrides);
     private static native int dispatch(Object handler,int x,int y,int endY,int duration,int span);
     private static native void release();
+    private LegacyVision vision;
+    private LegacyVision active;
+    private int networkX=-1,networkY=-1;
+    void useLegacy(android.content.Context app){
+        try{vision=new LegacyVision(app);}
+        catch(Exception|LinkageError failure){reportLegacy(failure);}
+    }
+    private static void reportLegacy(Throwable failure){
+        System.err.println("Legacy vision unavailable: "+failure.getClass().getSimpleName());
+    }
+    boolean legacyReady(){return vision!=null;}
     private final JSONObject graph;
     private final LocateOverrides locations;
+    void recipeDirectory(CraftReader.Directory directory){craftReader.directory=directory;}
     private final CraftReader craftReader=new CraftReader();
     final RoundTerms resources;
     private int[] pixels;
@@ -76,6 +88,9 @@ final class MaaReader implements AutoCloseable {
                 pixels==null || x>=pixels.length/720)
             return "entry_frame_changed_no_input changed Maa frame";
         currentId=-1;
+        if(networkX>=0 && y==495 && (x==pixels.length/1440+160 || x==pixels.length/1440+10)){
+            x=networkX;y=networkY;
+        }
         RetryAim.Band band=RetryAim.band(x,radius,pixels.length/720);
         return submit(band.left,y,band.width,host);
     }
@@ -119,6 +134,11 @@ final class MaaReader implements AutoCloseable {
         synchronized(MaaReader.class){version=open(bundle.getAbsolutePath());}
     }
     String line(Bitmap b,int x,int y,int width,int height)throws Exception{
+        if(!closed && vision!=null){
+            currentId=-1;
+            String label=vision.label(b,x,y,width,height);
+            if(Pinky.gameLabel(label)!=null)return label;
+        }
         // A profile-chooser crop is never a game frame. OCR grants no input token.
         currentId=-1;
         if(closed || x<0 || y<0 || width<=0 || height<=0 ||
@@ -156,13 +176,38 @@ final class MaaReader implements AutoCloseable {
         return new EntryMap.Hit(s[0],Integer.parseInt(s[1]),Integer.parseInt(s[2]),
                 best==null?"":best.optString("text",""));
     }
+    private EntryMap.Hit textFirst(String key,String changes)throws Exception{
+        if(active!=null && key.equals("CraftRead")){
+            JSONArray box=new JSONObject(changes).getJSONObject("CraftText").getJSONArray("roi");
+            String value=active.read(box.getInt(0),box.getInt(1),box.getInt(2),box.getInt(3)).trim();
+            if(!value.isEmpty())return new EntryMap.Hit("CraftText",box.getInt(0),box.getInt(1),value);
+        }
+        return find(key,changes);
+    }
     EntryMap.View entry(Round.Frame f)throws Exception {
         if(f.id!=currentId)throw new IllegalStateException("entry frame changed");
-        return EntryMap.read(f,this::find);
+        return navigation(f,false);
+    }
+    private EntryMap.View navigation(Round.Frame f,boolean sort)throws Exception{
+        if(active!=null){
+            if(networkX>=0)return new EntryMap.View(f,f.page,networkX,networkY);
+            if("Unknown".equals(f.page) || "Overview".equals(f.page) && !active.overview()){
+                EntryMap.View old=active.navigation(f);
+                if(old!=null)return old;
+            }
+        }
+        return EntryMap.read(f,this::visual,sort);
+    }
+    private EntryMap.Hit visual(String key,String changes)throws Exception{
+        if(active!=null && key.equals("NavOverlay") && active.hud.close.found()){
+            ImageSearch.Hit c=active.hud.close;
+            return new EntryMap.Hit("NavClose",c.x-15,c.y-14);
+        }
+        return find(key,changes);
     }
     boolean sync(Round.Frame frame,OverviewSync snapshot,int mask)throws Exception{
         if(closed || frame==null || currentId!=frame.id)return false;
-        return snapshot.accept(frame,mask,this::find);
+        return snapshot.accept(frame,mask,this::textFirst);
     }
     EntryMap.View warehouse(Round.Frame frame)throws Exception{
         return WarehouseRoute.locate(entry(frame),this::find);
@@ -170,20 +215,24 @@ final class MaaReader implements AutoCloseable {
     EntryMap.View warehouse(Round.Frame frame,WarehouseRoute route)throws Exception{
         if(!route.sorting())return warehouse(frame);
         if(frame.id!=currentId)throw new IllegalStateException("warehouse frame changed");
-        EntryMap.View page=EntryMap.read(frame,this::find,true);
+        EntryMap.View page=navigation(frame,true);
         if(page.is("Warehouse") || page.is("SortPanel"))return route.sort.locate(page,this::find);
         return WarehouseRoute.locate(page,this::find);
     }
     boolean balance(Bitmap b,Round.Frame f,long now,BalanceReader reading)throws Exception{
-        return !closed && currentId==f.id && reading.sample(b,f,now,this::find);
+        return !closed && currentId==f.id && reading.sample(b,f,now,this::textFirst);
     }
     CraftView craft(Bitmap image,long id,long captured,CraftFlow flow)throws Exception {
         EntryMap.View page=entry(read(image,id,captured));
-        return craftReader.observe(image,page,this::find,flow.station,flow.target(),flow.inspectRows(),flow.verificationLength());
+        craftReader.legacy=active==null?null:active.hud;
+        craftReader.fallback=active==null?null:this::find;
+        return craftReader.observe(image,page,this::textFirst,flow.station,flow.target(),flow.inspectRows(),flow.verificationLength());
     }
     CraftView payment(Bitmap image,long id,long captured,int expected)throws Exception {
         EntryMap.View page=entry(read(image,id,captured));
-        return craftReader.observe(image,page,this::find,-1,"",false,expected);
+        craftReader.legacy=active==null?null:active.hud;
+        craftReader.fallback=active==null?null:this::find;
+        return craftReader.observe(image,page,this::textFirst,-1,"",false,expected);
     }
     Round.Frame readDuringRound(Bitmap b,long id,long capture)throws Exception{
         Round.Frame f=read(b,id,capture);
@@ -215,6 +264,17 @@ final class MaaReader implements AutoCloseable {
         currentId=-1;
         bitmap(pixels,w);
         currentId=id;
+        active=null;craftReader.legacy=null;craftReader.fallback=null;networkX=networkY=-1;
+        if(vision!=null){
+            try{vision.begin(b);active=vision;}
+            catch(Exception|LinkageError failure){vision.clear();reportLegacy(failure);}
+        }
+        if(active!=null && (active.confirm.found() || active.acceptX>=0)){
+            boolean confirm=active.confirm.found();
+            networkX=confirm?active.confirm.x:active.acceptX;
+            networkY=confirm?active.confirm.y:495;
+            return new Round.Frame(id,capture,confirm?"Confirm":"Exception","----",ms,w,0,0);
+        }
         String[] loc=locate(w);
         String page=loc[0].startsWith("Wait") && !loc[0].equals("WaitFull")?"Wait":loc[0];
         if(!page.equals("Confirm") && !page.equals("Exception") && !page.startsWith("Wait")){
@@ -227,10 +287,24 @@ final class MaaReader implements AutoCloseable {
                 if(center.contains("正在重新连") || center.contains("重新连接"))page="Wait";
             }
         }
+        int dx=0,dy=0;
+        if(cardsNeeded && active!=null && ("Unknown".equals(page) || "Reward".equals(page) || "Overview".equals(page))){
+            if(active.reward())page="Reward";
+            else if(active.overview()){
+                page="Overview";dx=active.hud.grid();dy=active.hud.cardOffset();
+            }else if("Overview".equals(page)){
+                dx=Integer.parseInt(loc[1])-153;dy=Integer.parseInt(loc[2])-134;
+            }
+        }else if("Overview".equals(page)){
+            dx=Integer.parseInt(loc[1])-153;dy=Integer.parseInt(loc[2])-134;
+        }
         if(!cardsNeeded || !page.equals("Overview"))return new Round.Frame(id,capture,page,"----",ms,w,0,0);
-        int dx=Integer.parseInt(loc[1])-153,dy=Integer.parseInt(loc[2])-134;
         StringBuilder cards=new StringBuilder();
         for(int i=0;i<4;i++){
+            if(active!=null){
+                char known=active.card(i,dx,dy,ms);
+                if(known!='?'){cards.append(known);continue;}
+            }
             String[] result=inspect(dx+258*(i%2),dy+270*(i/2));
             char state;
             switch(result[0]){
@@ -249,6 +323,7 @@ final class MaaReader implements AutoCloseable {
                 case "Rails":case "Product":case "Badge":state='R';break;
                 default:state='?';
             }
+            if(active!=null && state=='?' && active.completed(dx+258*(i%2),dy+270*(i/2)))state='R';
             cards.append(state);
         }
         return new Round.Frame(id,capture,page,cards.toString(),ms,w,dx,dy);
@@ -256,6 +331,8 @@ final class MaaReader implements AutoCloseable {
     @Override public void close(){
         if(closed)return;
         closed=true;
+        if(vision!=null)try{vision.close();}catch(Exception failure){reportLegacy(failure);}
+        active=vision=null;craftReader.legacy=null;
         synchronized(MaaReader.class){release();}
         if(pixels!=null)Arrays.fill(pixels,0);
         pixels=null;

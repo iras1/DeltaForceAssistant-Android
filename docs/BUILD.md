@@ -31,11 +31,27 @@ $build = @{
 ./build.ps1 @build -Variant App -Offline
 ```
 
-第一次会按 [dependencies.json](../tools/dependencies.json) 下载并核对 6 份存档。Shizuku API 13.1.5 的 api、provider、shared、aidl 使用 .zip 缓存名，内容为原始 AAR。应用的原生 ONNX Runtime 随引擎提供。libsu 6.0.0 的 core、service 保持 AAR。离线时预置同名、同哈希的文件即可。哈希异常时先查来源，不要直接改锁定值。
+第一次会按 [dependencies.json](../tools/dependencies.json) 下载并核对 7 份存档。Shizuku API 13.1.5 的 api、provider、shared、aidl 使用 .zip 缓存名，内容为原始 AAR。ort.aar 仅提供编译所需的 ONNX Runtime 1.20 C 接口头文件。旧版文字识别在 Maa 初始化后复用引擎自带的运行库，不打包第二套运行库或 Java 绑定。libsu 6.0.0 的 core、service 保持 AAR。离线时预置同名、同哈希的文件即可。哈希异常时先查来源，不要直接改锁定值。
 
 构建按 [assets.json](../tools/assets.json) 核对完整的 assets 目录，拒绝额外文件。变更资源时需复核来源、分发权和内容，再更新清单。额外加入两份根目录许可证、libsu 的 main.jar 和 ARM64 动态库，逐项核对包内哈希。输出在 build 下独立子目录中，终端最后打印路径。源文件、原生库及模型请保持原字节。临时编译文件在系统临时目录的 delta-apk-* 下。
 
 核对两个输出可以分别运行 `Get-FileHash -Algorithm SHA256 -LiteralPath $apk`。若整包不一致，先逐项比较 ZIP 内的 classes.dex、resources.arsc、清单、动态库和资源。更换编译器、资源或签名后不可沿用旧校验值。当前构建可能提示使用过时 API 或 D8 局部变量调试信息不完整，应以退出码和产物复核结果为准。
+
+## 1.3.1 原生库瘦身
+
+默认使用 Slim。Windows x64 的 NDK r27d 提供 llvm-strip.exe，默认与 clang.exe 同目录，也可用 `-LlvmStripPath` 指定。构建脚本在临时目录处理 MaaFramework、MaaUtils、MaaControlUnit、MaaCustomControlUnit 和 libc++_shared 五个库，核对工具及[处理前后哈希](../tools/native-size.json)。OpenCV、OCR、桥接库和启动器保持原样。全部 11 个库沿用原加载方式。调试时可用 `-NativeSize Original` 保留原始符号。
+
+用同一变体、相同依赖及独立输出目录比较两个未签名包。以下示例需 Python 3.10 或以上，无第三方模块。脚本校验运行段、动态符号、依赖关系、页对齐以及其他条目是否一致。反例只在内存中构造。
+
+```powershell
+$pair = Join-Path $env:TEMP ('native-size-' + [guid]::NewGuid())
+./build.ps1 @build -Variant App -Offline -NativeSize Original -OutputDirectory "$pair/original"
+./build.ps1 @build -Variant App -Offline -OutputDirectory "$pair/slim"
+$before = "$pair/original/collector-arm64-v8a-unsigned.apk"
+$after = "$pair/slim/collector-arm64-v8a-unsigned.apk"
+python -B tests/size_elf.py $before $after Slim
+python -B tests/size_elf_negative.py $before $after
+```
 
 ## 运行层和业务回归
 
@@ -72,7 +88,7 @@ tests/run.ps1 会向所选 Android 设备写入临时测试包与模板并执行
 
 ## 正式包检查
 
-1.3.0（25）使用 App 构建。下列检查在签名后执行。
+1.3.1（26）使用 App 构建。下列检查在签名后执行。
 
 签名在仓库外单独完成。不要把签名文件和口令写入仓库、命令行或日志。用可信渠道预先核对证书 SHA-256，避免从待测包本身取值作为信任依据。文件命名为 `TeqinchuAssistant-版本名-内部号-arm64-v8a.apk`。在空发布目录准备已签名文件。设置下列变量为实际路径和预先登记的证书指纹。
 
@@ -84,7 +100,7 @@ tests/run.ps1 会向所选 Android 设备写入临时测试包与模板并执行
 
 ## 检查更新
 
-正式版标签使用 v 加三段版本名，例如 v1.3.0。仅上传一个符合 TeqinchuAssistant-1.3.0-25-arm64-v8a.apk 格式的正式安装包，25 对应清单中的 versionCode，更新时必须递增。将该版本标记为最新正式版。客户端只查询 releases/latest，草稿和预发布不参与更新。私有仓库尚未公开时匿名查询无法获取版本。
+正式版标签使用 v 加三段版本名，例如 v1.3.1。仅上传一个符合 TeqinchuAssistant-1.3.1-26-arm64-v8a.apk 格式的正式安装包，26 对应清单中的 versionCode，更新时必须递增。将该版本标记为最新正式版。客户端只查询 releases/latest，草稿和预发布不参与更新。私有仓库尚未公开时匿名查询无法获取版本。
 
 应用内安装要求 GitHub 返回安装包的 SHA-256 digest，已装版本和新包均须使用 README 公布的签名。自建版本应自行维护仓库地址和签名指纹。不要将访问令牌或私钥写入应用。
 

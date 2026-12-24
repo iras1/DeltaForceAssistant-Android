@@ -169,6 +169,20 @@ final class CraftFlow {
             default:return false;
         }
     }
+    // The decision frame already supplied the target, row and scroll origin.
+    // START, SUBMIT and verification still require a different, newer frame.
+    boolean usesDecisionFrame(){
+        switch(proposed){
+            case OPEN:case SELECT:case NEXT_PAGE:case TO_TOP:case FILL:case BACK:return true;
+            default:return false;
+        }
+    }
+    boolean useDecision(CraftView v){
+        if(!usesDecisionFrame())return false;
+        if(x<0 || y<0 || x>=v.frame.width || y>=720)return false;
+        verified=v;
+        return true;
+    }
     boolean relocate(long now,CraftView v){
         if(proposed==null || verified!=null || now<previous || !fresh(v,now) || !targetValid(now,v))return false;
         aim(proposed,v);
