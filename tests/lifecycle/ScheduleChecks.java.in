@@ -59,8 +59,8 @@
     static class AlarmManager{
         static final int RTC_WAKEUP=0,ELAPSED_REALTIME_WAKEUP=2;
         interface OnAlarmListener{void onAlarm();}
-        boolean access=true,denyQuery,denyExact,denyInexact,denyCancel;
-        int exactRequests,inexactRequests,type;
+        boolean access=true,denyQuery,denyExact,denyClock,denyInexact,denyCancel;
+        int exactRequests,clockRequests,inexactRequests,type;
         long when;
         OnAlarmListener listener;
         boolean canScheduleExactAlarms(){if(denyQuery)throw new SecurityException();return access;}
@@ -68,6 +68,12 @@
             exactRequests++;
             if(denyExact)throw new SecurityException();
             this.type=type;this.when=when;
+        }
+        void setAlarmClock(AlarmClockInfo info,PendingIntent pi){
+            clockRequests++;
+            if(denyClock || denyExact)throw new SecurityException();
+            if(info==null || pi!=PendingIntent.current)throw new AssertionError();
+            this.type=RTC_WAKEUP;this.when=info.trigger;
         }
         void setAndAllowWhileIdle(int type,long when,PendingIntent pi){
             inexactRequests++;
@@ -80,6 +86,7 @@
         }
         void cancel(PendingIntent pi){if(denyCancel)throw new SecurityException();check(pi==PendingIntent.current);}
         void cancel(OnAlarmListener cb){check(listener==cb);listener=null;}
+        static class AlarmClockInfo{long trigger;AlarmClockInfo(long trigger,PendingIntent show){this.trigger=trigger;}}
     }
 
     static void scheduleChecks(){
@@ -188,8 +195,11 @@
         check(manager.revoked());
         Build.VERSION.SDK_INT=30;
         alarms.denyQuery=true;
+        long before=System.currentTimeMillis();
         check(!manager.revoked() && manager.register("a",150,0)==ScheduleAlarmManager.EXACT);
-        check(alarms.type==AlarmManager.ELAPSED_REALTIME_WAKEUP && alarms.when==150);
+        long after=System.currentTimeMillis();
+        check(alarms.clockRequests==1 && alarms.exactRequests==0
+                && alarms.when>=before+150 && alarms.when<=after+150);
         PendingIntent slot=PendingIntent.current;
         receiver.onReceive(c,null);
         receiver.onReceive(c,new Intent(c,null).setAction("wrong").putExtra("token","a"));
@@ -201,10 +211,19 @@
         check(manager.register("b",155,250)==ScheduleAlarmManager.NORMAL);
         check(alarms.type==AlarmManager.RTC_WAKEUP && alarms.when==250 && slot==PendingIntent.current);
         check(!manager.revoked() && slot.intent.token.equals("b"));
+        alarms.denyQuery=false;alarms.denyClock=true;
+        check(manager.register("b2",160,0)==ScheduleAlarmManager.EXACT && alarms.exactRequests==1);
+        alarms.denyClock=false;
+        check(manager.register("clockcancel",165,0)==ScheduleAlarmManager.EXACT
+                && alarms.clockRequests==3 && !manager.revoked());
+        manager.cancel();
+        check(manager.revoked());
         alarms.denyQuery=false;alarms.access=false;
-        check(manager.register("c",170,0)==ScheduleAlarmManager.NORMAL && alarms.exactRequests==1);
+        check(manager.register("c",170,0)==ScheduleAlarmManager.NORMAL && alarms.exactRequests==1
+                && alarms.clockRequests==3 && alarms.type==AlarmManager.ELAPSED_REALTIME_WAKEUP && alarms.when==170);
         alarms.access=true;alarms.denyExact=true;
-        check(manager.register("d",180,0)==ScheduleAlarmManager.NORMAL && alarms.exactRequests==2);
+        check(manager.register("d",180,0)==ScheduleAlarmManager.NORMAL && alarms.exactRequests==2
+                && alarms.clockRequests==4);
         alarms.denyInexact=true;
         check(manager.register("e",190,0)==ScheduleAlarmManager.NO_ALARM);
         alarms.denyCancel=true;manager.cancel();check(manager.revoked());
@@ -212,7 +231,7 @@
         check(!manager.revoked() && manager.register("f",200,0)==ScheduleAlarmManager.NO_ALARM);
         manager.cancel();
         PendingIntent.refused=false;alarms=new AlarmManager();
-        System.out.println("PASS Android 30/35, wall/elapsed, immutable slot, stale/early broadcast, exact/normal/unavailable/revoked, cancel");
+        System.out.println("PASS Android 30/35, wall/elapsed, immutable slot, alarm-clock/exact/normal/unavailable/revoked, cancel");
     }
 
     static void checkRemote(){

@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import android.os.SystemClock;
 
 public final class ScheduleAlarmManager {
     public static final int NO_ALARM=0, NORMAL=1, EXACT=2;
@@ -46,6 +47,15 @@ public final class ScheduleAlarmManager {
             int type=wall>0 ? AlarmManager.RTC_WAKEUP : AlarmManager.ELAPSED_REALTIME_WAKEUP;
             long when=wall>0 ? wall : elapsed;
             if(canScheduleExact(context)){
+                try{
+                    // Prefer a user-visible alarm clock slot, which OEM alarm-alignment
+                    // policies are less likely to defer or widen (e.g. ColorOS).
+                    long trigger=wall>0 ? wall : System.currentTimeMillis()+(elapsed-SystemClock.elapsedRealtime());
+                    alarms.setAlarmClock(new AlarmManager.AlarmClockInfo(trigger,null),intent);
+                    return EXACT;
+                }catch(RuntimeException refused){
+                    // Fall back to the while-idle exact slot below.
+                }
                 try{
                     alarms.setExactAndAllowWhileIdle(type,when,intent);
                     return EXACT;
