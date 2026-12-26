@@ -7,7 +7,7 @@
 
 <p align="center">
   Android 11+ · ARM64 · Shizuku / Root<br>
-  基于 <a href="#特别感谢">MaaFwApp 和 MaaFramework</a>，由 Ciallmiu 独立开发与维护。
+  安卓运行层基于 <a href="#特别感谢">MaaFwApp</a>，由 Ciallmiu 独立开发与维护。
 </p>
 
 <p align="center">
@@ -48,9 +48,9 @@
 - 📋 **自定义制造队列**
   - 每个站都能单独设置做什么、做几次、先做哪件。整队做完后，还可以从头循环。
 - 💰 **分站补料预算**
-  - 指定配方每次打开普通清单都单独核对报价，预算填 0 时只用现有材料。最高时薪不限额。付费后遇到变价提醒仍会继续购买，总花费可能超过预算。
+  - 指定配方每次打开普通清单都单独核对报价，预算填 0 时只用现有材料。最高时薪不限额。付费后遇到变价提醒会按新价买完并开工，总花费可能超过预算。
 - 🔔 **满仓保护与异常提醒**
-  - 领取时满仓会跳过本站。补料购买后满仓会停止该账号的计划，清理后请手动重启。开启通知后，遇到异常还能及时收到提醒。
+  - 领取或补料时满仓会跳过本站，其他站继续。开启通知后，遇到异常还能及时收到提醒。
   - 支持企业微信、邮件、钉钉、飞书 / Lark、Bark、ntfy 和通用 Webhook。本机可分别开启任务开始、任务出错和账号满仓提醒。
 ## 项目定位与功能边界
 
@@ -113,10 +113,10 @@ AEC0E10785A494076B2DFCB2A20D9EEB5135E784D166E74BDCD151A6088FE954
 
 最初看到 [MaaDeltaForce](https://github.com/quensol/MaaDeltaForce) 时，我有了把特勤处助手做成手机版的想法。从任务台的布局到每天如何安排任务，[MaaAssistantArknights](https://github.com/MaaAssistantArknights/MaaAssistantArknights) 和 [MaaEnd](https://github.com/MaaEnd/MaaEnd) 都给了我很多启发。
 
-到了 1.3.0，两个 MAA 项目直接支撑着助手的日常运行。
+两个 MAA 项目直接支撑了助手的运行层和识别。
 
 - **[MaaFwApp](https://github.com/Aliothmoon/MaaFwApp/tree/66ba63ed6f7beb5bfaa712737f8a30715388c227)**　助手基于 MaaEnd 使用的 v0.3.0 改编了安卓运行层，负责虚拟屏、任务保活、特权连接和唤醒解锁等工作。
-- **[MaaFramework](https://github.com/MaaXYZ/MaaFramework)**　助手使用 6.0.0 版本识别游戏中的文字和图像，定位需要点击的位置。四站制造计划、预算核对和收益记账由助手处理。
+- **[MaaFramework](https://github.com/MaaXYZ/MaaFramework)**　1.3.0 至 1.4.0 使用 6.0.0 版本识别游戏画面。现在由助手自己的图色与文字识别完成，匹配规则参照该版本实现，安装包不再包含它的引擎。
 
 感谢 MAA 社区的开发者和贡献者。你们公开的代码和文档，让我在不知道下一步怎么走的时候，找到了方向。
 

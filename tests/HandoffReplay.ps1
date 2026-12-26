@@ -89,9 +89,18 @@ public class HandoffReplay {
     static class Diagnostics{static void event(String e){}}
     static class GuidePolicy{static final String COMPLETE="guide";}
     static class PatrolService{
+        static int unowned;
+        static int rescheduled;
+        static void stopUnowned(){unowned++;}
+        static void rescheduleUnowned(){rescheduled++;}
         static PatrolService notification(Object... args){return new PatrolService();}
         PatrolService setContentTitle(String t){return this;}PatrolService setContentText(String t){return this;}
         Notification build(){return new Notification();}
+    }
+    static class WakeGuard{
+        static String token;
+        static void waiting(Context c,String t){token=t;}
+        static void taken(Context c){token=null;}
     }
     static class Main{static boolean deliverPatrolAlarm(Object p){if(warm)deliveries++;return warm;}}
     static class IBinder{
@@ -124,6 +133,8 @@ public class HandoffReplay {
         static boolean reserveUnlock(Context c,Pass p){return current(c,p)&&reserves++==0;}
     }
     static class WakeSecret{
+        static int passed,failed;
+        static void outcome(SharedPreferences p,boolean unlocked){if(unlocked)passed++;else failed++;}
         static boolean enabled(SharedPreferences p){return true;}
         static boolean automatic(SharedPreferences p){return p.automatic;}
         static int mode(SharedPreferences p){return 1;}
@@ -168,8 +179,10 @@ public class HandoffReplay {
         check(submits==0 && opens==0 && secret[0]==0 && closes==1);
         s=reset();settings.automatic=true;delayed=true;start(s);s.ui.tick();screen=true;s.ui.drain();
         check(submits==1 && opens==1 && settings.automatic && secret[0]==0);
+        check(WakeSecret.passed==1 && WakeSecret.failed==0);
         s=reset();settings.automatic=true;delayed=true;start(s);s.ui.drain();
-        check(submits==1 && opens==1 && !settings.automatic && secret[0]==0);
+        check(submits==1 && opens==1 && settings.automatic && secret[0]==0);
+        check(WakeSecret.passed==1 && WakeSecret.failed==1);
         scheduleChecks();
         PatrolRecords.run();
         System.out.println("PASS 12 cold handoff scenarios: duplicate, delay, no server, failure, FGS denied, root, warm, stale, exclusion, cancel, delayed and failed unlock");

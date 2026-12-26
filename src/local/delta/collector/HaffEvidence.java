@@ -23,20 +23,8 @@ final class HaffEvidence {
         return m.lookingAt()?m.group():null;
     }
 
-    private long id=-1,time;
-    private String last;
-    boolean confirm(long frame,long captured,long now,String text){
-        if(frame<=id || captured<=time || captured>now || now-captured>3000 || !valid(text)){
-            last=null;
-            return false;
-        }
-        boolean ok=text.equals(last) && captured-time<=3000;
-        last=text;time=captured;id=frame;
-        return ok;
-    }
     interface Reader {String read(int x,int y,int w,int h)throws Exception;}
 
-    void reset(){last=null;}
     private final int[] sums=new int[(W+1)*(H+1)];
     String detect(int[] pixels,Reader reader)throws Exception{
         for(int y=0;y<H;y++){

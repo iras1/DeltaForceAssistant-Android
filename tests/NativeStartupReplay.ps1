@@ -29,10 +29,11 @@ class Bitmap {
  static Bitmap createScaledBitmap(Bitmap b,int x,int y,boolean f){return new Bitmap(x,y,b.color);}
 }
 class NativeCapture {
- static int frames,portrait,color,delay;
+ static int frames,portrait,color,delay,fail;
  static boolean png;
  void cancel(){}
- Bitmap take(int w,int h){
+ Bitmap take(int w,int h)throws IOException{
+  if(fail>0){fail--;throw new IOException("busy");}
   frames++;SystemClock.t+=delay;
   if(png){png=false;return null;}
   if(portrait-->0)return new Bitmap(1080,2400,color);
@@ -80,7 +81,7 @@ class Probe {
   NativeCapture.portrait=3;
   check(n.frame(info)!=null && SystemClock.t==1261);
   NativeCapture.color=0xffffff;
-  check(n.gesture(info[0],100,100,100,100,0).contains("reason=global_local") && ScreenService.taps==1);
+  check(n.gesture(info[0],100,100,100,100,0).contains("reason=global") && ScreenService.taps==1);
   check(n.frame(info)!=null);
   check(n.gesture(info[0],100,100,100,300,150).isEmpty() && ScreenService.taps==2);
   NativeCapture.png=true;
@@ -114,8 +115,9 @@ class Probe {
    if(k==6)SystemClock.t+=4500;
    int sent=ScreenService.taps;
    String r=n.gesture(info[0],259,590,k==2?310:259,k==1?590:330,k==1?0:750,k!=0);
-   if(k==3)check(r.isEmpty() && ScreenService.taps==sent+1);
-   else check(r.contains("reason="+(k==4?"size":k==5?"global_local":k==6?"expired_before_capture":"local")) && ScreenService.taps==sent);
+   // A lit or animated button alone does not cancel the tap.
+   if(k<4)check(r.isEmpty() && ScreenService.taps==sent+1);
+   else check(r.contains("reason="+(k==4?"size":k==5?"global":"expired_before_capture")) && ScreenService.taps==sent);
   }
   NativeCapture.color=0;
   check(n.frame(info)!=null);
@@ -126,11 +128,17 @@ class Probe {
   check(n.frame(info)!=null);
   NativeCapture.color=0xffffff;
   check(n.doubleTap(info[0],950,664).contains("reason=") && ScreenService.taps==count+2);
+  // One missed capture on a loaded phone is retried, three in a row are not.
+  NativeCapture.color=0;NativeCapture.fail=2;
+  check(n.frame(info)!=null);
+  NativeCapture.fail=3;
+  check(n.frame(info)==null && info[0]==-7);
   System.out.println("PASS "+checks+" native, virtual, cancel, frame change and stop checks (commands intercepted)");
  }
 }
 '@
-$body=($src+[char]10+$m.Replace('METHODS',$gesture)).Replace('import java.io.*;','import java.io.*; import java.util.Arrays;')
+$waits=(Get-Content "$s/Waits.java" -Raw) -replace '(?m)^package .*$',''
+$body=($src+[char]10+$waits+[char]10+$m.Replace('METHODS',$gesture)).Replace('import java.io.*;','import java.io.*; import java.util.Arrays;')
 [IO.File]::WriteAllText("$w/Probe.java",$body)
 & "$jdk/bin/javac.exe" --release 8 -encoding UTF-8 -d $w "$w/Probe.java"
 if($LASTEXITCODE){throw "mock compilation failed"}

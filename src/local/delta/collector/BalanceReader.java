@@ -11,7 +11,7 @@ final class BalanceReader {
     long captured=-1;
     String value="";
     void invalidate(){
-        next=0;evidence.reset();
+        next=0;
     }
     boolean sample(Bitmap image,Round.Frame frame,long now,EntryMap.Graph graph)throws Exception{
         if(frame.id<=seen || frame.captured<next || now-frame.captured>3000)return false;
@@ -23,7 +23,7 @@ final class BalanceReader {
             height=height==12?14:12;
             return OverviewSync.text(graph,start+x,y+h/2-height,w,2*height,image.getWidth());
         });
-        if(!evidence.confirm(frame.id,frame.captured,now,candidate))return false;
+        if(!HaffEvidence.valid(candidate))return false;
         captured=frame.captured;value=candidate;next=now+10000;
         return true;
     }

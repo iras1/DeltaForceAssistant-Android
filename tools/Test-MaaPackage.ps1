@@ -17,8 +17,8 @@ $local=$PSCmdlet.ParameterSetName -eq 'Local'
 $label=if($Beta){'特勤处助手Beta'}else{'特勤处助手'}
 $package=if($Beta){'local.delta.integrationtest021'}elseif($local){'local.delta.maatest'}else{'local.delta.collector'}
 $other=if($local){'local.delta.collector'}else{'local.delta.maatest'}
-$code=if($local -and !$Beta){32}else{28}
-$version='1.4.0'
+$code=if($local -and !$Beta){32}else{30}
+$version='1.4.1'
 $apkPath=if($local){(Resolve-Path -LiteralPath $Signed).Path}else{$Unsigned}
 $root=Split-Path $PSScriptRoot
 $certs=@(& "$Jdk/bin/java.exe" -jar "$BuildTools/lib/apksigner.jar" verify --verbose --print-certs $apkPath 2>&1)
@@ -100,7 +100,7 @@ $prefix=$package.Replace('.','/')
 $required=@("$prefix/Main","$prefix/CompatService","$prefix/PatrolService","$prefix/AppUpdates",
     "$prefix/RecognitionResources","$prefix/ResourcePack","$prefix/ResourceUpdates","$prefix/ResourcePanel","$prefix/SeasonData","$prefix/GameData","$prefix/ResourceMirrors",
     "$prefix/LegacyVision","$prefix/LegacyOcr","$prefix/EventNotice","$prefix/MaaInput","$prefix/DisplayUse","$prefix/GestureData","$prefix/ScreenPower",
-    "$prefix/ScreenService","$prefix/PatrolHandoff","$prefix/GameFrames","$prefix/CollectTask",'kotlin/jvm/internal/Intrinsics','kotlinx/coroutines/BuildersKt')
+    "$prefix/ScreenService","$prefix/PatrolHandoff","$prefix/WaitWake","$prefix/WakeGuard","$prefix/WakeEntry","$prefix/GameFrames","$prefix/CollectTask",'kotlin/jvm/internal/Intrinsics','kotlinx/coroutines/BuildersKt')
 if($classes.Contains("L$prefix/AppUpdates`$Result;") -eq $local){throw 'Mismatched update channel'}
 $required+=@($index.files|ForEach-Object {
     $name=$_.path.Substring(4) -replace '\.(kt|java)$',''
@@ -112,7 +112,7 @@ if($classes.Contains("Lcom/aliothmoon/maafw/remote/internal/ActivityCommands;"))
 foreach($obsolete in 'DisplaySession','IndependentProcess','ServerLease','RootBootstrap','ScreenCompat$Factory','GestureUnlock$Parser'){
     if($classes.Contains("L$prefix/$obsolete;")){throw "Obsolete runtime class: $obsolete"}
 }
-$engine=@('MaaFramework','MaaControlUnit','MaaCustomControlUnit','MaaUtils','opencv_world4','fastdeploy_ppocr','ncnn','onnxruntime','c++_shared','station','delta_worker')
+$engine=@('onnxruntime','delta_ocr','delta_worker')
 $expectedLibs=@($engine|ForEach-Object{"lib/arm64-v8a/lib$_.so"})
 $actualLibs=@($after|Where-Object {$_ -cmatch '^lib/'}|ForEach-Object {($_ -split ' ')[0]})
 if(Compare-Object $expectedLibs $actualLibs -CaseSensitive){throw 'Unexpected or missing native library'}
@@ -123,7 +123,8 @@ if($after -match '^assets/event_(left|right)\.png '){throw 'Retired template'}
 foreach($old in 'ResourcePackager','MirrorChecks','ResourceChecks','LocalRelease','ReconnectPrompt','RecipeNames','Scenes','DisplayOccupancy','FeedbackReport'){
     if($classes.Contains("L$prefix/$old;")){throw "Unexpected class: $old"}
 }
-$required+=@("$prefix/MaaReader","$prefix/MaaCycle","$prefix/CraftTaskHost","$prefix/ManualRecipes")
+$required+=@("$prefix/MaaReader","$prefix/MaaCycle","$prefix/CraftTaskHost","$prefix/ManualRecipes","$prefix/GameScript","$prefix/ScriptModule")
+$required+=@("Script","ScriptHost","RoundReport","CraftPlan","OcrModel"|ForEach-Object{"local/delta/bridge/$_"})
 foreach($name in $required){if(!$classes.Contains("L$name;")){throw "Missing DEX class: $name"}}
 $kind=if($local){'V3 local, identical payload'}else{'unsigned App'}
 "PASS $package $version ($code) $label arm64-v8a aligned, $kind entries=$($after.Count)"

@@ -20,7 +20,7 @@ final class ResourceUpdates {
             if(mirrors==null)return shared=RecognitionResources.offline("资源更新渠道不可用，使用内置资源");
             long code=context.getPackageManager().getPackageInfo(context.getPackageName(),0).getLongVersionCode();
             ResourcePack.Verifier verifier=new ResourcePack.Verifier(Base64.getDecoder().decode(PUBLIC_KEY_SPKI),code,"stable");
-            ResourceStore store=new ResourceStore(context.getNoBackupFilesDir().toPath().resolve("recognition-v2"),verifier);
+            ResourceStore store=new ResourceStore(context.getNoBackupFilesDir().toPath().resolve("recognition-v3"),verifier);
             shared=new RecognitionResources(store,mirrors,
                     Executors.newFixedThreadPool(2,r->new java.lang.Thread(r,"recognition-resources")),
                     android.os.SystemClock::elapsedRealtime);

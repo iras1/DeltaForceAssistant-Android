@@ -4,10 +4,20 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.os.SystemClock;
 import java.io.IOException;
+import java.io.InputStream;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
+import local.delta.bridge.CraftPlan;
+import local.delta.bridge.RoundReport;
+import local.delta.bridge.ScriptHost;
 
-/** Runs on Main's task thread. Main keeps the selected app, cancellation, alarms and close policy. */
-final class CollectTask implements MaaCycle.Port,CraftPass.Host {
+/** The app's side of a round: screen, touch, saved plans and records. The script decides what to do.
+ *  Runs on Main's task thread. Main keeps the selected app, cancellation, alarms and close policy. */
+final class CollectTask implements ScriptHost {
     static class RoundFailure extends IOException {RoundFailure(String why){super(why);}}
     static final class FrameChanged extends RoundFailure {
         FrameChanged(){super("点击前画面或连接发生变化，未发送操作");}
@@ -17,28 +27,79 @@ final class CollectTask implements MaaCycle.Port,CraftPass.Host {
     private final String entry,pkg;
     private final TaskTrace trace;
     private final HaffBalance.Observer balance;
-    private final SnapshotCommit records;
-    private final MaaCycle cycle;
     private final Round.Mode mode;
+    private ResourcePack pack;
     private CraftSettings plans;
-    private String idle="空闲";
+    private final BatchIncome[] opening=new BatchIncome[4];
     private Bitmap source,frame;
     private GameArea area;
-    private boolean nativeMode,protectedView;
+    private boolean nativeMode,protectedView,seen,faulty;
     private final long[] stamp=new long[2];
-    private String step="开始识别",lastAction="";
+    String context="开始识别";
     Bitmap failureFrame;
     int failureEpoch=-1;
-    boolean retryableRound;
-    String notice="";
 
-    CollectTask(Main host,MaaReader engine,TaskTrace trace,HaffBalance.Observer observer,Round.Mode mode){
-        this.host=host;this.trace=trace;this.mode=mode;balance=observer;
+    CollectTask(Main host,ResourcePack pack,TaskTrace trace,HaffBalance.Observer observer,Round.Mode mode){
+        this.host=host;this.pack=pack;this.trace=trace;this.mode=mode;balance=observer;
         prefs=host.getPreferences(0);entry=host.activeEntry;pkg=host.activePackage;
-        records=new SnapshotCommit(prefs,pkg);
-        cycle=new MaaCycle(this,engine,records.levels(),mode,null);
     }
-    String context(){return step+(lastAction.isEmpty()?"":" · "+lastAction);}
+
+    RoundReport run(boolean inspectOnly,boolean flowTest)throws Exception{
+        long started=now();
+        event("round.start screen="+(host.nativeMode()?"native":"virtual")+" mode="+mode+" inspect="+inspectOnly+" flowTest="+flowTest
+                +" sort="+sortWarehouse()+" script="+(pack.script==null?"builtin":"update")+" data="+version());
+        try{
+            RoundReport report=play(inspectOnly,flowTest);
+            event("round.end ms="+(now()-started)+" failed="+report.failed+" retryable="+report.retryable+" "+DebugStore.safeRun(report.text).trim());
+            if(faulty)retire();
+            if(report.failed){
+                failureEpoch=Diagnostics.recording();
+                if(failureEpoch>=0 && !protectedView)failureFrame=trace.snapshot();
+            }
+            return report;
+        }finally{
+            host.paymentPrivacy(false);release();
+            host.runOnUiThread(host.desk::refreshStrategy);
+        }
+    }
+    // An updated script that cannot start is replaced at once. One that breaks later ends this round,
+    // the next round starts with the built-in script.
+    private RoundReport play(boolean inspectOnly,boolean flowTest)throws Exception{
+        if(pack.script==null)return new GameScript().run(this,inspectOnly,flowTest);
+        try{return ScriptModule.open(pack).run(this,inspectOnly,flowTest);}
+        catch(InterruptedException | CancellationException stopped){throw stopped;}
+        catch(Exception | LinkageError | StackOverflowError broken){
+            check();
+            Diagnostics.error("script.update",broken);
+            retire();
+            if(seen)return new RoundReport("已暂停：更新的脚本运行出错，下一轮改用内置脚本",true,true,"");
+            progress("更新的脚本无法启动，本轮改用内置脚本");
+            pack=ResourcePack.BUILTIN;
+            return new GameScript().run(this,inspectOnly,flowTest);
+        }
+    }
+    private void retire(){
+        faulty=false;
+        if(pack.script!=null)host.recognition.control(RecognitionResources.Control.RETIRE);
+    }
+
+    public String mode(){return mode.name();}
+    public String version(){return pack.id();}
+    public String gameData(){return pack.directory.get(WarehouseTerms.FILE);}
+    public InputStream open(String name)throws IOException{
+        InputStream updated=pack.open(name);
+        return updated==null?host.getAssets().open(name):updated;
+    }
+    public Collection<String> recipes(int station)throws Exception{
+        Set<String> names=new HashSet<>(RecipeAccess.bundled(host.getAssets()).get(station));
+        names.addAll(pack.game.season.recipes.get(station).keySet());
+        DebugStore.items(names);
+        names.addAll(prefs.getStringSet("marketRecipes:"+station,java.util.Collections.emptySet()));
+        names.addAll(ManualRecipes.names(host.getSharedPreferences(ManualRecipes.FILE,0),station));
+        return names;
+    }
+    public boolean sortWarehouse(){return host.devicePrefs().getBoolean(WarehouseSort.KEY,false);}
+
     public long now(){return SystemClock.elapsedRealtime();}
     public long launchedAt(){return host.maaLaunchTime();}
     public void check()throws InterruptedException{
@@ -46,32 +107,48 @@ final class CollectTask implements MaaCycle.Port,CraftPass.Host {
         if(prefs!=host.getPreferences(0) || !entry.equals(host.activeEntry))
             throw new InterruptedException("已切换任务入口，请重新核对游戏画面");
     }
-    public void rest(int ms)throws InterruptedException{Thread.sleep(ms);}
-    public void progress(String message){
-        // A skipped decision is traced at the source. Actual dispatch failures use action().
-        if(message.endsWith(" NOT_SENT") || message.endsWith(" · 未发送"))return;
-        step=MaaReport.log(message);trace.update(context());host.progress(step);
+    public void rest(int ms)throws InterruptedException{looked();Thread.sleep(ms);}
+    // From a new picture to the script's next request. For the debug log only.
+    private long lookSince=-1;
+    private void looked(){
+        if(lookSince<0)return;
+        Diagnostics.looked(stamp[0],now()-lookSince);
+        lookSince=-1;
     }
     private void release(){
         if(frame!=source)Diagnostics.release(frame);
         trace.release(source);
         source=frame=null;area=null;
     }
-    public MaaCycle.Screen capture(boolean protect,long deadline)throws Exception{
-        release();
-        protectedView=protect;host.paymentPrivacy(protect);
+    public Bitmap capture(boolean secret,long deadline,long[] taken)throws Exception{
+        looked();release();
+        seen=true;
+        protectedView=secret;host.paymentPrivacy(secret);
         nativeMode=host.nativeMode();
+        long asked=now();
         source=deadline>0?host.balanceFrame(stamp,deadline):host.taskFrame(stamp);
-        if(source==null)return null;
+        if(source==null){Diagnostics.noPicture(nativeMode,now()-asked);return null;}
+        boolean fresh=Diagnostics.picture(nativeMode,stamp,now()-asked);
         host.waitForGame=false;
-        trace.track(nativeMode || protect?null:source,stamp[1],context());
+        trace.track(nativeMode || secret?null:source,stamp[1],context);
         area=nativeMode?GameArea.nativeCanvas(source):GameArea.measure(source);
         frame=nativeMode?source:area.normalized(source);
-        return new MaaCycle.Screen(frame,stamp[0],stamp[1]);
+        taken[0]=stamp[0];taken[1]=stamp[1];
+        if(fresh)lookSince=now();
+        return frame;
     }
     public String input(int x,int y,int endY,int duration)throws Exception{
-        check();
-        if(area==null || nativeMode!=host.nativeMode() || now()-stamp[1]>=4500)
+        check();looked();
+        long asked=now(),age=asked-stamp[1];
+        String result="error";
+        try{
+            String reply=send(x,y,endY,duration);
+            result=reply.isEmpty()?"":age>=Waits.frame?"expired":"changed";
+            return reply;
+        }finally{Diagnostics.tapped(stamp[0],age,now()-asked,result);}
+    }
+    private String send(int x,int y,int endY,int duration)throws Exception{
+        if(area==null || nativeMode!=host.nativeMode() || now()-stamp[1]>=Waits.frame)
             return "entry_frame_changed_no_input screen";
         int u=nativeMode?x:area.x(x),v=nativeMode?y:area.y(y);
         try{
@@ -82,32 +159,34 @@ final class CollectTask implements MaaCycle.Port,CraftPass.Host {
             return "entry_frame_changed_no_input "+changed.getMessage();
         }
     }
-    public void skipped(String phase,long frame,String reason){
-        if(Diagnostics.enabled())Diagnostics.event("maa.skip frame="+frame+" "+phase+" "+reason);
+
+    public void progress(String text){host.progress(text);}
+    public void context(String text){context=text;trace.update(text);}
+    public void event(String text){
+        if(!Diagnostics.enabled())return;
+        // The script skips a tap itself when the picture became too old or changed.
+        if(text.startsWith("maa.skip "))Diagnostics.skipped(text,now()-stamp[1]);
+        else Diagnostics.event(text);
     }
-    public void action(String phase,long id,int x,int y,Pending.Send sent){
-        int separator=phase.indexOf(" · ");
-        String key=separator<0?phase:phase.substring(separator+3);
-        String label=phase.startsWith("进入 · ") || phase.startsWith("查余额 · ")?EntryFlow.label(key):MaaReport.action(key);
-        lastAction=label+" · "+(sent==Pending.Send.SENT?"已发送":sent==Pending.Send.NOT_SENT?"未取得操作位置，未发送":"结果待核对");
-        trace.update(context());
-        if(Diagnostics.enabled())Diagnostics.event("maa.action frame="+id+" "+lastAction);
-        if(sent!=Pending.Send.SENT || phase.startsWith("整理 · "))host.progress(lastAction);
+    public void error(Throwable failure){
+        if(!protectedView)Diagnostics.error("maa.collect",failure);
+        // Programming errors, not a wait that ran out or a lost connection.
+        faulty=failure instanceof NullPointerException || failure instanceof IndexOutOfBoundsException
+                || failure instanceof ClassCastException || failure instanceof ArithmeticException;
     }
-    public void observed(OverviewSync cards)throws Exception{
-        checkpoint(cards,null);
-        for(int i=0;i<4;i++){
-            OverviewSync.Slot s=cards.slots[i];
-            if(s.captured<0)continue;
-            progress(Summary.NAMES[i]+" · Lv."+s.level+" · "+s.status()+(s.item.isEmpty()?"":" · "+s.item));
-        }
+
+    public int level(int station){return StationLevel.current(prefs,station);}
+    public void level(int station,int value){StationLevel.choose(prefs,pkg,station,value);}
+    public String recipe(int station){return prefs.getString("recipe"+station,"");}
+    public void record(int station,String state,String item,long end,boolean started){
+        long due=end>0?System.currentTimeMillis()+(end-now()):0;
+        SharedPreferences.Editor write=prefs.edit().putString("state"+station,state)
+            .putLong("end"+station,due).putString(StationStatus.itemKey(pkg,station),item);
+        BatchIncome.record(prefs,write,pkg,station,due,started?opening[station]:null);
+        write.apply();
     }
-    public void checkpoint(OverviewSync cards,Round round)throws Exception{
-        check();records.save(cards,round,now(),System.currentTimeMillis());
-    }
-    public void balance(String text,long captured)throws Exception{
-        check();balance.saveConfirmed(text,captured);
-    }
+    public void balance(String text,long captured){balance.saveConfirmed(text,captured);}
+
     // Resolve the existing market cache only when an idle station needs a plan.
     private CraftSettings bind(int station,boolean ranked){
         MarketGate.Snapshot<ProfitPlan> prices=host.market==null?null:host.market.peek();
@@ -119,7 +198,7 @@ final class CollectTask implements MaaCycle.Port,CraftPass.Host {
                 else host.market.request(MarketGate.Trigger.DEMAND);
             }catch(InterruptedException stop){
                 Thread.currentThread().interrupt();
-                throw new java.util.concurrent.CancellationException("本轮已取消");
+                throw new CancellationException("本轮已取消");
             }catch(ExecutionException | RuntimeException unavailable){
                 prices=host.market.peek();
             }
@@ -127,15 +206,15 @@ final class CollectTask implements MaaCycle.Port,CraftPass.Host {
         if(host.market!=null && host.market.usable(prices))prices.value.cacheNames(prefs);
         return CraftTaskHost.bind(host,prices);
     }
-    public CraftPass.Plan planFor(int station){
-        idle="空闲";
-        java.util.List<String> order;
+    public CraftPlan plan(int station){
+        String idle="空闲";
+        List<String> order;
         try{order=CraftSettings.choices(prefs,station);}
         catch(org.json.JSONException invalid){throw new IllegalStateException("无法读取制造队列",invalid);}
         boolean selected=false;
         for(String name:order)if(!name.trim().isEmpty() && !Production.NONE.equals(name)
                 && !"仅用现有材料".equals(name)){selected=true;break;}
-        if(!selected)return null;
+        if(!selected)return new CraftPlan(new String[0],new long[0],idle);
         plans=bind(station,order.contains(Production.TOP));
         CraftPass.Plan plan=plans.planFor(station);
         if(plan.candidates.length==0 && order.size()==1 && !Production.TOP.equals(order.get(0))){
@@ -145,49 +224,16 @@ final class CollectTask implements MaaCycle.Port,CraftPass.Host {
             else if(RecipeAccess.blocked(prefs,pkg,level,station,name))idle=Summary.RESTRICTED;
             if(!"空闲".equals(idle))progress(Summary.NAMES[station]+" · "+name+" · "+idle);
         }
-        return plan;
+        return new CraftPlan(plan.candidates,plan.caps,idle);
     }
-    public String idleState(){return idle;}
-    public PaymentCheck.Editor editor(){return plans.editor();}
     public void exclude(int station,String name){
         RecipeAccess.exclude(prefs,pkg,StationLevel.current(prefs,station),station,name);
         host.runOnUiThread(host.desk::refreshStrategy);
     }
     public void started(int station,int candidate,String name,int units){
-        BatchIncome opening=BatchIncome.quote(BatchIncome.current(host.market),station,StationLevel.current(prefs,station),name);
-        records.started(station,name,cycle.round.receipts[station],opening);
+        opening[station]=BatchIncome.quote(BatchIncome.current(host.market),station,StationLevel.current(prefs,station),name);
         plans.started(station,candidate,name,units);
     }
-    private String fail(String reason,boolean canRetry){
-        retryableRound=canRetry && mode==Round.Mode.AUTO;
-        failureEpoch=Diagnostics.recording();
-        if(failureEpoch>=0 && !protectedView)failureFrame=trace.snapshot();
-        return withSortWarning(MaaReport.failure(reason,cycle.round));
-    }
-    private String withSortWarning(String text){
-        if(cycle.sortWarning.isEmpty())return text;
-        return text.isEmpty()?cycle.sortWarning:text+"\n"+cycle.sortWarning;
-    }
-    String run(boolean inspectOnly,boolean flowTest)throws Exception{
-        boolean readOnly=inspectOnly || flowTest;
-        try{
-            progress("正在检测游戏画面");
-            boolean done=readOnly?cycle.inspect(flowTest):
-                cycle.collect(this,host.devicePrefs().getBoolean(WarehouseSort.KEY,false));
-            check();
-            if(!done)return fail(cycle.end,!readOnly && cycle.retryable);
-            if(readOnly)return cycle.end;
-            notice=withSortWarning(MaaReport.notice(cycle.round));
-            return MaaReport.rows(cycle.round);
-        }catch(InterruptedException cancelled){throw cancelled;}
-        catch(Exception failure){
-            check();
-            if(!protectedView)Diagnostics.error("maa.collect",failure);
-            String text=protectedView?"支付验证阶段异常，请核对本次结果":failure.getMessage();
-            return fail(text==null?failure.getClass().getSimpleName():text,!readOnly && !protectedView && !(failure instanceof java.util.concurrent.CancellationException));
-        }finally{
-            host.paymentPrivacy(false);release();
-            host.runOnUiThread(host.desk::refreshStrategy);
-        }
-    }
+    public boolean secretReady(){return plans.editor().configured();}
+    public int fillSecret()throws Exception{return plans.editor().fill();}
 }

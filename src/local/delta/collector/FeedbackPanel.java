@@ -16,7 +16,7 @@ final class FeedbackPanel {
     private Switch toggle;
     private Dialog current;
     private String exportId;
-    private boolean destroyed;
+    private boolean destroyed,exporting;
     FeedbackPanel(Main app,Console ui){this.app=app;this.ui=ui;}
     boolean showing(){return current!=null && current.isShowing();}
     void restore(Bundle state){if(state!=null)exportId=state.getString("feedback.export");}
@@ -79,13 +79,14 @@ final class FeedbackPanel {
                 if(value==actual)return;
                 button.setChecked(actual);
                 if(showing() || Diagnostics.saving() || Diagnostics.armed())return;
-                if(Diagnostics.enabled()){Diagnostics.disable();refreshDebugStatus();}
+                if(Diagnostics.enabled())Diagnostics.save();
                 else confirm();
             });
             control.setOnLongClickListener(v->{
-                if(showing() || Diagnostics.enabled() || Diagnostics.saving() || exportId!=null)return true;
-                if(Diagnostics.hasReport())captured(false);
-                else toast("暂无已保存的问题日志");
+                if(showing() || Diagnostics.saving() || exportId!=null)return true;
+                if(Diagnostics.enabled())collect();
+                else if(Diagnostics.hasReport())captured(false);
+                else toast("暂无已保存的调试日志");
                 return true;
             });
         }
@@ -141,16 +142,24 @@ final class FeedbackPanel {
         if(!app.canShowFeedback() || showing() || exportId!=null)return;
         switch(Diagnostics.notice()){
             case INVITE:invite();break;
-            case SAVED:captured(true);break;
-            case CLEAN:success();break;
-            case STORAGE:storage();break;
+            case ERROR:failed();break;
+            case SAVED:
+                if(exporting){exporting=false;Diagnostics.acknowledge(Diagnostics.Notice.SAVED);export();}
+                else captured(true);
+                break;
+            case STORAGE:exporting=false;storage();break;
             default:break;
         }
+    }
+    // Ends the recording. The file picker opens as soon as the ZIP is complete.
+    private void collect(){
+        exporting=Diagnostics.enabled();
+        Diagnostics.save();
     }
     private void confirm(){
         String tip="重启后，助手会从启动时开始记录详细步骤、应用和特权服务的 logcat，并保留最近的游戏截图，帮助开发者排查问题。";
         FeedbackCard card=new FeedbackCard(ui,"bug","开启调试模式？",tip,false);
-        card.paragraph("请重现一次问题。报错或完整运行一轮后自动关闭。截图可能含账号信息，记录仅存本机，不会自动上传。"+(app.taskActive()?"重启会停止当前任务。":""));
+        card.paragraph("开启后会一直记录，直到你长按「调试模式」导出。中途报错会弹窗提醒，没有报错也能导出。截图可能含账号信息，记录仅存本机，不会自动上传。"+(app.taskActive()?"重启会停止当前任务。":""));
         card.actions("取消",this::refreshDebugStatus,"重启",()->{
             if(!Diagnostics.arm()){toast("暂时无法准备调试，请检查存储空间");return;}
             refreshDebugStatus();
@@ -174,19 +183,20 @@ final class FeedbackPanel {
     private void captured(boolean recent){
         Diagnostics.Notice owner=Diagnostics.Notice.SAVED;
         if(!Diagnostics.hasReport()){Diagnostics.acknowledge(owner);storage();return;}
-        FeedbackCard card=new FeedbackCard(ui,"check",recent?"已抓捕日志，前往QQ群反馈":"最近一次问题日志",
+        FeedbackCard card=new FeedbackCard(ui,"check",recent?"已保存调试日志":"最近一次调试日志",
                 "请导出 ZIP 反馈。日志包含手机型号，游戏截图可能含昵称和账号信息，建议检查后私发群主。",recent);
         if(recent)card.paragraph("调试模式已关闭。长按「调试模式」可再次导出。");
         card.actions("导出zip",()->{Diagnostics.acknowledge(owner);export();},
                 "前往QQ群",()->{Diagnostics.acknowledge(owner);group();},true);
         present(card,owner);
     }
-    private void success(){
-        Diagnostics.Notice owner=Diagnostics.Notice.CLEAN;
-        FeedbackCard card=new FeedbackCard(ui,"check","暂未发现报错，但依然建议前往QQ群",
-                "本轮暂未发现报错，已为你自动关闭调试模式。如果问题仍然存在，可以到群里描述复现步骤。",true);
-        card.actions("我知道了",()->Diagnostics.acknowledge(owner),
-                "前往QQ群",()->{Diagnostics.acknowledge(owner);group();},true);
+    private void failed(){
+        Diagnostics.Notice owner=Diagnostics.Notice.ERROR;
+        FeedbackCard card=new FeedbackCard(ui,"bug","任务出错了，日志已记录",
+                "现在导出会同时关闭调试模式。也可以继续记录，之后长按「调试模式」再导出。",false);
+        card.paragraph("日志包含手机型号，游戏截图可能含昵称和账号信息，建议检查后私发群主。");
+        card.actions("导出zip",()->{Diagnostics.acknowledge(owner);collect();},
+                "继续记录",()->Diagnostics.acknowledge(owner),true);
         present(card,owner);
     }
     private void storage(){

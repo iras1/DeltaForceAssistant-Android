@@ -8,7 +8,7 @@ final class Pending {
     private char previous;
     // One window from first offer. Only a delivered or uncertain claim can earn a receipt.
     boolean active() { return sentAt >= 0; }
-    boolean inWindow(long now) { return since < 0 || now-since < 30000; }
+    boolean inWindow(long now) { return since < 0 || now-since < Waits.claim; }
     void pause(long now) {
         interrupt();
         if (since >= 0 && pausedAt < 0) pausedAt=now;
@@ -33,7 +33,8 @@ final class Pending {
             previous = state;
             stableAt = captured;
         }
-        if (active() && state == 'I' && captured-stableAt >= 500) return Outcome.IDLE;
+        // The popup normally follows the idle card. Round counts it as soon as it appears.
+        if (active() && state == 'I' && captured-stableAt >= Waits.idle) return Outcome.IDLE;
         if (active() && state == 'T') return Outcome.TIMER;
         if (active() && !inWindow(now)) return state == 'R' ? Outcome.FAIL : Outcome.UNCONFIRMED;
         if (state != 'R') return Outcome.WAIT;

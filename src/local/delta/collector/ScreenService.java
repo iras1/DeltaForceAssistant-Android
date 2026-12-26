@@ -152,7 +152,9 @@ public class ScreenService extends IScreen.Stub {
     public ScreenService(Context context) { this.context = context; input=new MaaInput(context); patrolTimer=new PatrolTimer(context); }
     @Override public boolean scheduleWake(IBinder owner,String token,long elapsed,long wall){
         if(!ownClient())throw new SecurityException();
-        return patrolTimer.arm(owner,token,elapsed,wall);
+        boolean armed=patrolTimer.arm(owner,token,elapsed,wall);
+        if(armed)WakeGuard.start(context,android.os.Binder.getCallingUid()/100000,token,elapsed,wall);
+        return armed;
     }
     @Override public void cancelWake(String token){
         if(!ownClient())throw new SecurityException();

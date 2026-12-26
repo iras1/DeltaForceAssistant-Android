@@ -49,7 +49,7 @@ final class WakePanel extends Panel {
         }else{
             boolean pin=selected==WakeSecret.PIN;
             boolean recording=!pin && UnlockRecorder.recording();
-            note(pin?"用于数字锁屏。每次到点最多提交一次，失败后停止，需本人确认。":
+            note(pin?"用于数字锁屏。每次到点只输入一次，失败时跳过本轮，下一轮再试。连续 3 次失败会关闭自动解锁。":
                     "点击开始录制后会先锁屏再自动亮屏，你只需像平时一样在系统锁屏上解锁一次；解锁完成即自动结束录制。"
                     +"只录单指操作，不支持指纹和人脸，屏幕尺寸或方向变化后需重录。");
             note("仅在本机加密保存，不随样本导出。自动解锁后，附近的人也能使用手机。");

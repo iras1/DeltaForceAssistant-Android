@@ -9,6 +9,7 @@ final class RoundResources implements AutoCloseable {
     private final RecognitionResources owner;
     private boolean closed;
     final String roundId,version,source;
+    final ResourcePack pack;
     final GameData game;
     final int api=WarehouseTerms.API;
     final List<String> warehouseFullTerms;
@@ -18,6 +19,7 @@ final class RoundResources implements AutoCloseable {
     RoundResources(RecognitionResources owner,String roundId,ResourcePack pack){
         this.owner=owner;
         this.roundId=roundId;
+        this.pack=pack;
         version=pack.id();
         game=pack.game;
         source=pack.source;

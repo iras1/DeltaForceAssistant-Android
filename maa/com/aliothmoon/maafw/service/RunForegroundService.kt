@@ -22,13 +22,19 @@ abstract class RunForegroundService : Service() {
     protected abstract fun buildNotification(test: Boolean): Notification
     protected abstract fun event(message: String)
 
+    /** Android put this service into a new process during a wait. No task owns it yet. */
+    protected open fun recreated() {}
+
+    /** A task has taken over, or the service is ending. */
+    protected open fun released() {}
+
     final override fun onBind(intent: Intent?): IBinder? = null
 
     final override fun onCreate() {
         super.onCreate()
         active = this
         // onStartCommand will supply a startId. Never stop an unacknowledged start from the caller.
-        startAsForeground()
+        if (startAsForeground() && !state.busy) recreated()
     }
 
     final override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -41,6 +47,7 @@ abstract class RunForegroundService : Service() {
         if (!state.busy) {
             stopNow()
         } else {
+            released()
             updateWake(false)
             event(if (state.test) "patrol.maa.test" else "patrol.maa.active")
         }
@@ -92,6 +99,7 @@ abstract class RunForegroundService : Service() {
 
     final override fun onDestroy() {
         if (active === this) active = null
+        released()
         releaseWake()
         event("patrol.maa.stopped")
         super.onDestroy()
@@ -122,6 +130,20 @@ abstract class RunForegroundService : Service() {
         internal fun power(owner: Long, timeoutMs: Long, refresh: Boolean = false) {
             check(Looper.myLooper() == Looper.getMainLooper())
             if (state.power(owner, timeoutMs, refresh)) active?.updateWake(refresh)
+        }
+
+        /** Android can recreate the service in a new process. No task owns it until one starts. */
+        @JvmStatic
+        fun stopUnowned() {
+            val service = active ?: return
+            if (!state.busy && service.startId == 0) service.stopSelf()
+        }
+
+        /** The wait was moved to another time while no task owned the service. */
+        @JvmStatic
+        fun rescheduleUnowned() {
+            val service = active ?: return
+            if (!state.busy && service.startId == 0) service.recreated()
         }
 
         internal fun finish(owner: Long, expiry: Boolean = false) {

@@ -8,16 +8,12 @@ param(
     [Parameter(Mandatory)][string]$Cache,
     [string]$Ndk = $env:ANDROID_NDK_HOME,
     [string]$KotlinCache,
-    [Parameter(Mandatory)][string]$MaaArchive,
     [ValidateSet('Local','Beta','App')][string]$Variant='Local',
     [string]$OutputDirectory,
     [switch]$Offline,
-    [ValidateSet('Original','Slim')]
-    [string]$NativeSize='Slim',
     [string]$ResourceRepository="",
     [string]$ResourceDomain="",
-    [string]$ResourcePublicKey="",
-    [string]$LlvmStripPath
+    [string]$ResourcePublicKey=""
 )
 $ErrorActionPreference='Stop'
 $Jdk=(Resolve-Path -LiteralPath $Jdk).Path
@@ -76,10 +72,11 @@ foreach($part in 'api','provider','shared','aidl','libsu-core','libsu-service'){
 }
 Expand-Component "$Cache/libsu-service.aar" 'assets/main.jar' "$out/main.jar"
 $abi='arm64-v8a'
-. "$PSScriptRoot/tools/MaaNative.ps1"
-New-Item -Type Directory "$out/lib/$abi" -Force | Out-Null
-$native=@(Expand-MaaRuntime $MaaArchive $out $abi)
-# Compile with the versioned C API. The only runtime comes from MaaFramework.
+
+New-Item -Type Directory "$out/lib/$abi","$out/include" -Force | Out-Null
+$native=@("libonnxruntime.so")
+Expand-Component "$Cache/ort.aar" "jni/$abi/libonnxruntime.so" "$out/lib/$abi/libonnxruntime.so"
+# Compile with the versioned C API.
 Expand-Component "$Cache/ort.aar" 'headers/onnxruntime_c_api.h' "$out/include/onnxruntime_c_api.h"
 if (!$Ndk) { throw 'Set ANDROID_NDK_HOME to the Android NDK r27d directory' }
 $clang = Join-Path $Ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe'
@@ -95,17 +92,16 @@ if(([xml]$manifest).manifest.package -cne 'local.delta.collector'){throw 'Unexpe
 $application='local.delta.collector'
 if($Variant -eq 'Local'){
     $application='local.delta.maatest'
-    $manifest=$manifest.Replace('local.delta.collector',$application).Replace('android:versionCode="28"','android:versionCode="32"')
+    $manifest=$manifest.Replace('local.delta.collector',$application).Replace('android:versionCode="30"','android:versionCode="32"')
 }elseif($Variant -eq 'Beta'){
     $application='local.delta.integrationtest021'
     $manifest=$manifest.Replace('local.delta.collector',$application).Replace('android:label="特勤处助手','android:label="特勤处助手Beta')
 }
-New-MaaBridge $clang $out $abi $application
-$native += 'libstation.so'
-if($NativeSize -eq 'Slim'){
-    if(!$LlvmStripPath){ $LlvmStripPath=Join-Path (Split-Path $clang) 'llvm-strip.exe' }
-    & "$PSScriptRoot/tools/Strip-MaaNative.ps1" -Stage $out -Abi $abi -StripPath $LlvmStripPath
-}
+
+Run $clang @('--target=aarch64-linux-android30','-std=c11','-O2','-Wall','-Wextra','-Werror','-fPIC','-shared',
+    '-fstack-protector-strong','-D_FORTIFY_SOURCE=2','-Wl,-z,relro,-z,now,-z,max-page-size=16384',
+    '-Wl,--no-undefined','-Wl,--build-id=sha1','-s',"-I$out/include","$PSScriptRoot/native/legacy_ocr.c",'-ldl','-o',"$out/lib/$abi/libdelta_ocr.so")
+$native += "libdelta_ocr.so"
 $client=Join-Path $src $application.Replace('.','/')
 [void][IO.Directory]::CreateDirectory($client)
 $utf8=[Text.UTF8Encoding]::new($false,$true)
@@ -123,6 +119,8 @@ foreach($file in Get-ChildItem -File -Recurse -LiteralPath "$PSScriptRoot/src/lo
     }
     [IO.File]::WriteAllText($target,$content,$utf8)
 }
+# An updated script is compiled against these names, so they are the same in every variant.
+Copy-Item -Recurse -LiteralPath "$PSScriptRoot/src/local/delta/bridge" -Destination "$src/local/delta/bridge"
 $maaSources=Join-Path $PSScriptRoot 'maa'
 $kotlinSources=@(Get-ChildItem -LiteralPath $maaSources -Recurse -File -Filter '*.kt' | Sort-Object FullName | ForEach-Object FullName)
 $kotlinClasses=Join-Path $out 'maa'

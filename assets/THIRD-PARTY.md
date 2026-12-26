@@ -8,7 +8,7 @@
 - [Shizuku 管理器 v13.6.0](https://github.com/RikkaApps/Shizuku/releases/tag/v13.6.0)（RikkaApps）。shizuku.apk 为官方发布的原始独立安装包，未修改、未重签。代码许可见 Shizuku-Manager-LICENSE.txt，图标与分发例外见[上游说明](https://github.com/RikkaApps/Shizuku/tree/v13.6.0#license)。
 - [Shizuku API](https://github.com/RikkaApps/Shizuku-API) 13.1.5（RikkaW，MIT），api、provider、shared、aidl。见 Shizuku-LICENSE.txt。
 - [libsu](https://github.com/topjohnwu/libsu/tree/6.0.0) 6.0.0（topjohnwu，Apache-2.0），core、service 及 service 内的 main.jar。见 libsu-LICENSE.txt。
-- ONNX Runtime（Microsoft，MIT）原生库由 MaaFramework Android ARM64 发行包提供。旧版文字识别使用 onnxruntime-android 1.20.0 的 C API 头文件编译，与 Maa 共用一份原生库。随附 ONNXRuntime-LICENSE.txt 和历史 ONNXRuntime-ThirdPartyNotices.txt。
+- [ONNX Runtime](https://github.com/microsoft/onnxruntime/tree/v1.20.0) 1.20.0（Microsoft，MIT）。原生库和 C API 头文件来自官方 onnxruntime-android 发行包，未修改。随附 ONNXRuntime-LICENSE.txt 和 ONNXRuntime-ThirdPartyNotices.txt。
 - 行情来自 [moligod](https://moligod.com/crafting/)。recipe_icons.json 保存链接与品质信息，未内置远端物品图。游戏名称、界面片段、第三方图像及行情数据的权利归各权利人，软件许可不延伸到这些内容。
 - 应用图标为以《三角洲行动》麦晓雯形象及哈夫币元素为基础的二次创作，构图参考《明日方舟》维什戴尔表情图。应用图标与游戏界面识别模板均不在原创代码许可范围内。本项目与相关游戏官方及其他 MAA 项目没有合作或隶属关系。
 
@@ -16,9 +16,11 @@
 
 **2026-12-21 修改声明**　特勤处助手贡献者从 [Aliothmoon/MaaFwApp v0.3.0](https://github.com/Aliothmoon/MaaFwApp/tree/66ba63ed6f7beb5bfaa712737f8a30715388c227) 引入九份未改动的 Kotlin 源码，另有 43 份改编文件和 6 份本地实现。涉及前台服务、巡检交接、双屏采集与预览、输入、分身启停与活动管理、电源与权限、手势格式转换、Shizuku 和 Root 工作进程、Binder 握手与退出。部分原生采集与帧管理逻辑移植至 Kotlin。保留助手的游戏识别、业务校验和本地存储。运行层目录各文件对应的上游路径、修改类型及哈希见随附源码的 docs/MaaSources.json。
 
+**2026-12-25 修改声明**　特勤处助手贡献者依据 [MaaFwApp 2026-12-24 的版本](https://github.com/Aliothmoon/MaaFwApp/tree/41c6c014004897f48fc0be30ea11f69d38997398) 更新屏幕唤醒与解锁，涉及息屏唤醒后的等待时间、点亮方式，以及系统取消解除锁屏请求时的单次重发。改动位于 WakeUnlockController.kt、ScreenPower.java、UnlockSession.java 和 KeyguardDismissal.java。参考文件为其 WakeUnlockController.kt、WakeKeyguardSupport.kt、PowerManager.java 和 WindowManager.java，采用 AGPL-3.0。同一版本的 ScheduleWakeDaemon、ScheduleDaemonHost 和 ScheduleWakeActivity 启发了 WakeGuard.java 与 WakeEntry.java，即助手被系统停止后由独立的 Shell 进程到点叫起。这两个文件由特勤处助手自行编写，没有使用上游代码。
+
 本项目按 GNU AGPL 第 3 版提供对应源码和构建脚本。随包提供 MaaFwApp-AGPL-3.0.txt 和 Maa-Runtime-NOTICE.txt。本地构建由特勤处助手独立维护。
 
-- 单击时序参考 [MaaFramework v6.0.0](https://github.com/MaaXYZ/MaaFramework/blob/eef3b7d052259603924e8079a87985ef9e9efbec/source/MaaFramework/Controller/ControllerAgent.cpp#L466-L469) 的控制器行为，在两次触控事件间隔 50 毫秒。当前打包 [MaaFramework v6.0.0](https://github.com/MaaXYZ/MaaFramework/releases/tag/v6.0.0) 的原生引擎、控制器及随附的 OpenCV、FastDeploy、ncnn、ONNX Runtime 和 C++ 运行库。引擎许可原文见 MaaFramework-LICENSE.txt。2026-12-23 本项目通过独立 JNI 适配代码调用，未改动引擎动态库。
+- 单击时序参考 [MaaFramework v6.0.0](https://github.com/MaaXYZ/MaaFramework/blob/eef3b7d052259603924e8079a87985ef9e9efbec/source/MaaFramework/Controller/ControllerAgent.cpp#L466-L469) 的控制器行为，在两次触控事件间隔 50 毫秒。NativeVision.java 的模板、颜色与文字匹配规则参照 [MaaFramework v6.0.0](https://github.com/MaaXYZ/MaaFramework/releases/tag/v6.0.0) 的 Vision 源码，以 Java 重新实现。LegacyOcr.java 中补充识别的缩放、补边与置信度规则参照其使用的 [FastDeploy](https://github.com/MaaXYZ/FastDeploy)（Apache-2.0，见 Apache-2.0.txt）。自本版起不再打包 MaaFramework 的动态库。许可原文见 MaaFramework-LICENSE.txt。
 - Android 系统封装沿用 MaaFwApp 的第三方代码来源，包括 [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy)。Apache-2.0 全文见 Apache-2.0.txt。
 - APK 含 JetBrains 及贡献者的 [Kotlin 标准库](https://github.com/JetBrains/kotlin) 2.3.21 与 [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) 1.8.0，使用 Apache-2.0。编译器与 D8 仅用于构建。
 - 本实验版独立维护，与 MaaEnd、MaaFwApp、MaaFramework 及游戏官方均无隶属关系。以下历史实现说明保留各版本来源。本版虚拟屏和特权连接的实际接入见随附源码的 docs/MAA.md。

@@ -1,6 +1,7 @@
 // Adapted 2026-12-21 for Delta Assistant (AGPL-3.0). MaaFwApp v0.3.0 @ 66ba63ed
 // app/src/main/java/com/aliothmoon/maafw/remote/internal/WakeUnlockController.kt
 // Share directional power requests and cancellable observations. Host-owned input, no power toggle.
+// Settling after a cold wake and the single repeated dismissal follow main @ 41c6c014.
 package com.aliothmoon.maafw.remote.internal
 
 import com.aliothmoon.maafw.remote.internal.ScreenPowerAttempts.SleepAction
@@ -72,6 +73,9 @@ object WakeUnlockController {
         fun sleepDisplay()
         fun wakeDisplay(): Boolean
         fun dismiss(): Boolean
+
+        /** True once after the system has cancelled or refused the last dismissal. */
+        fun dismissInterrupted(): Boolean
         fun pause(ms: Long)
         fun now(): Long
         fun waitFor(ms: Long, condition: BooleanSupplier): Boolean
@@ -82,12 +86,20 @@ object WakeUnlockController {
 
     private const val KEYGUARD_GONE_TIMEOUT_MS = 5_000L
     private const val LOCK_SETTLE_MS = 500L
-    private const val GESTURE_SETTLE_MS = 800L
+    private const val POST_WAKE_DISMISS_DELAY_MS = 300L
+    private const val REDISMISS_DELAY_MS = 300L
+    private const val REDISMISS_SETTLE_MS = 1_200L
+    private const val BOUNCER_SETTLE_MAX_MS = 5_000L
     private const val DIGIT_GAP_MS = 50L
     private const val PIN_INJECT_BUDGET_MS = 1_000L
 
+    // The alarm or an earlier call has often lit the screen already, so every attempt
+    // allows for a display that has only just come on.
     @JvmStatic fun bouncerSettleMs(wakeCostMs: Long): Long =
-        1200L + 2L * wakeCostMs.coerceIn(0L, 1900L)
+        (2000L + 2L * wakeCostMs.coerceIn(0L, 5000L)).coerceAtMost(BOUNCER_SETTLE_MAX_MS)
+
+    @JvmStatic fun gestureSettleMs(wakeCostMs: Long): Long =
+        (2400L + 2L * wakeCostMs.coerceIn(0L, 5000L)).coerceAtMost(3000L)
 
     @JvmStatic fun lockAndSleep(h: Host): Int {
         if (h.cancelled()) return Result.RECORD_CANCELLED
@@ -126,18 +138,20 @@ object WakeUnlockController {
         if (gesture != null) {
             // The recording starts on the first lock screen, before dismissal.
             if (gesture.isEmpty()) return Result.GESTURE_EMPTY
-            h.pause(GESTURE_SETTLE_MS)
+            h.pause(gestureSettleMs(wakeCost))
             if (h.cancelled() || !h.keyguard()) return verify(h)
             val code = h.replay(gesture)
             if (code != Result.OK) return code
             return verify(h)
         }
         val secure = h.secure()
+        h.pause(POST_WAKE_DISMISS_DELAY_MS)
+        if (h.cancelled() || !h.keyguard()) return verify(h)
         if (!h.dismiss()) return Result.UNSUPPORTED
         if (!secure) return verify(h)
         if (pin == null || pin.size !in 4..16 || pin.any { it.toInt() !in 0..9 })
             return Result.CREDENTIAL_REQUIRED
-        h.pause(bouncerSettleMs(wakeCost))
+        awaitBouncer(h, bouncerSettleMs(wakeCost))
         val injectStart = h.now()
         for (digit in pin) {
             if (h.cancelled() || !h.keyguard() || !h.sendDigit(digit.toInt())) return verify(h)
@@ -147,6 +161,22 @@ object WakeUnlockController {
         val pad = PIN_INJECT_BUDGET_MS - (h.now() - injectStart)
         if (pad > 0 && !h.cancelled()) h.pause(pad)
         return verify(h)
+    }
+
+    /** Wait for the password page. Repeat only the dismissal, and only once. Never the input. */
+    private fun awaitBouncer(h: Host, settleMs: Long) {
+        val limit = h.now() + BOUNCER_SETTLE_MAX_MS
+        var until = h.now() + settleMs
+        var repeated = false
+        while (!h.cancelled() && h.keyguard() && h.now() < until) {
+            if (!repeated && h.dismissInterrupted()) {
+                repeated = true
+                h.pause(REDISMISS_DELAY_MS)
+                if (h.cancelled() || !h.keyguard()) return
+                if (h.dismiss()) until = (h.now() + REDISMISS_SETTLE_MS).coerceAtMost(limit)
+            }
+            h.pause(100L)
+        }
     }
 
     private fun verify(h: Host): Int {

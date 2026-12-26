@@ -26,6 +26,17 @@ final class WakeSecret {
         edit.apply();
     }
     static boolean enabled(SharedPreferences p){return p.getBoolean("patrolUnlock",true);}
+    // Like MaaFwApp, a failed unlock skips one round only. Five wrong entries make Android lock
+    // the owner out as well, so stop before that and wait for the setting to be checked.
+    private static final int FAILURES=3;
+    static void outcome(SharedPreferences p,boolean unlocked){
+        int failed=unlocked?0:p.getInt("unlockFailures",0)+1;
+        SharedPreferences.Editor edit=p.edit();
+        if(failed>=FAILURES)edit.putBoolean("patrolUnlock",false);
+        if(failed==0 || failed>=FAILURES)edit.remove("unlockFailures");
+        else edit.putInt("unlockFailures",failed);
+        edit.apply();
+    }
     static boolean automatic(SharedPreferences p){
         return enabled(p) && mode(p)!=NONE;
     }
@@ -56,7 +67,7 @@ final class WakeSecret {
             String value=Base64.encodeToString(c.getIV(),Base64.NO_WRAP)+"."+
                     Base64.encodeToString(c.doFinal(data),Base64.NO_WRAP);
             p.edit().putString("wakeSecret"+mode,value).putInt("wakeMethod",mode)
-                    .putBoolean("patrolUnlock",true).remove("wakeResult").apply();
+                    .putBoolean("patrolUnlock",true).remove("wakeResult").remove("unlockFailures").apply();
         }finally{Arrays.fill(data,(byte)0);}
     }
     static byte[] read(SharedPreferences p,int mode)throws Exception{

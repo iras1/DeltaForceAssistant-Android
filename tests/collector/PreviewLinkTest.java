@@ -26,7 +26,8 @@ public final class PreviewLinkTest {
         check(p.sample(103000,16,"Exception",null)==PAUSE);
         check(p.sample(103100,17,"Exception","Exception")==OK);
         check(p.sample(103600,18,"Exception","Exception")==PAUSE);
-        check(p.sample(104000,19,"Exception","Exception")==EXPIRED);
+        check(p.sample(105100,19,"Exception","Exception")==OK);
+        check(p.sample(193000,20,"Exception","Exception")==EXPIRED);
         p=new PreviewLink();
         check(p.sample(10,1,"Wait",null)==PAUSE);
         check(p.sample(510,2,"Overview",null)==PAUSE);

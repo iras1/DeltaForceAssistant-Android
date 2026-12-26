@@ -10,9 +10,9 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** A single, explicitly consented reproduction. The UI and control-service logs stay local. */
+/** Explicitly consented recording, from the switch until the export. The UI and control-service logs stay local. */
 public final class Diagnostics extends Application {
-    enum Notice { NONE, INVITE, SAVED, CLEAN, STORAGE }
+    enum Notice { NONE, INVITE, ERROR, SAVED, STORAGE }
     private static final Handler main=new Handler(Looper.getMainLooper());
     private static final ExecutorService io=Executors.newSingleThreadExecutor(r->new Thread(r,"diagnostic-writer"));
     private static final AtomicInteger queued=new AtomicInteger(),dropped=new AtomicInteger();
@@ -20,6 +20,100 @@ public final class Diagnostics extends Application {
     private static volatile int generation;
     private static volatile SessionFiles session;
     private static volatile DebugFrames frames;
+    private static final RunLog.Warnings warnings=new RunLog.Warnings();
+    static synchronized void recordLine(String stamp,String message){
+        if(!active || saving)return;
+        String filtered=DebugStore.safeRun(message).trim();
+        if(warnings.add(stamp,message,filtered)){
+            event("warning "+filtered);
+            mark(1);
+            if(frames!=null)frames.pinWarning();
+            pinShots();
+        }
+    }
+    // The most serious result since the last kept pictures, and in the whole recording.
+    private static int round,worst,errors;
+    private static String focus="-",problem="",problemSteps="";
+    private static boolean resumed;
+    private static void mark(int rank){
+        round=Math.max(round,rank);
+        if(rank>=worst && !"-".equals(taskId)){worst=rank;focus=taskId;}
+    }
+    private static final WorkStats work=new WorkStats();
+    private static long sameAt;
+    private static final AtomicInteger shooting=new AtomicInteger();
+    private static void pinShots(){
+        SessionFiles files=session;
+        io.execute(()->{try{files.pinShots();}catch(IOException | RuntimeException e){writeFailed=true;}});
+    }
+    /** Every picture the script asks for, also one it has already seen. True when it is new. */
+    static boolean picture(boolean primary,long[] stamp,long tookMs){
+        if(!active)return false;
+        long now=SystemClock.elapsedRealtime(),age=now-stamp[1];
+        if(work.picture(primary,stamp[0],stamp[1],age,tookMs)){
+            event("look frame="+stamp[0]+" ageMs="+age+" tookMs="+tookMs+" screen="+(primary?"native":"virtual")
+                    +(work.rate<0?"":String.format(Locale.ROOT," fps=%.1f",work.rate)));
+            return true;
+        }
+        if(now-sameAt>=2000){sameAt=now;event("look.same frame="+stamp[0]+" ageMs="+age);}
+        return false;
+    }
+    static void noPicture(boolean primary,long waitedMs){
+        if(!active)return;
+        work.none(primary);event("look.none waitedMs="+waitedMs);
+    }
+    static void looked(long frame,long ms){
+        if(!active)return;
+        work.looked(ms);event("look.done frame="+frame+" ms="+ms);
+    }
+    /** Empty result when the tap or swipe was sent. */
+    static void tapped(long frame,long ageMs,long tookMs,String result){
+        if(!active)return;
+        if(result.isEmpty())work.sent(ageMs);else work.missed(result);
+        event("tap frame="+frame+" ageMs="+ageMs+" tookMs="+tookMs+" "+(result.isEmpty()?"sent":"NOT_SENT "+result));
+    }
+    static void skipped(String why,long ageMs){
+        if(!active)return;
+        if(!why.endsWith(" at input"))work.missed(why); // counted by tapped()
+        event(why+" ageMs="+ageMs);
+    }
+    private static void shoot(DebugFrames f,boolean tap){
+        if(shooting.get()>=4)return;
+        android.graphics.Bitmap small;
+        try{small=f.shot(tap);}
+        catch(RuntimeException | OutOfMemoryError unavailable){return;}
+        if(small==null)return;
+        String name=new java.text.SimpleDateFormat("MMdd-HHmmss-SSS",Locale.ROOT).format(new Date())+"-f"+f.shotFrame()+(tap?"-tap":"");
+        event("timeline "+name);
+        SessionFiles files=session;
+        shooting.incrementAndGet();
+        io.execute(()->{
+            try{
+                ByteArrayOutputStream jpeg=new ByteArrayOutputStream();
+                if(small.compress(android.graphics.Bitmap.CompressFormat.JPEG,60,jpeg))files.shot(name,jpeg.toByteArray());
+            }catch(IOException | RuntimeException | OutOfMemoryError e){writeFailed=true;}
+            finally{release(small);shooting.decrementAndGet();}
+        });
+    }
+    /** After a round, an error or a task. The recording itself continues. */
+    static synchronized void keepFrames(){
+        DebugFrames done=frames;
+        if(!active || done==null)return;
+        event("work\n"+work.report().trim());
+        int rank=round;
+        round=0;
+        if(done.empty())return;
+        SessionFiles files=session;
+        DebugFrames next=new DebugFrames();
+        next.begin(taskId);
+        frames=next;
+        done.freeze();
+        io.execute(()->{
+            try{files.keep(rank,done::append);}
+            catch(IOException | RuntimeException | OutOfMemoryError e){writeFailed=true;}
+            finally{done.clear();}
+        });
+    }
     private static volatile DiagnosticStreams streams;
     private static SharedPreferences prefs;
     private static Diagnostics app;
@@ -59,6 +153,7 @@ public final class Diagnostics extends Application {
     }
     static void beginTask(String id){
         taskId=id;
+        if(active)synchronized(Diagnostics.class){mark(0);}
         DebugFrames f=frames;
         if(active && f!=null)f.begin(id);
         event("task.begin");
@@ -66,21 +161,19 @@ public final class Diagnostics extends Application {
     }
     static void endTask(String id){
         if(!taskId.equals(id))return;
+        keepFrames();
         taskId="-";
-        DebugFrames f=frames;
-        if(active && f!=null)f.clear();
     }
     static void frame(String pkg,android.graphics.Bitmap image,long[] stamp,boolean primary){
         DebugFrames f=frames;
         String id=workerId.get();
         if(!active || f==null || id==null || stamp==null)return;
         f.remember(id,pkg,image,stamp[0],primary);
-        if(active)event("recognizer.frame="+stamp[0]+" ageMs="+(SystemClock.elapsedRealtime()-stamp[1])
-                +" size="+image.getWidth()+"x"+image.getHeight()+" native="+primary);
+        shoot(f,false);
     }
     static void input(int x,int y,int ex,int ey,int duration){
         DebugFrames f=frames;
-        if(active && f!=null)f.beforeInput(workerId.get(),x,y,ex,ey,duration);
+        if(active && f!=null){f.beforeInput(workerId.get(),x,y,ex,ey,duration);shoot(f,true);}
     }
     static void connected(IScreen remote,boolean root){
         DiagnosticStreams current=streams;
@@ -131,11 +224,14 @@ public final class Diagnostics extends Application {
         if("armed".equals(phase) || "recording".equals(phase) || "sealing".equals(phase)){
             try{
                 session=new SessionFiles(getNoBackupFilesDir(),prefs.getString("session",""));
-                if("armed".equals(phase)){
-                    if(!prefs.edit().putString("phase","recording").commit())throw new IOException("session state");
-                    active=justStarted=true;generation++;
+                if(!"sealing".equals(phase)){
+                    justStarted="armed".equals(phase);
+                    // The system may close the app between two rounds. The switch stays on until the export.
+                    resumed=!justStarted;
+                    if(justStarted && !prefs.edit().putString("phase","recording").commit())throw new IOException("session state");
+                    active=true;generation++;
                     frames=new DebugFrames();
-                    write(line("record.start diagnostic=5 stage=attachBaseContext sdk="+Build.VERSION.SDK_INT
+                    write(line((resumed?"record.resume":"record.start")+" diagnostic=6 stage=attachBaseContext sdk="+Build.VERSION.SDK_INT
                             +" process="+android.os.Process.myPid()+" android="+Build.VERSION.RELEASE
                             +" device="+Build.MANUFACTURER+"/"+Build.MODEL));
                     android.util.Log.i("DeltaDiag","application.attach");
@@ -151,7 +247,10 @@ public final class Diagnostics extends Application {
         Thread.setDefaultUncaughtExceptionHandler((thread,failure)->{
             try{
                 // No screenshot, Binder, ZIP work or waiting for the UI on a crashing thread.
-                if(active && session!=null)session.events.add(line("CRASH tid="+thread.getId()+" "+DebugStore.trace(failure)));
+                if(active && session!=null){
+                    session.events.add(line("CRASH tid="+thread.getId()+" "+DebugStore.trace(failure)));
+                    prefs.edit().putString("notice",Notice.ERROR.name()).commit();
+                }
             }catch(Throwable ignored){}
             finally{if(original!=null)original.uncaughtException(thread,failure);}
         });
@@ -163,7 +262,7 @@ public final class Diagnostics extends Application {
             SessionFiles old=session;
             io.execute(()->{
                 write(line("record.recover interrupted=true"));
-                seal(old,null,"-","上次调试进程已退出，已恢复结束前写入的记录。","",false);
+                seal(old,"-","上次保存没有完成，已恢复结束前写入的记录。","",false);
             });
         }else if(active){
             android.util.Log.i("DeltaDiag","application.create");
@@ -199,7 +298,9 @@ public final class Diagnostics extends Application {
                             +" battery="+app.getSystemService(BatteryManager.class).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
                             +" network="+(app.getSystemService(ConnectivityManager.class).getActiveNetwork()!=null)
                             +" heapMB="+((rt.totalMemory()-rt.freeMemory())>>20)+" freeMB="+(mem.availMem>>20)
-                            +" lowMemory="+mem.lowMemory+" dropped="+dropped.get());
+                            +" lowMemory="+mem.lowMemory+" dropped="+dropped.get()
+                            +" thermal="+pm.getCurrentThermalStatus()+" cpuMs="+android.os.Process.getElapsedCpuTime()
+                            +" importance="+importance());
                 }catch(RuntimeException e){error("pulse",e);}
                 if(!posted){
                     posted=true;
@@ -218,6 +319,11 @@ public final class Diagnostics extends Application {
             boolean first=true;
             volatile boolean posted;
         },0,10000);
+    }
+    private static int importance(){
+        ActivityManager.RunningAppProcessInfo own=new ActivityManager.RunningAppProcessInfo();
+        ActivityManager.getMyMemoryState(own);
+        return own.importance;
     }
     @Override public void onTrimMemory(int level){super.onTrimMemory(level);if(active)event("memory.trim "+level);}
     private static String line(String data){
@@ -278,6 +384,7 @@ public final class Diagnostics extends Application {
         }catch(Exception ignored){}
         return "特勤处助手 "+version+"\nAndroid "+Build.VERSION.RELEASE+" (API "+Build.VERSION.SDK_INT+")"
                 +"\n设备 "+Build.MANUFACTURER+" "+Build.MODEL+"\nABI "+Build.SUPPORTED_ABIS[0]
+                +"\n芯片 "+(Build.VERSION.SDK_INT>=31?Build.SOC_MODEL:Build.HARDWARE)+"，"+Runtime.getRuntime().availableProcessors()+" 核"
                 +"\n记录时间 "+java.time.Instant.now()+"\n当前进程丢弃记录 "+dropped.get()+"\n";
     }
     static void release(android.graphics.Bitmap bitmap){
@@ -289,65 +396,61 @@ public final class Diagnostics extends Application {
         if(!active)return;
         event("observation type="+kind+" "+details);
     }
-    static void failure(String reason,String steps,String context){
+    static synchronized void failure(String reason,String steps,String context){
         if(saving || armed())return;
         if(!active){
             if(pending==Notice.NONE && invitations.failed(taskId))post(Notice.INVITE);
             return;
         }
         String safe=DebugStore.safeRun(reason).trim();
-        event("ERROR session.terminal "+safe);
-        finish(Notice.SAVED,"问题 "+safe+"\n"+context,DebugStore.safeRun(steps));
+        event("ERROR session.terminal "+safe+"\n"+context);
+        errors++;
+        problem=safe+"\n"+context;
+        problemSteps=DebugStore.safeRun(steps);
+        mark(2);
+        android.util.Log.i("DeltaDiag","round.error");
+        keepFrames();
+        pinShots();
+        post(Notice.ERROR);
     }
-    static void complete(){if(active)finish(Notice.CLEAN,"","");}
-    static void disable(){if(active)finish(Notice.NONE,"","");}
-    private static synchronized void finish(Notice kind,String reason,String steps){
+    /** Ends the recording, with or without an error. A running task continues. */
+    static synchronized void save(){
         if(!active || saving)return;
-        String id=taskId;
-        boolean failed=kind==Notice.SAVED;
-        android.util.Log.i("DeltaDiag",failed?"round.error":kind==Notice.CLEAN?"round.completed":"capture.end");
-        event("record.stop result="+kind+" task="+id);
+        keepFrames();
+        String id=focus;
+        String header=(errors>0?"报错 "+errors+" 次，最近一次 "+problem:resumed?"最近一次启动后没有报错":"没有报错")+
+                "\n"+(warnings.any()?warnings.report():"没有黄色警告")+"\n\n"+work.report()+
+                (resumed?"\n助手中途重新启动过，更早的报错和警告见 diagnostic.log":"");
+        String timeline=problemSteps.isEmpty()?warnings.steps():
+                "【最近一次报错时】\n"+problemSteps+"\n【保存前】\n"+warnings.steps();
+        android.util.Log.i("DeltaDiag","capture.end");
+        event("record.stop errors="+errors+" task="+id);
         saving=true;active=false;generation++;
         if(pulse!=null){pulse.cancel();pulse=null;}
         SessionFiles files=session;
         DiagnosticStreams cats=streams;streams=null;
-        DebugFrames pictures=frames;frames=null;
-        if(pictures!=null)pictures.freeze();
-        SharedPreferences.Editor state=prefs.edit();
-        if(failed)state.putString("phase","sealing");
-        else state.remove("phase").remove("session");
-        state.apply();
+        DebugFrames rest=frames;frames=null;
+        if(rest!=null){rest.freeze();rest.clear();}
+        prefs.edit().putString("phase","sealing").apply();
         notifyLogs();
         io.execute(()->{
             try{if(cats!=null)cats.close();}
             catch(RuntimeException e){write(line(id,"logcat.close failed "+e.getClass().getSimpleName()));}
-            if(failed){
-                seal(files,pictures,id,reason,steps,true);
-            }else{
-                if(pictures!=null)pictures.clear();
-                files.discard(false);
-                main.post(()->{
-                    saving=false;
-                    if(kind==Notice.CLEAN && pending==Notice.NONE)post(Notice.CLEAN);
-                    else notifyLogs();
-                });
-            }
+            seal(files,id,header,timeline,true);
         });
     }
-    private static void seal(SessionFiles files,DebugFrames pictures,String id,String reason,String steps,boolean fresh){
+    private static void seal(SessionFiles files,String id,String reason,String steps,boolean fresh){
         Notice result=Notice.SAVED;
         String before=prefs.getString("ready","");
         try{
             String header="记录编号 "+files.id+"\n任务编号 "+id+"\n"+reason+
                     "\n\n主程序和控制服务的日志按当前进程过滤，敏感字段会隐藏。"+
-                    "\n请按帧号和时间核对 frames/index.txt。图片可能含游戏账号信息，建议仅私发群主。\n";
+                    "\ntimeline 里是按时间排列的过程画面，f 后面是帧号，带 tap 的是点击前的画面。原图见 frames/index.txt。\n图片可能含游戏账号信息，建议仅私发群主。\n";
             String info=device()+"会话 "+files.id+"\n部分写入失败 "+writeFailed+
                     "\n启动和操作事件见 diagnostic.log。服务未连接时仅有连接状态。\n";
             if(fresh || !files.ready.isFile()){
                 try{
-                    files.seal(info,header,steps,id,pictures==null?
-                            zip->SessionFiles.text(zip,"frames/index.txt","进程中断，没有保存内存中的画面。\n"):
-                            pictures::append);
+                    files.seal(info,header,steps,id,files::pictures);
                 }catch(IOException|RuntimeException|OutOfMemoryError imageFailure){
                     files.seal(info,header+"\n图片保存失败，已保留日志。\n",steps,id,null);
                 }
@@ -364,7 +467,6 @@ public final class Diagnostics extends Application {
             // Keep this session for retry on the next launch. Never offer an older ZIP as this report.
             prefs.edit().putString("phase","sealing").putString("notice",result.name()).commit();
         }finally{
-            if(pictures!=null)pictures.clear();
             final Notice show=result;
             main.post(()->{saving=false;pending=show;notifyLogs();});
         }

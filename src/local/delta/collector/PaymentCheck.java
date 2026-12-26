@@ -9,7 +9,7 @@ final class PaymentCheck {
     enum Request { WAIT, FOCUS, CONFIRM, STOP }
     private final Editor editor;
     private long prior=-1;
-    private int x,y,length;
+    private int x,y,length,misses;
     private boolean attempted,submitted,acknowledged,resolved;
     String error="";
     boolean retryable;
@@ -40,9 +40,7 @@ final class PaymentCheck {
         if(submitted || v.backX<0 || v.backY<0 || now-v.frame.captured>3000 || attempted && !v.masked){
             clearReading();return Request.WAIT;
         }
-        boolean stable=prior>=0 && v.frame.captured>prior && v.frame.captured-prior<=3000 && same(v);
         prior=v.frame.captured;x=v.backX;y=v.backY;
-        if(!stable)return Request.WAIT;
         if(!attempted && (editor==null || !editor.configured()))
             return retryNextRound("请在更多选项中设置游戏二级密码");
         return attempted?Request.CONFIRM:Request.FOCUS;
@@ -66,6 +64,10 @@ final class PaymentCheck {
             if(ex instanceof InterruptedException)Thread.currentThread().interrupt();
             length=0;
         }
-        if(length<=0)retryNextRound("未能确认二级密码输入，请手动核对，未重复操作");
+        if(length>0)return;
+        // The game can ignore a tap while the dialog is still opening. The editor only accepts an
+        // empty field and replaces its text, so another tap cannot enter the password twice.
+        if(++misses<3)attempted=false;
+        else retryNextRound("未能确认二级密码输入，请手动核对");
     }
 }

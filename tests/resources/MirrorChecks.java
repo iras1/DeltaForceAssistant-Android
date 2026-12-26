@@ -30,7 +30,7 @@ public final class MirrorChecks {
     static KeyPair key;
     static ResourcePack.Verifier verifier;
     static final long SECOND=TimeUnit.SECONDS.toNanos(1);
-    static final String PAYLOAD="/game-data.json";
+    static final String PAYLOAD="/script.zip";
     static final String OBJECT=LocalRelease.R2+"resources-v";
     static final List<String> R2_PATHS=Arrays.asList(LocalRelease.R2+"latest/manifest.json",
             LocalRelease.R2+"latest/manifest.sig",OBJECT+"1"+PAYLOAD);
@@ -81,7 +81,7 @@ public final class MirrorChecks {
             catch(IllegalArgumentException expected){count++;}
         }
         check(ResourceMirrors.configured("","")==null && ResourceMirrors.configured("/unknown","r2.dev")==null,"offline");
-        State initial=State.initial();
+        State initial=State.initial(true);
         check(ResourceMirrors.configured("",LocalRelease.CUSTOM).preferred(initial,0).origin==Origin.R2,"only custom");
         check(ResourceMirrors.configured(LocalRelease.REPO,"r2.dev").policy(initial).equals("单一渠道 · GitHub Releases"),
                 "invalid mirror isolated");
@@ -94,14 +94,15 @@ public final class MirrorChecks {
         catch(IllegalArgumentException expected){count++;}
         ResourcePack.Verifier temp=r2.cloudMirror(mirror);
         gh.mirror(mirror);
-        for(String dir:new String[]{"releases/download/resources-v1","releases/latest/download",
-                "r2/recognition/v2/latest","r2/recognition/v2/resources-v1"}){
+        for(String dir:new String[]{"releases/download/resources-v1","releases/download/recognition-v3",
+                "r2/recognition/v3/latest","r2/recognition/v3/resources-v1"}){
             check(Arrays.equals(r2.raw,Files.readAllBytes(mirror.resolve(dir+"/manifest.json"))),"one manifest");
             check(Arrays.equals(r2.signature,Files.readAllBytes(mirror.resolve(dir+"/manifest.sig"))),"one signature");
         }
-        check(Arrays.equals(r2.data,gh.data) && Arrays.equals(r2.data,sample),"identical payload");
+        check(Arrays.equals(r2.data,gh.data) && Arrays.equals(r2.data,ResourcePackager.pack(sample)),"identical payload");
         RecognitionResources cloud=new RecognitionResources(new ResourceStore(work.resolve("r2-alone"),temp),new ResourceMirrors(r2.cloud,null),Runnable::run,ResourceChecks.spacedChecks());
-        check(!cloud.check(true) && r2.requests.isEmpty(),"no network before opt-in");
+        check(cloud.status().state.enabled && r2.requests.isEmpty(),"on by default, no network before a check");
+        check(cloud.control(Control.DISABLE) && !cloud.check(true) && r2.requests.isEmpty(),"no network once turned off");
         enabled(cloud);
         r2.chunked=true;
         fetch(cloud,1,Origin.R2);
@@ -151,14 +152,14 @@ public final class MirrorChecks {
         order.clear();
         r2.signature[0]^=1;
         fetch(h,2,Origin.GITHUB);
-        check(order.get(0)==Origin.R2 && r2.requests.size()==2 && gh.requests.size()==8,"wrong R2 signature -> GitHub");
+        check(order.get(0)==Origin.R2 && r2.requests.size()==2 && gh.requests.size()==6,"wrong R2 signature -> GitHub");
         check(h.status().state.previous.origin==Origin.R2 && h.status().state.lastOrigin==Origin.GITHUB,"origin history");
         h=app("switch",routes);
         same(gh,r2,2);
         order.clear();
         gh.data[0]^=1;
         fetch(h,2,Origin.GITHUB);
-        check(order.get(0)==Origin.GITHUB && gh.requests.size()==8 && r2.requests.size()==3,"bad GitHub content -> R2");
+        check(order.get(0)==Origin.GITHUB && gh.requests.size()==6 && r2.requests.size()==3,"bad GitHub content -> R2");
         check(h.status().state.lastOrigin==Origin.R2 && h.status().state.previous.version==1,"same-version check preserves origin");
         h=app("switch",routes);
         expect(h,2,Origin.GITHUB);
@@ -168,11 +169,11 @@ public final class MirrorChecks {
         r2.failPath=OBJECT+"3"+PAYLOAD;
         r2.failStatus=404;
         fetch(h,3,Origin.GITHUB);
-        check(order.get(0)==Origin.R2 && r2.requests.size()==3 && gh.requests.size()==8,"R2 object 404 -> GitHub");
+        check(order.get(0)==Origin.R2 && r2.requests.size()==3 && gh.requests.size()==6,"R2 object 404 -> GitHub");
         same(gh,r2,4);
         gh.signature[2]^=1;
         fetch(h,4,Origin.R2);
-        check(gh.requests.size()==6 && r2.requests.size()==3,"bad GitHub signature -> R2");
+        check(gh.requests.size()==4 && r2.requests.size()==3,"bad GitHub signature -> R2");
         h=app("switch",routes);
         try(RoundResources round=h.acquireRound("rollback")){
             check(h.control(Control.PREVIOUS),"select previous");
@@ -183,7 +184,7 @@ public final class MirrorChecks {
         enabled(h);
         same(gh,r2,4);
         fetch(h,3,Origin.GITHUB);
-        check(h.status().message.contains("回退") && gh.requests.size()==6 && r2.requests.size()==2,"manual rollback survives both mirrors");
+        check(h.status().message.contains("回退") && gh.requests.size()==4 && r2.requests.size()==2,"manual rollback survives both mirrors");
         same(gh,r2,5);
         try(RoundResources prior=h.acquireRound("disable")){
             fetch(h,3,Origin.GITHUB);
@@ -208,16 +209,16 @@ public final class MirrorChecks {
         enabled(h);
         same(gh,r2,1);
         fetch(h,1,Origin.GITHUB);
-        check(gh.requests.size()==8 && r2.requests.size()==2,"both signed manifests, one payload");
+        check(gh.requests.size()==6 && r2.requests.size()==2,"both signed manifests, one payload");
         same(gh,r2,1);
         r2.set(key,3,sample);
         fetch(h,3,Origin.R2);
-        check(gh.requests.size()==6 && r2.requests.size()==3 && h.status().detail.contains("版本较旧"),
+        check(gh.requests.size()==4 && r2.requests.size()==3 && h.status().detail.contains("版本较旧"),
                 "preferred equal-to-local cannot hide a newer mirror");
         same(gh,r2,4);
         gh.set(key,5,sample);
         fetch(h,5,Origin.GITHUB);
-        check(gh.requests.size()==8 && r2.requests.size()==2,"higher GitHub head wins over newer-than-local R2");
+        check(gh.requests.size()==6 && r2.requests.size()==2,"higher GitHub head wins over newer-than-local R2");
         same(gh,r2,6);
         gh.set(key,7,sample.clone());
         gh.data[5]^=1;
@@ -228,7 +229,7 @@ public final class MirrorChecks {
         r2.failPath=OBJECT+"7"+PAYLOAD;
         r2.failStatus=503;
         fetch(h,5,Origin.GITHUB);
-        check(gh.requests.size()==6 && r2.requests.size()==3,"no downgrade when the newer mirror fails");
+        check(gh.requests.size()==4 && r2.requests.size()==3,"no downgrade when the newer mirror fails");
         same(gh,r2,4);
         fetch(h,5,Origin.GITHUB);
         check(h.status().message.contains("旧版本"),"both stale");
@@ -240,7 +241,7 @@ public final class MirrorChecks {
         same(gh,r2,8);
         r2.edit(key,"测试资源 8","相同版本不同清单");
         fetch(h,5,Origin.GITHUB);
-        check(h.status().message.contains("不一致") && gh.requests.size()==6 && r2.requests.size()==2,
+        check(h.status().message.contains("不一致") && gh.requests.size()==4 && r2.requests.size()==2,
                 "signed same-number split cannot be resolved by priority");
         same(gh,r2,9);
         gh.set(key,999,sample);
@@ -255,7 +256,7 @@ public final class MirrorChecks {
         same(gh,r2,11);
         gh.edit(key,"\"minApkCode\":25","\"minApkCode\":26");
         fetch(h,11,Origin.R2);
-        check(gh.requests.size()==6,"incompatible APK -> eligible peer");
+        check(gh.requests.size()==4,"incompatible APK -> eligible peer");
         byte[] oldIndex=Files.readAllBytes(work.resolve("drift/index"));
         for(int variant=0;variant<8;variant++){
             same(gh,r2,12);
@@ -295,7 +296,7 @@ public final class MirrorChecks {
             Path dir=Files.createDirectory(root.resolve("slot"+slot));
             Files.write(dir.resolve("manifest.json"),gh.raw);
             Files.write(dir.resolve("manifest.sig"),gh.signature);
-            Files.write(dir.resolve("game-data.json"),gh.data);
+            Files.write(dir.resolve("script.zip"),gh.data);
             prints[slot]=ResourcePack.sha256(gh.raw);
         }
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
@@ -326,7 +327,7 @@ public final class MirrorChecks {
         h=app("legacy",routes);
         expect(h,3,Origin.R2);
         check(h.status().state.previous.origin==Origin.GITHUB && h.status().state.highest==3,"history after migration");
-        Files.write(root.resolve("slot"+h.status().state.active.slot+"/game-data.json"),ResourceChecks.EMPTY);
+        Files.write(root.resolve("slot"+h.status().state.active.slot+"/script.zip"),ResourceChecks.EMPTY);
         RecognitionResources restored=app("legacy",routes);
         expect(restored,2,Origin.GITHUB);
         check(!restored.status().reason.isEmpty() && restored.status().state.highest==3,"damaged R2 restores validated GitHub");
@@ -357,7 +358,7 @@ public final class MirrorChecks {
             RecognitionResources h=app(dir,routes);
             fetch(h,2,cutGithub?Origin.R2:Origin.GITHUB);
             check(disconnected[0]!=null && disconnected[0].received==9 && disconnected[0].disconnected,"real partial read");
-            check((cutGithub?r2:gh).requests.size()==(cutGithub?3:8),"full peer validation after interrupted transfer");
+            check((cutGithub?r2:gh).requests.size()==(cutGithub?3:6),"full peer validation after interrupted transfer");
         }
         System.out.println("PASS both directions after 9-byte transfer interruption and socket closure");
     }

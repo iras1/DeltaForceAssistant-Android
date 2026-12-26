@@ -111,10 +111,10 @@ final class ResourceMirrors {
         guard(cancelled,deadline);
         byte[] data;
         try{data=offer.route.payload(offer.manifest,deadline,cancelled);}
-        catch(java.io.IOException invalid){throw new Failure("词表下载失败");}
+        catch(java.io.IOException invalid){throw new Failure("资源包下载失败");}
         guard(cancelled,deadline);
         try{offer.manifest.load(-1,data,offer.route.origin);}
-        catch(Exception invalid){throw new Failure("词表大小、摘要或内容无效");}
+        catch(Exception invalid){throw new Failure("资源包大小、摘要或内容无效");}
         guard(cancelled,deadline);
         return new Verified(offer,data,detail);
     }
@@ -181,8 +181,8 @@ final class ResourceMirrors {
         }catch(Failure failure){
             if(!paired)throw failure;
             guard(cancelled,end);
-            try{return read(b,end,cancelled,"首选词表不可用，已换用 "+b.route.origin.label+" 核验");}
-            catch(Failure invalid){throw new Failure("两个渠道的词表均不可用");}
+            try{return read(b,end,cancelled,"首选渠道的资源包不可用，已换用 "+b.route.origin.label+" 核验");}
+            catch(Failure invalid){throw new Failure("两个渠道的资源包均不可用");}
         }
     }
 }

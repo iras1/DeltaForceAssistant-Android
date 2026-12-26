@@ -40,7 +40,7 @@ final class MaaPreview {
                 String page=v==null?"Stale":v.page;
                 if(i==1 && !current.check())return "";
                 long now=SystemClock.elapsedRealtime();
-                if(v!=null && now-v.frame.captured>=4500)page="Stale";
+                if(v!=null && now-v.frame.captured>=Waits.frame)page="Stale";
                 LinkGate.Decision d=link.sample(now,v==null?-1:v.frame.id,page,expected);
                 if(d==LinkGate.Decision.EXPIRED)return changed("连接超时，已停止本次重连");
                 if(d==LinkGate.Decision.RESUME)return changed("网络已恢复");

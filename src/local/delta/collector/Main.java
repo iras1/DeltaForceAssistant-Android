@@ -741,6 +741,8 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             if(restored!=null && restored.mode==TaskPlan.TIMER)task.timerPlan=restored;
             repeat=true;sleeping=true;nextPass=pass.wall;
             armPatrol();
+            // The new owner is established first. Finishing the old lease cannot stop it.
+            PatrolAlarmReceiver.releaseWaitService();
             if(!pass.due())keepAlive.waitForAlarm();
             desk.log("已恢复等待中的定时巡检");
             desk.refreshRunControl();
@@ -899,6 +901,23 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             Diagnostics.failure(message,"","定时唤醒测试");
         }else launchFailed(message);
     }
+    // Skip this round and keep the plan. The next one unlocks again.
+    private void unlockFailed(PatrolAlarmReceiver.Pass pass,String message){
+        boolean again=WakeSecret.automatic(devicePrefs());
+        if(!again)message+="，已关闭自动解锁";
+        if(again && !pass.test && !pass.flowTest && !rotating && task!=null && task.timerPlan!=null){
+            try{
+                task.plannedStart=pass.wall;
+                sleeping=!live;
+                scheduleNext(null);
+                finishRetryWait();
+                PatrolService.retrying(this,message,Console.stamp(nextPass)+" 重试");
+                return;
+            }catch(RuntimeException invalid){desk.log("无法安排下一次定时任务，请检查任务计划");}
+        }
+        if(testWaiting())wakeFailure(message);
+        else launchFailed(message,null,"定时唤醒与解锁",again);
+    }
     private void unlockScheduled(PatrolAlarmReceiver.Pass pass){
         if(service==null){
             if(!controlAvailable()){wakeFailure("请先在首页授权 Shizuku 或 Root");return;}
@@ -906,7 +925,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             return;
         }
         if(!PatrolAlarmReceiver.reserveUnlock(this,pass)){
-            wakeFailure("本轮解锁已尝试，已取消重复输入");return;
+            unlockFailed(pass,"未能解锁手机，请检查解锁方式");return;
         }
         IScreen remote=service;
         SharedPreferences prefs=devicePrefs();
@@ -934,12 +953,10 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
                 runOnUiThread(()->{
                     if(destroying || waitingPass!=pass)return;
                     unlockInFlight=false;
-                    if(PatrolWake.isReady(this)){
-                        handlePatrolAlarm(pass);
-                    }else{
-                        if(attempted)prefs.edit().putBoolean("patrolUnlock",false).apply();
-                        wakeFailure(failure.isEmpty()?"手机仍锁定，请手动解锁":failure);
-                    }
+                    boolean ready=PatrolWake.isReady(this);
+                    if(attempted)WakeSecret.outcome(prefs,ready);
+                    if(ready)handlePatrolAlarm(pass);
+                    else unlockFailed(pass,failure.isEmpty()?"手机仍锁定，请手动解锁":failure);
                 });
             }
         });
@@ -1095,7 +1112,7 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     private void completeRound(){
         Diagnostics.event("task.round.completed");
         if(task==null || !keepAlive.isRoundActive())return;
-        if(!task.inspectOnly && !task.flowTest)Diagnostics.complete();
+        Diagnostics.keepFrames();
         long remaining=repeat && waitingPass!=null?waitingPass.remaining():Long.MAX_VALUE;
         boolean lock=lockPolicy.shouldLock(devicePrefs().getBoolean(RoundLockPolicy.KEY,false),
                 task.inspectOnly,task.flowTest,remaining);
@@ -1186,7 +1203,9 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             PatrolWake.cancel(this);
         }else cancelPatrolWait();
         endRound();
-        stopPatrol();
+        // endRound has released the CPU and screen locks. Never retain the Activity.
+        if(!preservingWait || !PatrolAlarmReceiver.retainWaitService(this,waitingPass,keepAlive::finish))
+            stopPatrol();
         if(!destroying)desk.refreshRunControl();
     }
     // A launch can fail before there is a screen. Only a live owner may send a close,
@@ -1557,7 +1576,10 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
     }
     // Optional navigation has its own short deadline and no startup retry messages.
     Bitmap balanceFrame(long[] stamp,long deadline)throws Exception{
-        return nativeMode()?taskFrame(stamp):waitForFrame(stamp,false,deadline);
+        if(nativeMode())return taskFrame(stamp);
+        Bitmap next=waitForFrame(stamp,false,deadline);
+        if(next!=null && privatePayment.get()==null)Diagnostics.frame(activePackage,next,stamp,false);
+        return next;
     }
     private Bitmap waitForFrame(long[] stamp,boolean early,long deadline) throws Exception {
         while(SystemClock.elapsedRealtime()<deadline){
@@ -1686,32 +1708,22 @@ public class Main extends Activity implements TextureView.SurfaceTextureListener
             Bitmap stopped=null;
             int epoch=Diagnostics.recording();
             run.trace.reset();
-            String context="初始化 MaaFramework";
+            String context="初始化识别";
             String roundNotice="";
             final Round.Mode runMode=run.timerPlan!=null?Round.Mode.TIMED:repeat?Round.Mode.AUTO:Round.Mode.ONCE;
             try{
                 checkTaskCancellation();
-                try(RoundResources reading=snapshot.retain();
-                    MaaReader reader=MaaInstall.open(this,RoundTerms.fromList(reading.version,reading.api,reading.warehouseFullTerms))){
-                    reader.gameData(reading.game);
-                    checkTaskCancellation();
-                    reader.recipeDirectory(station->{
-                        java.util.Set<String> names=new java.util.HashSet<>(RecipeAccess.bundled(getAssets()).get(station));
-                        names.addAll(reading.game.season.recipes.get(station).keySet());
-                        names.addAll(getPreferences(0).getStringSet("marketRecipes:"+station,java.util.Collections.emptySet()));
-                        names.addAll(ManualRecipes.names(getSharedPreferences(ManualRecipes.FILE,0),station));
-                        return names;
-                    });
-                    progress("MaaFramework "+reader.version+" 已就绪");
-                    CollectTask collector=new CollectTask(this,reader,run.trace,balance,runMode);
-                    result=collector.run(inspectOnly,run.flowTest);
-                    roundNotice=collector.notice;
+                try(RoundResources reading=snapshot.retain()){
+                    CollectTask collector=new CollectTask(this,reading.pack,run.trace,balance,runMode);
+                    local.delta.bridge.RoundReport ended=collector.run(inspectOnly,run.flowTest);
+                    result=ended.text;
+                    roundNotice=ended.notice;
                     stopped=collector.failureFrame;
                     epoch=collector.failureEpoch;
-                    failed=result.startsWith("已暂停");
+                    failed=ended.failed;
                     if(failed){
-                        context=collector.context();
-                        retryable=collector.retryableRound;
+                        context=collector.context;
+                        retryable=ended.retryable && runMode==Round.Mode.AUTO;
                     }
                 }
             }catch(StartupGap gap){

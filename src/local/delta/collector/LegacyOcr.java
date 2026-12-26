@@ -1,16 +1,13 @@
 package local.delta.collector;
 
-import android.content.Context;
 import android.graphics.Bitmap;
 import java.io.*;
 import java.util.*;
+import local.delta.bridge.OcrModel;
 
 /** Recognizes one cropped text line using the upstream PP-OCRv6 CTC model. */
 final class LegacyOcr implements AutoCloseable {
-    private static native long create(byte[] model,int[] geometry)throws IOException;
-    private static native int[] infer(long handle,float[] data,int height,int stride)throws IOException;
-    private static native void dispose(long handle);
-    private long handle;
+    private final OcrModel engine;
     private final List<String> alphabet=new ArrayList<>();
     private final int height;
     private final int fixedWidth;
@@ -24,21 +21,19 @@ final class LegacyOcr implements AutoCloseable {
         return l<0 || r<l || (word.length()>1 && l==r)?-1:(l+r+1)/2;
     }
 
-    LegacyOcr(Context context) throws Exception {
+    LegacyOcr(MaaReader.Files assets) throws Exception {
         alphabet.add("");
-        try (BufferedReader text = new BufferedReader(new InputStreamReader(context.getAssets().open("keys.txt"), "UTF-8"))) {
+        try (BufferedReader text = new BufferedReader(new InputStreamReader(assets.open("keys.txt"), "UTF-8"))) {
             String line;
             while ((line=text.readLine())!=null) alphabet.add(line);
         }
         alphabet.add(" ");
-        try (InputStream model=context.getAssets().open("rec.onnx");
+        try (InputStream model=assets.open("rec.onnx");
              ByteArrayOutputStream bytes=new ByteArrayOutputStream()) {
             byte[] block=new byte[65536]; int n;
             while((n=model.read(block))!=-1)bytes.write(block,0,n);
-            int[] geometry=new int[2];
-            handle=create(bytes.toByteArray(),geometry);
-            if(handle==0)throw new IOException("OCR unavailable");
-            height=geometry[0];fixedWidth=geometry[1];
+            engine=new OcrModel(bytes.toByteArray());
+            height=engine.height;fixedWidth=engine.width;
         }
     }
     String read(Bitmap frame,int x,int y,int w,int h) throws Exception {
@@ -61,14 +56,14 @@ final class LegacyOcr implements AutoCloseable {
             data[i+plane*2]=((p>>16)&255)/127.5f-1;
         }
         int[] steps;
-        try{steps=infer(handle,data,height,stride);}
+        try{steps=engine.run(data,stride);}
         catch(IOException | LinkageError unavailable){
-            // A failed crop is a miss. Let the caller use Maa on the same image.
+            // A failed crop is a miss.
             return "";
         }
-        StringBuilder text=new StringBuilder();int last=-1;
-        if(centers.length<steps.length)centers=new int[steps.length];
-        for(int t=0;t<steps.length;t++){
+        StringBuilder text=new StringBuilder();int last=-1,length=steps.length/2;
+        if(centers.length<length)centers=new int[length];
+        for(int t=0;t<length;t++){
             int best=steps[t];
             if(best!=last && best>0 && best<alphabet.size()){
                 String value=alphabet.get(best).replace(" ","");
@@ -76,7 +71,7 @@ final class LegacyOcr implements AutoCloseable {
                     int start=text.length();
                     text.append(value);
                     if(text.length()>centers.length)centers=Arrays.copyOf(centers,text.length()+16);
-                    float pos=(t+0.5f)*stride/steps.length;
+                    float pos=(t+0.5f)*stride/length;
                     Arrays.fill(centers,start,text.length(),pos<width?x+Math.round(w*pos/width):-1);
                 }
             }
@@ -85,5 +80,47 @@ final class LegacyOcr implements AutoCloseable {
         line=text.toString();
         return line.trim();
     }
-    public void close(){if(handle!=0){dispose(handle);handle=0;}}
+    static final class Line {
+        final String text;final double score;
+        Line(String text,double score){this.text=text;this.score=score;}
+    }
+    /** Second reading of a crop. Pads short lines, keeps spaces and reports the mean confidence.
+     *  Independent of read(): no shared state, so both may run on one frame at the same time. */
+    Line line(int[] image,int canvas,int x,int y,int w,int h)throws IOException{
+        int stride=(int)(height*Math.max(320/48.0,(double)w/h));
+        int width=Math.min((int)Math.ceil((double)height*w/h),stride),plane=stride*height;
+        float[] data=new float[plane*3];
+        float fx=(float)w/width,fy=(float)h/height;
+        for(int row=0;row<height;row++){
+            float v=Math.max(0,Math.min(h-1,(row+.5f)*fy-.5f));
+            int top=(int)v,below=Math.min(h-1,top+1);
+            float b=v-top;
+            for(int col=0;col<width;col++){
+                float u=Math.max(0,Math.min(w-1,(col+.5f)*fx-.5f));
+                int left=(int)u,right=Math.min(w-1,left+1);
+                float a=u-left;
+                int p=image[(y+top)*canvas+x+left],q=image[(y+top)*canvas+x+right];
+                int r=image[(y+below)*canvas+x+left],s=image[(y+below)*canvas+x+right];
+                for(int k=0,at=row*stride+col;k<3;k++,at+=plane){
+                    int bits=8*k;
+                    float upper=(p>>bits&255)*(1-a)+(q>>bits&255)*a,lower=(r>>bits&255)*(1-a)+(s>>bits&255)*a;
+                    data[at]=(upper*(1-b)+lower*b)/127.5f-1;
+                }
+            }
+        }
+        int[] steps=engine.run(data,stride);
+        StringBuilder text=new StringBuilder();
+        int last=0,count=0,length=steps.length/2;
+        double total=0;
+        for(int t=0;t<length;t++){
+            int best=steps[t];
+            if(best!=last && best>0 && best<alphabet.size()){
+                text.append(alphabet.get(best));
+                total+=Float.intBitsToFloat(steps[length+t]);count++;
+            }
+            last=best;
+        }
+        return new Line(text.toString().trim(),count==0?0:total/count);
+    }
+    public void close(){engine.close();}
 }

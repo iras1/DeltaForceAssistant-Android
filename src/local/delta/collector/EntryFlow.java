@@ -7,7 +7,6 @@ import java.util.List;
 /** Navigation never manufactures, claims or changes a channel. A ready result unlocks a separate round. */
 final class EntryFlow {
     enum Move { WAIT, TAP, READY, END }
-    private static final long PAGE=30000, LOAD=90000, BOOT=120000;
     private final LinkGate link=new LinkGate();
     private final Round.Mode mode;
     private final Round.Retry retry;
@@ -25,6 +24,8 @@ final class EntryFlow {
     EntryFlow(long start,Round.Mode mode,Round.Retry retry) {
         since=boot=start;this.mode=mode;this.retry=retry;
     }
+    // Mid-round the game is already running. Do not grant a cold start again.
+    void midRound(){current="Unknown";}
     static String label(String page){
         switch(page){
             case "Boot":return "启动游戏";
@@ -78,9 +79,9 @@ final class EntryFlow {
     private long deadline(String page) {
         // The loading window starts with the first acknowledged transition attempt.
         // Repeated taps can never extend it. A still-visible mode button keeps the page budget.
-        if(!visible(page) && loading>=0)return loading+LOAD;
-        if(!visible(page) && current.equals("Login") && !loginLast)return boot+BOOT;
-        return since+("Boot".equals(current)?BOOT:PAGE);
+        if(!visible(page) && loading>=0)return loading+Waits.load;
+        if(!visible(page) && current.equals("Login") && !loginLast)return boot+Waits.boot;
+        return since+("Boot".equals(current)?Waits.boot:Waits.page);
     }
     private Move timeout(String page,long now) {
         if(current.equals("Login") && loginLast)
@@ -158,6 +159,8 @@ final class EntryFlow {
         if(!fresh || !v.hasTarget() || !visible(page))return Move.WAIT;
         Long prior=taps.get(page);
         if(prior!=null && now-prior<repeatMs(page))return Move.WAIT;
+        // A picture taken right after the tap still shows the popup. By the time it is read, the lobby is behind the cross.
+        if(prior!=null && "Notice".equals(page) && v.frame.captured-prior<2000)return Move.WAIT;
         return propose(v);
     }
     boolean relocate(long now,EntryMap.View v) {

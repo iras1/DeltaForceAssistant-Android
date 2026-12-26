@@ -121,15 +121,27 @@ public final class ResourceChecks {
         rejects(()->production.verify(r.raw,r.signature),"test channel with identical key");
         rejects(()->trust.verify(r.raw,r.signature),"independent key");
         RecognitionResources test=new RecognitionResources(new ResourceStore(work.resolve("mirror"),testKey),r.client,DIRECT);
-        require(r.requests.isEmpty() && !test.check(true),"no HTTP until opted in");
+        require(test.status().state.enabled && r.requests.isEmpty(),"on by default, no HTTP before a check");
+        require(test.control(Control.DISABLE) && !test.check(true) && r.requests.isEmpty(),"no HTTP once turned off");
+        // An index left by 1.4.0 means the user has used the switch. That choice carries over.
+        for(int used=0;used<2;used++){
+            Path before=Files.createDirectories(work.resolve("upgrade-"+used+"/recognition-v2"));
+            Files.write(before.resolve("index"),new byte[]{0x52,0x53,0x43,0x32,(byte)used,0,0});
+            Path now=before.resolveSibling("recognition-v3");
+            RecognitionResources kept=new RecognitionResources(new ResourceStore(now,testKey),r.client,DIRECT);
+            require(kept.status().state.enabled==(used==1) && kept.status().reason.isEmpty(),"choice from 1.4.0 kept");
+            require(kept.control(used==1?Control.DISABLE:Control.ENABLE),"change it after the upgrade");
+            kept=new RecognitionResources(new ResourceStore(now,testKey),r.client,DIRECT);
+            require(kept.status().state.enabled==(used==0),"the later choice wins");
+        }
         enable(test);
         r.chunked=true;
         require(test.check(false) && !test.check(false),"foreground throttle");
         r.chunked=false;
         active(test,1);
-        require(r.requests.equals(Arrays.asList(LocalRelease.LATEST+"manifest.json",LocalRelease.TAG+"1/manifest.json",
-                "/assets/manifest.json",LocalRelease.LATEST+"manifest.sig",LocalRelease.TAG+"1/manifest.sig",
-                "/assets/manifest.sig",LocalRelease.TAG+"1/game-data.json","/assets/game-data.json")),
+        require(r.requests.equals(Arrays.asList(LocalRelease.LATEST+"manifest.json",
+                "/assets/manifest.json",LocalRelease.LATEST+"manifest.sig",
+                "/assets/manifest.sig",LocalRelease.TAG+"1/script.zip","/assets/script.zip")),
                 "pinned HTTPS paths "+r.requests);
         try(RoundResources s=test.acquireRound("signed")){
             require(s.warehouseFullTerms.equals(ALL) && s.api==1 && s.source.equals("本地测试 · GitHub Releases"),"host terms");
@@ -162,25 +174,26 @@ public final class ResourceChecks {
         enable(h);
         update(h,r,1);
         active(h,1);
+        String size="\"size\":"+r.data.length;
         for(String[] mutation:new String[][]{
                 {"\"api\":1","\"api\":2"},{"\"version\":2","\"version\":0"},
                 {"\"minApkCode\":25","\"minApkCode\":26"},{"\"maxApkCode\":25","\"maxApkCode\":24"},
                 {"\"api\":1","\"api\":1,\"api\":1"},{"\"api\":1","\"other\":1"},
-                {"\"size\":43","\"size\":131073"},{"\"size\":43","\"size\":\"43\""},
-                {"game-data.json","../game-data.json"},{"game-data.json","node.json"},
-                {"delta-game-v2","pipeline-v2"},{"\"channel\":\"test\"","\"channel\":\"stable\""},
+                {size,"\"size\":1048577"},{size,"\"size\":\"43\""},
+                {"script.zip","../script.zip"},{"script.zip","game-data.json"},
+                {"delta-game-v3","delta-game-v2"},{"\"channel\":\"test\"","\"channel\":\"stable\""},
                 {"\"version\":2","\"version\":02"},{"测试资源 2","测试\\n资源"},
                 {"\"version\":2","\"version\":2,\"url\":\"elsewhere\""}}){
             r.set(keys,2,sample);
             r.edit(keys,mutation[0],mutation[1]);
             require(h.check(true),"malformed manifest check");
             active(h,1);
-            require(!r.requests.contains("/assets/game-data.json"),"reject manifest before data");
+            require(!r.requests.contains("/assets/script.zip"),"reject manifest before data");
         }
         r.set(keys,2,sample);
         r.raw[0]^=1;
         h.check(true);
-        require(h.status().message.contains("签名") && r.requests.size()==6,"manifest signature precedes parsing");
+        require(h.status().message.contains("签名") && r.requests.size()==4,"manifest signature precedes parsing");
         r.set(ResourcePackager.ephemeral(),2,sample);
         h.check(true);
         require(h.status().message.contains("签名"),"wrong key");
@@ -189,21 +202,21 @@ public final class ResourceChecks {
         r.set(keys,3,sample);
         r.signature=priorSignature;
         h.check(true);
-        require(h.status().message.contains("签名") && r.requests.size()==6,"latest changed between requests");
+        require(h.status().message.contains("签名") && r.requests.size()==4,"latest changed between requests");
         for(String invalid:new String[]{"{\"additionalTerms\":[\"仓库已满|.*\"]}",
                 "{\"additionalTerms\":[\"仓库已满\"],\"run\":\"action\"}","{\"additionalTerms\":false}"}){
             r.set(keys,2,bytes(invalid));
             h.check(true);
             active(h,1);
-            require(r.requests.size()==8 && h.status().message.contains("词表"),"reject signed invalid payload");
+            require(r.requests.size()==6 && h.status().message.contains("资源包"),"reject signed invalid payload");
         }
         for(int mode=0;mode<9;mode++){
             r.set(keys,2,sample.clone());
             switch(mode){
                 case 0:r.data[2]^=1;break;
-                case 1:r.data=Arrays.copyOf(sample,5);break;
-                case 2:r.data=Arrays.copyOf(sample,sample.length+1);break;
-                case 3:r.data=Arrays.copyOf(sample,sample.length+1);r.chunked=true;break;
+                case 1:r.data=Arrays.copyOf(r.data,5);break;
+                case 2:r.data=Arrays.copyOf(r.data,r.data.length+1);break;
+                case 3:r.data=Arrays.copyOf(r.data,r.data.length+1);r.chunked=true;break;
                 case 4:r.failStatus=503;break;
                 case 5:r.raw=new byte[ResourcePack.MAX_MANIFEST+1];break;
                 case 6:r.signature=new byte[ResourcePack.MAX_SIGNATURE+1];break;
@@ -217,11 +230,11 @@ public final class ResourceChecks {
         }
         r.set(keys,1,EMPTY);
         h.check(true);
-        require(h.status().message.contains("同版本") && r.requests.size()==6,"same version different digest");
+        require(h.status().message.contains("同版本") && r.requests.size()==4,"same version different digest");
         update(h,r,2);
         active(h,2);
         update(h,r,1);
-        require(h.status().message.contains("旧版本") && r.requests.size()==6,"stale manifest");
+        require(h.status().message.contains("旧版本") && r.requests.size()==4,"stale manifest");
         active(h,2);
         transferCut(r);
         System.out.println("PASS wrong key/channel/signature, incompatible APK/API, substituted manifest, interrupted HTTP, size, SHA-256 and trial load");
@@ -230,9 +243,10 @@ public final class ResourceChecks {
     static final class BrokenTransfer extends HttpURLConnection {
         int received;
         volatile boolean disconnected;
-        BrokenTransfer(URL u){super(u);}
+        private final byte[] pack;
+        BrokenTransfer(URL u)throws IOException{super(u);pack=ResourcePackager.pack(sample);}
         @Override public int getResponseCode(){return 200;}
-        @Override public long getContentLengthLong(){return sample.length;}
+        @Override public long getContentLengthLong(){return pack.length;}
         @Override public void connect(){}
         @Override public boolean usingProxy(){return false;}
         @Override public void disconnect(){disconnected=true;}
@@ -240,7 +254,7 @@ public final class ResourceChecks {
             return new InputStream(){
                 @Override public int read()throws IOException{
                     if(received==9)throw new IOException("simulated connection reset");
-                    return sample[received++]&255;
+                    return pack[received++]&255;
                 }
             };
         }
@@ -253,7 +267,7 @@ public final class ResourceChecks {
         r.set(keys,2,sample);
         BrokenTransfer[] cut=new BrokenTransfer[1];
         ResourceReleases releases=new ResourceReleases(LocalRelease.REPO,url->{
-            if(url.getPath().endsWith("/game-data.json"))return cut[0]=new BrokenTransfer(url);
+            if(url.getPath().endsWith("/script.zip"))return cut[0]=new BrokenTransfer(url);
             return r.open(url);
         });
         RecognitionResources app=new RecognitionResources(new ResourceStore(work.resolve("cut"),trust),new ResourceMirrors(releases,null),DIRECT,spacedChecks());
@@ -261,7 +275,7 @@ public final class ResourceChecks {
             require(app.check(true),"interrupted download");
             require(cut[0].received==9 && cut[0].disconnected,"disconnect and close incomplete response");
             require(first.version.equals("1") && app.status().state.pending==null,"interruption kept old round");
-            require(app.status().message.contains("词表下载失败"),"report interrupted payload");
+            require(app.status().message.contains("资源包下载失败"),"report interrupted payload");
         }
         active(app,1);
         active(host("cut",r),1);
@@ -334,7 +348,7 @@ public final class ResourceChecks {
     }
 
     static Path dictionary(String directory,ResourcePack p){
-        return work.resolve(directory).resolve("slot"+p.slot).resolve(WarehouseTerms.FILE);
+        return work.resolve(directory).resolve("slot"+p.slot).resolve(ResourcePack.FILE);
     }
 
     static void persistence(LocalRelease r)throws Exception{
@@ -508,7 +522,7 @@ public final class ResourceChecks {
             }
             CountDownLatch request=new CountDownLatch(1),done=new CountDownLatch(1);
             ResourceReleases delayed=new ResourceReleases(LocalRelease.REPO,url->{
-                if(url.getPath().endsWith("/game-data.json")){
+                if(url.getPath().endsWith("/script.zip")){
                     request.countDown();
                     try{if(!done.await(5,TimeUnit.SECONDS))throw new IOException("timeout");}
                     catch(InterruptedException e){throw new IOException(e);}

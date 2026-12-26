@@ -43,7 +43,7 @@ class ResourceStore {
             this.verifiedAt=verifiedAt;
         }
 
-        static State initial(){return new State(ResourcePack.BUILTIN,null,null,0,"",false,false,null,0);}
+        static State initial(boolean on){return new State(ResourcePack.BUILTIN,null,null,0,"",on,false,null,0);}
 
         State automatic(boolean on){
             return new State(active,previous,on || manual?pending:null,highest,fingerprint,on,manual,lastOrigin,verifiedAt);
@@ -60,6 +60,13 @@ class ResourceStore {
 
         State restore(ResourcePack pack){
             return new State(active,previous,pack==active?null:pack,highest,fingerprint,false,pack!=active,lastOrigin,verifiedAt);
+        }
+
+        /** Leaves a version whose script failed. Updates stay on and its number stays used up, so only a
+         *  newer version replaces the built-in script. One that is already waiting is kept. */
+        State retire(){
+            return pending!=null || active==ResourcePack.BUILTIN?this:
+                new State(active,previous,ResourcePack.BUILTIN,highest,fingerprint,enabled,true,lastOrigin,verifiedAt);
         }
 
         State idle(){
@@ -111,7 +118,7 @@ class ResourceStore {
         Path dir=Files.createDirectories(slot(slot));
         sync(dir.resolve(ResourcePack.MANIFEST),raw);
         sync(dir.resolve(ResourcePack.SIGNATURE),signature);
-        sync(dir.resolve(WarehouseTerms.FILE),data);
+        sync(dir.resolve(ResourcePack.FILE),data);
         return load(slot,fingerprint,origin);
     }
 
@@ -121,7 +128,7 @@ class ResourceStore {
                 read(dir.resolve(ResourcePack.MANIFEST),ResourcePack.MAX_MANIFEST),
                 read(dir.resolve(ResourcePack.SIGNATURE),ResourcePack.MAX_SIGNATURE));
         if(!manifest.fingerprint.equals(expected))throw new IOException("Slot changed");
-        return manifest.load(slot,read(dir.resolve(WarehouseTerms.FILE),manifest.size),origin);
+        return manifest.load(slot,read(dir.resolve(ResourcePack.FILE),manifest.size),origin);
     }
 
     ResourcePack recheck(ResourcePack pack)throws Exception{
@@ -149,9 +156,16 @@ class ResourceStore {
         }catch(Exception invalid){return null;}
     }
 
+    /** Updates are on unless turned off. App 1.4.0 had them off at first and kept an index only once the
+     *  switch or a rollback was used, so an index left by it holds a choice made by the user. */
+    private boolean earlierChoice()throws IOException{
+        Path before=root.resolveSibling("recognition-v2").resolve("index");
+        return Files.notExists(before) || read(before,1024)[4]!=0;
+    }
+
     boolean recovered;
     State readIndex()throws Exception{
-        if(Files.notExists(index))return State.initial();
+        if(Files.notExists(index))return State.initial(earlierChoice());
         byte[] bytes=read(index,1024);
         if(bytes.length<32)throw new IOException("Truncated resource index");
         byte[] body=Arrays.copyOf(bytes,bytes.length-32);

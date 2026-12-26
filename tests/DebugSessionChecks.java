@@ -93,10 +93,99 @@ public final class DebugSessionChecks {
             check(!Arrays.equals(original,Files.readAllBytes(run.ready.toPath())),"independent ZIP");
         }finally{run.discard(false);old.discard(false);}
     }
+    private static SessionFiles.Extras pictures(String label){
+        return zip->{
+            zip.putNextEntry(new ZipEntry("screen.png"));zip.write(new byte[40000]);zip.closeEntry();
+            SessionFiles.text(zip,"frames/index.txt",label);
+        };
+    }
+    private static String kept(SessionFiles run)throws Exception{
+        run.seal("device","reason","steps","-",run::pictures);
+        try(ZipFile zip=new ZipFile(run.ready)){
+            check(zip.getEntry("screen.png")==null || zip.getEntry("screen.png").getSize()==40000,"whole picture");
+            return text(zip,"frames/index.txt");
+        }
+    }
+    /** The switch stays on for many rounds and across restarts. */
+    private static void longRecording(File dir)throws Exception{
+        String id="cc3456789012345678901234567890ab";
+        SessionFiles run=new SessionFiles(dir,id);
+        try{
+            check(kept(run).startsWith("没有可用的游戏识别帧"),"no picture yet");
+            run.events.add("first start");
+            run.keep(0,pictures("round 1"));
+            run.keep(0,pictures("round 2"));
+            check(kept(run).equals("round 2"),"latest clean round");
+            run.keep(1,pictures("warning"));
+            run.keep(0,pictures("round 4"));
+            check(kept(run).equals("warning"),"warning stays");
+            run.keep(2,pictures("error"));
+            // The app was closed by the system and started again.
+            run=new SessionFiles(dir,id);
+            run.events.add("second start");
+            run.keep(0,pictures("round 6"));
+            run.keep(1,pictures("later warning"));
+            check(kept(run).equals("error"),"error survives a restart");
+            try{run.keep(2,z->{throw new IOException("no space");});throw new AssertionError("full disk");}
+            catch(IOException expected){n++;}
+            check(kept(run).equals("error"),"previous pictures survive a failed write");
+            run.keep(2,pictures("latest error"));
+            check(kept(run).equals("latest error"),"latest error");
+            try(ZipFile zip=new ZipFile(run.ready)){
+                check(text(zip,"diagnostic.log").equals("first start\nsecond start\n"),"one log across restarts");
+            }
+        }finally{run.discard(false);}
+        check(!new File(dir,"feedback-"+id).exists(),"nothing left behind");
+    }
+    private static void messages(){
+        for(String own:new String[]{"整理失败，打开整理面板超时","仓库返回大厅超时 · 目标未识别或手势未发出","未进入制造站",
+                "未恢复制造总览","本轮异常 · 仓库返回大厅超时 · 目标未识别或手势未发出 · 12-25 23:33:30 重试","已安排精确闹钟 · 下次上线时间 12-25 23:33:30",
+                "前往仓库整理物品","制造中断","工作台 · Lv.3 · 制造中","打开整理面板 · 未取得操作位置，未发送"})
+            check(DebugStore.safeRun(own).trim().replace(" ","").equals(own.replace(" ","")),"kept whole: "+own+" => "+DebugStore.safeRun(own).trim());
+        check(DebugStore.safeRun("未返回 abc").trim().equals("未返回"),"negation stays");
+        check(!DebugStore.safeRun("工作台 · 某个物品名 · 空闲").contains("某个物品名"),"unknown name hidden");
+        DebugStore.items(Arrays.asList("某个物品名"));
+        check(DebugStore.safeRun("工作台 · 某个物品名 · 空闲").trim().equals("工作台 · 某个物品名 · 空闲"),"game item kept");
+        check(DebugStore.safeRun("昵称abc · 13812345678").trim().equals("[内容已隐藏]"),"account text hidden");
+    }
+    private static void work(){
+        WorkStats w=new WorkStats();
+        check(w.report().contains("还没有识别过"),"nothing yet");
+        check(w.picture(false,100,1000,20,30) && w.rate<0,"first");w.looked(800);w.sent(900);
+        check(!w.picture(false,100,1000,3000,5),"same picture");
+        check(w.picture(false,130,2000,10,30) && w.rate==30,"rate");w.looked(5200);
+        w.missed("maa.skip frame=130 整理 · 打开整理面板 frame expired before location");
+        check(w.picture(false,132,6000,3900,30) && w.rate==0.5,"slow delivery");w.looked(700);w.missed("changed");
+        w.none(false);
+        check(w.picture(false,5,9000,10,30) && w.rate<0,"game restarted");
+        String virtual=w.report();
+        for(String part:new String[]{"虚拟屏：看了 4 张","最旧 3.9 秒","最慢每秒 0.5 张","没有新画面 1 次，等不到画面 1 次","最慢 5.2 秒","4.5 秒 的有 1 次",
+                "点击发出 1 次","没发出 2 次","画面过期=1","画面变了=1"})check(virtual.contains(part),part+" in "+virtual);
+        w.picture(true,1,20000,300,280);w.sent(1500);
+        check(w.report().contains("原生屏：看了 1 张") && w.report().startsWith(virtual),"screens apart");
+    }
+    private static void timeline(File dir)throws Exception{
+        SessionFiles run=new SessionFiles(dir,"dd3456789012345678901234567890ab");
+        try{
+            byte[] picture=new byte[100*1024];
+            for(int i=0;i<20;i++)run.shot(String.format("1225-2301%02d-000-f%d",i,i),picture);
+            run.pinShots();
+            for(int i=0;i<200;i++)run.shot(String.format("1226-%06d-000-f%d",i,i),picture);
+            run=new SessionFiles(dir,run.id);
+            run.seal("device","reason","steps","-",run::pictures);
+            try(ZipFile zip=new ZipFile(run.ready)){
+                check(zip.getEntry("timeline/1225-230119-000-f19.jpg")!=null && zip.getEntry("timeline/1225-230108-000-f8.jpg")!=null,"before the warning");
+                check(zip.getEntry("timeline/1225-230107-000-f7.jpg")==null,"older ones age out");
+                check(zip.getEntry("timeline/1226-000199-000-f199.jpg")!=null && zip.getEntry("timeline/1226-000100-000-f100.jpg")==null,"newest stay");
+                check(zip.stream().filter(e->e.getName().startsWith("timeline/")).mapToLong(ZipEntry::getSize).sum()<=SessionFiles.RECENT+SessionFiles.PINNED,"bounded");
+            }
+        }finally{run.discard(false);}
+        check(!new File(dir,"feedback-"+run.id).exists(),"timeline removed");
+    }
     public static void main(String[] args)throws Exception{
-        filter();
+        filter();messages();work();
         File root=Files.createTempDirectory("debug-session").toFile();
-        try{storage(root);}finally{Files.delete(root.toPath());}
+        try{storage(root);longRecording(root);timeline(root);}finally{Files.delete(root.toPath());}
         System.out.println("PASS "+n+" debug session checks: privacy, process scope, time boundary, rotation, atomic recovery, isolation");
     }
 }

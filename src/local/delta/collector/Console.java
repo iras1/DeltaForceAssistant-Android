@@ -485,7 +485,7 @@ final class Console extends Ui {
             option("clock","登号时间","上线时间与收菜后的游戏关闭时间",()->forAccount(()->app.desk.scheduleSettings()));
             group("工具与通知");
             option("lock","二级密码","补齐材料时自动填写游戏二级密码",()->forAccount(()->GameSecret.show(app.desk)));
-            option("play","流程测试","模拟定时自动上号，确认进入特勤处后，前往仓库读取哈夫币余额，再返回大厅。不会整理或移动物品。",this::chooseFlowTest);
+            option("play","流程测试","模拟定时自动上号，确认进入特勤处后，前往仓库读取哈夫币余额，再返回大厅。",this::chooseFlowTest);
 
             option("bell","消息推送",(app.devicePrefs().getBoolean("localAlerts",true)?"本机通知已开启":"本机通知已关闭")+" · 已启用 "+PushStore.count(app)+" 个推送渠道",this::alerts);
             option("plus","手动添加配方","按制造站添加，所有账号共用",()->new ManualRecipePanel(this).show());
@@ -706,7 +706,7 @@ final class Console extends Ui {
     private String versionLabel(){
         try{
             android.content.pm.PackageInfo info=app.getPackageManager().getPackageInfo(app.getPackageName(),0);
-            return "v"+info.versionName+"（"+info.getLongVersionCode()+"）";
+            return "v"+info.versionName;
         }catch(android.content.pm.PackageManager.NameNotFoundException ignored){return "";}
     }
     void market(){
@@ -1044,7 +1044,9 @@ final class Console extends Ui {
         runLog.save();
     }
     private void appendLog(String s){
-        runLog.add(stamp(System.currentTimeMillis()),s);
+        String time=stamp(System.currentTimeMillis());
+        runLog.add(time,s);
+        if(Diagnostics.enabled())Diagnostics.recordLine(time,s);
         if(history!=null && section==2)renderHistory();
     }
     void update(TextView text,String value){if(!value.contentEquals(text.getText()))text.setText(value);}

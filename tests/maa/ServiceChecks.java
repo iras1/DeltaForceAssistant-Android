@@ -10,6 +10,9 @@ import com.aliothmoon.maafw.service.RunForegroundService;
 /** Drive real service callbacks in different orders. Only Android framework calls are stubs. */
 public final class ServiceChecks extends RunForegroundService {
     String last="";
+    int recreated,released;
+    protected void recreated(){recreated++;}
+    protected void released(){released++;}
     public ServiceChecks(){power=new PowerManager();}
     protected Notification buildNotification(boolean test){return new Notification(test);}
     protected void event(String label){last=label;}
@@ -93,6 +96,47 @@ public final class ServiceChecks extends RunForegroundService {
         service.onDestroy();
         owner.finish();
         assert service.power.released==1;
+        // Destroying an idle UI retains only the service; a late release cannot stop its successor.
+        owner.start(c,ServiceChecks.class,false);
+        service=new ServiceChecks();
+        service.onCreate();
+        service.dispatch(10);
+        owner.endRound();
+        Runnable release=owner::finish;
+        assert service.foreground && service.power.acquired==service.power.released;
+        newOwner.start(c,ServiceChecks.class,false);
+        release.run();
+        newOwner.waitForAlarm();
+        service.dispatch(11);
+        assert service.foreground && service.stops==0 && service.power.acquired==service.power.released;
+        newOwner.finish();
+        assert !service.foreground && service.stops==1;
+        service.onDestroy();
+        // Android recreates the service after the process ended. Only a live task may keep it.
+        service=new ServiceChecks();
+        service.onCreate();
+        assert service.foreground && service.stops==0 && service.recreated==1 && service.released==0;
+        RunForegroundService.rescheduleUnowned();
+        assert service.recreated==2;
+        RunForegroundService.stopUnowned();
+        assert service.stops==1;
+        service.onDestroy();
+        assert service.released==1;
+        RunForegroundService.stopUnowned();
+        RunForegroundService.rescheduleUnowned();
+        service=new ServiceChecks();
+        service.onCreate();
+        owner.start(c,ServiceChecks.class,false);
+        RunForegroundService.stopUnowned();
+        assert service.foreground && service.stops==0 && service.released==0;
+        service.dispatch(12);
+        RunForegroundService.stopUnowned();
+        RunForegroundService.rescheduleUnowned();
+        assert service.recreated==1 && service.released==1;
+        owner.finish();
+        assert !service.foreground && service.stops==1;
+        service.onDestroy();
+        System.out.println("PASS idle service after UI teardown, CPU released, owner takeover and final stop");
         RunPowerChecks.run();
         System.out.println("PASS foreground lifecycle, late start, pending start, expiry, replacement, refused start/promotion/wake");
     }

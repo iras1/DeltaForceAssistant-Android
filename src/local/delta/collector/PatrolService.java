@@ -14,6 +14,15 @@ public class PatrolService extends com.aliothmoon.maafw.service.RunForegroundSer
         return new Notification.Builder(context,channel).setSmallIcon(android.R.drawable.ic_popup_sync).setContentIntent(home);
     }
     @Override protected void event(String message){Diagnostics.event(message);}
+    private WaitWake waiting;
+    @Override protected void recreated(){
+        released();
+        waiting=WaitWake.restore(this);
+    }
+    @Override protected void released(){
+        if(waiting!=null)waiting.close();
+        waiting=null;
+    }
     @Override protected Notification buildNotification(boolean test){
         String message=test?"正在测试定时唤醒":"任务运行中，点此返回任务台";
         Notification.Builder builder=notification(this,"patrol","循环巡检").setContentTitle("特勤处助手");
@@ -54,14 +63,12 @@ public class PatrolService extends com.aliothmoon.maafw.service.RunForegroundSer
         }catch(RuntimeException ignored){Diagnostics.event("notification.retry.unavailable");}
     }
     static void problem(Main app,String report){
-        push(app,PatrolState.connection(report)?PatrolState.notificationReason(report):
-                PatrolState.summary(report).contains("仓库空间不足")?PatrolState.summary(report):Webhook.failureMessage(report));
-        boolean warehouse=PatrolState.summary(report).contains("仓库空间不足");
-        if(!enabled(app,warehouse?"full":"error"))return;
+        push(app,PatrolState.connection(report)?PatrolState.notificationReason(report):Webhook.failureMessage(report));
+        if(!enabled(app,"error"))return;
         try{
             NotificationManager manager=app.getSystemService(NotificationManager.class);
-            Notification alert=notification(app,warehouse?"storage":"task_errors",warehouse?"仓库提醒":"任务异常")
-                .setContentTitle(app.notificationPrefix()+(warehouse?"任务已停止 · 仓库空间不足":"任务异常，已停止"))
+            Notification alert=notification(app,"task_errors","任务异常")
+                .setContentTitle(app.notificationPrefix()+"任务异常，已停止")
                 .setContentText(report).setStyle(new Notification.BigTextStyle().bigText(report))
                 .setAutoCancel(true).build();
             if(manager.areNotificationsEnabled())manager.notify(32,alert);

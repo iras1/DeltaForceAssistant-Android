@@ -1,27 +1,25 @@
 package local.delta.collector;
 
-import android.content.SharedPreferences;
+import local.delta.bridge.ScriptHost;
 
-/** One bound profile. Persist only evidence from this round. Never infer a receipt from a deadline. */
+/** Records of one round. Persist only evidence from this round. Never infer a receipt from a deadline. */
 final class SnapshotCommit {
-    private final SharedPreferences prefs;
-    private final String pkg;
+    private final ScriptHost app;
     private final String[] previous=new String[4],started=new String[4];
-    private final BatchIncome[] opening=new BatchIncome[4];
     private final int[] receiptAtStart=new int[4];
-    SnapshotCommit(SharedPreferences p,String pkg){this.prefs=p;this.pkg=pkg;}
+    SnapshotCommit(ScriptHost app){this.app=app;}
     int[] levels(){
         int[] values=new int[4];
-        for(int i=0;i<4;i++)values[i]=StationLevel.current(prefs,i);
+        for(int i=0;i<4;i++)values[i]=app.level(i);
         return values;
     }
-    void started(int i,String name,int receipts,BatchIncome income){
-        started[i]=name;receiptAtStart[i]=receipts;opening[i]=income;
+    void started(int i,String name,int receipts){
+        started[i]=name;receiptAtStart[i]=receipts;
     }
-    void save(OverviewSync cards,Round round,long elapsed,long wall){
+    void save(OverviewSync cards,Round round){
         for(int i=0;i<4;i++){
             OverviewSync.Slot s=cards.slots[i];
-            if(s.change!=0 && s.change!=StationLevel.current(prefs,i))StationLevel.choose(prefs,pkg,i,s.change);
+            if(s.change!=0 && s.change!=app.level(i))app.level(i,s.change);
             String state=s.status(),name=s.item;
             long end=s.end;
             boolean updated=round!=null && round.states[i]!=null;
@@ -39,8 +37,10 @@ final class SnapshotCommit {
                     state=round.receipts[i]>0?"已领取":"空闲";name="";
                 }else if(note.endsWith(Summary.NOT_FOUND)){
                     state=note;name="";
+                }else if(note.endsWith(Summary.REFILL_FULL)){
+                    state=note;name="";
                 }else if(note.endsWith(StationLevel.LOCKED)){
-                    state=StationLevel.LOCKED;name=prefs.getString("recipe"+i,"");
+                    state=StationLevel.LOCKED;name=app.recipe(i);
                 }else if(note.contains(Summary.FULL) || note.contains("仍待领取") || note.contains("未能发出领取")){
                     state=note;
                 }else if(note.contains(Summary.UNKNOWN) || note.contains("结果待") ||
@@ -54,11 +54,7 @@ final class SnapshotCommit {
             }else if(s.captured<0)continue;
             String stamp=state+'\n'+name+'\n'+end;
             if(stamp.equals(previous[i]))continue;
-            long due=end>0?wall+(end-elapsed):0;
-            SharedPreferences.Editor write=prefs.edit().putString("state"+i,state)
-                .putLong("end"+i,due).putString(StationStatus.itemKey(pkg,i),name);
-            BatchIncome.record(prefs,write,pkg,i,due,made?opening[i]:null);
-            write.apply();
+            app.record(i,state,name,end,made);
             previous[i]=stamp;
         }
     }

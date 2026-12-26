@@ -105,9 +105,11 @@ public final class PatrolHandoff extends ScheduleExecutionService<PatrolAlarmRec
     }
 
     private void waitForScreen(PatrolAlarmReceiver.Pass ticket,long limit,boolean attempted){
-        if(!eligible(ticket) || PatrolWake.isReady(this)){finish(ticket,"wake");return;}
+        boolean ready=PatrolWake.isReady(this);
+        if(attempted && ready)WakeSecret.outcome(prefs,true);
+        if(!eligible(ticket) || ready){finish(ticket,"wake");return;}
         if(SystemClock.elapsedRealtime()>=limit){
-            if(attempted)prefs.edit().putBoolean("patrolUnlock",false).apply();
+            if(attempted)WakeSecret.outcome(prefs,false);
             finish(ticket,"locked");
         }else ui.postDelayed(()->waitForScreen(ticket,limit,attempted),150);
     }

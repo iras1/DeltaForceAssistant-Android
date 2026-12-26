@@ -1,13 +1,12 @@
 package local.delta.collector;
 
-import android.content.Context;
 import android.graphics.Bitmap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Pixels and text only. No retries, budgets, accounting or gestures here. */
 final class LegacyVision implements AutoCloseable {
-    private final LegacyOcr text;
+    final LegacyOcr text;
     private final EventNotice notice;
     private final ReconnectVisual reconnect;
     private Bitmap image;
@@ -16,10 +15,10 @@ final class LegacyVision implements AutoCloseable {
     int acceptX;
     private static final Pattern TIMER=Pattern.compile("(?<!\\d)(\\d{1,3})[:：]([0-5]\\d)[:：]([0-5]\\d)(?!\\d)");
 
-    LegacyVision(Context app)throws Exception{
-        notice=new EventNotice(app.getAssets());
-        reconnect=new ReconnectVisual(app);
-        text=new LegacyOcr(app);
+    LegacyVision(MaaReader.Files assets)throws Exception{
+        notice=new EventNotice(assets);
+        reconnect=new ReconnectVisual(assets);
+        text=new LegacyOcr(assets);
     }
     String label(Bitmap image,int x,int y,int w,int h)throws Exception{return text.read(image,x,y,w,h);}
     void clear(){

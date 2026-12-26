@@ -6,7 +6,7 @@ $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot '../src/local/delta/collector'
 $dest = Join-Path $env:TEMP ('df-diagnostic-checks-' + [guid]::NewGuid())
 New-Item -Type Directory -Path $dest | Out-Null
-$classes = 'DebugStore','LogFilter','SessionFiles','IncidentArchive','IncidentPolicy'
+$classes = 'DebugStore','LogFilter','SessionFiles','IncidentArchive','IncidentPolicy','WorkStats','Waits'
 $suites = 'DebugSessionChecks','DebugStoreChecks','IncidentChecks'
 $files = @($classes | ForEach-Object { Join-Path $src "$_.java" })
 $files += @($suites | ForEach-Object { Join-Path $PSScriptRoot "$_.java" })

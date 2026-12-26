@@ -15,7 +15,6 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
-import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
 import local.delta.collector.ResourcePack.Origin;
 
@@ -75,7 +74,7 @@ final class ResourceReleases {
         this.domain=domain;
         this.connector=connector;
         origin=Origin.R2;
-        root="/recognition/v2/";
+        root="/recognition/v3/";
         transfers.allowCoreThreadTimeOut(true);
     }
 
@@ -86,13 +85,14 @@ final class ResourceReleases {
     byte[] latest(String name,long deadline,BooleanSupplier cancelled)throws IOException{
         if(!ResourcePack.MANIFEST.equals(name) && !ResourcePack.SIGNATURE.equals(name))
             throw new IllegalArgumentException("Invalid release file");
-        return get(root+(origin==Origin.R2?"latest/":"latest/download/")+name,name,
+        // 1.4.0 reads releases/latest, which must keep serving v2. The current v3 manifest has its own fixed tag.
+        return get(root+(origin==Origin.R2?"latest/":"download/recognition-v3/")+name,true,
                 name.equals(ResourcePack.MANIFEST)?ResourcePack.MAX_MANIFEST:ResourcePack.MAX_SIGNATURE,deadline,cancelled);
     }
 
     byte[] payload(ResourcePack.Manifest manifest,long deadline,BooleanSupplier cancelled)throws IOException{
         return get(root+(origin==Origin.R2?"resources-v":"download/resources-v")+manifest.version+"/"
-                +WarehouseTerms.FILE,null,manifest.size,deadline,cancelled);
+                +ResourcePack.FILE,false,manifest.size,deadline,cancelled);
     }
 
     private static int timeout(long deadline,BooleanSupplier cancelled)throws IOException{
@@ -111,8 +111,8 @@ final class ResourceReleases {
         if(current!=null)current.cancel(true);
     }
 
-    private byte[] get(String path,String latest,int limit,long deadline,BooleanSupplier cancelled)throws IOException{
-        FutureTask<byte[]> task=new FutureTask<>(()->load(path,latest,limit,deadline,cancelled));
+    private byte[] get(String path,boolean mutable,int limit,long deadline,BooleanSupplier cancelled)throws IOException{
+        FutureTask<byte[]> task=new FutureTask<>(()->load(path,mutable,limit,deadline,cancelled));
         request=task;
         try{
             // Cover a control that arrived just before the task became visible to cancel().
@@ -134,9 +134,8 @@ final class ResourceReleases {
         }
     }
 
-    private byte[] load(String path,String latest,int limit,long deadline,BooleanSupplier cancelled)throws IOException{
+    private byte[] load(String path,boolean mutable,int limit,long deadline,BooleanSupplier cancelled)throws IOException{
         URI uri=URI.create("https://"+domain+path);
-        boolean mutable=latest!=null;
         boolean asset=false;
         for(int hop=0;hop<=4;hop++){
             timeout(deadline,cancelled);
@@ -146,14 +145,8 @@ final class ResourceReleases {
                 if(hop!=0 || !domain.equals(uri.getRawAuthority()) || !path.equals(uri.getRawPath())
                         || uri.getRawQuery()!=null)throw new IOException("Unexpected mirror URL");
             }else if(host(uri,"github.com")){
-                if(asset || uri.getRawQuery()!=null)throw new IOException("Unexpected repository redirect");
-                if(!path.equals(uri.getRawPath())){
-                    if(latest==null || !uri.getRawPath().matches(Pattern.quote(root+"download/")
-                            +"resources-v[1-9][0-9]{0,18}/"+Pattern.quote(latest)))
-                        throw new IOException("Unexpected release tag");
-                    path=uri.getRawPath();
-                    latest=null;
-                }
+                if(asset || uri.getRawQuery()!=null || !path.equals(uri.getRawPath()))
+                    throw new IOException("Unexpected repository redirect");
             }else if(host(uri,"release-assets.githubusercontent.com") || host(uri,"objects.githubusercontent.com")){
                 asset=true;
             }else throw new IOException("Unknown asset host");

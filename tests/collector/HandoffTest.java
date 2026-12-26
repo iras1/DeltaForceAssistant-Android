@@ -23,8 +23,7 @@ public final class HandoffTest {
     }
     private void run(){
         Round r=new Round(mode,15,null);
-        for(int i=0;i<4;i++){expect(r,i,"IIII",WAIT);check(r.idleStation()==null);}
-        expect(r,4,"IIII",DONE);
+        expect(r,0,"IIII",DONE);check(r.idleStation()==null);
         r=new Round(mode,15,null,1);
         expect(r,0,"IRII",WAIT);
         Round.Idle offer=r.idleStation();
@@ -36,12 +35,14 @@ public final class HandoffTest {
         try{r.resume(offer,610,"已开始制造",611000);throw new AssertionError();}
         catch(IllegalStateException expected){check(r.ends[0]==600000);}
         check(r.step(700,frame(590,"IRII"))==WAIT && r.station==-1);
+        // The overview that confirmed the started station also decides the other cards.
+        r.sameFrame(frame(1300,"TRII"));
         expect(r,1300,"TRII",CLAIM);
         check(r.station==1);
         r.ack(1301,SENT);
         expect(r,1500,"Full",WAIT);
         check(r.idleStation()==null && r.states[1].contains(Summary.FULL));
-        expect(r,2000,"TRII",WAIT);
+        expect(r,2000,"TRII",DONE);
         check(r.idleStation()==null);
 
         for(boolean reward:new boolean[]{true,false}){
@@ -72,7 +73,10 @@ public final class HandoffTest {
         }
         for(String s:new String[]{"TIII","LIII","CIII","?III","RIII","Wait","Unknown"}){
             r=new Round(mode,15,null,15);
-            expect(r,0,s,s.equals("RIII")?CLAIM:WAIT);check(r.idleStation()==null);
+            expect(r,0,s,s.equals("RIII")?CLAIM:WAIT);
+            // The first station is skipped on the same frame, never offered.
+            if("TIII".equals(s) || "LIII".equals(s) || "CIII".equals(s))check(r.idleStation().index==1);
+            else check(r.idleStation()==null);
         }
         r=new Round(mode,2,null,15);
         expect(r,0,"IIII",WAIT);check(r.idleStation().index==1);
@@ -82,6 +86,7 @@ public final class HandoffTest {
         catch(IllegalStateException expected){check(r.ends[1]==0);}
     }
     public static void main(String[] args){
+        ShortWaits.set();
         for(Round.Mode mode:Round.Mode.values())for(int width:new int[]{1280,1565})
             new HandoffTest(width,mode).run();
         System.out.println("PASS "+checks+" handoff assertions");

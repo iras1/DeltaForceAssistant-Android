@@ -22,12 +22,17 @@ Modified by Delta Assistant contributors on 2026-12-21
 Adapted the Android foreground service, scheduled execution and wake locks, virtual display and
 primary mirror capture, frame/preview ownership, touch dispatch and geometry, user-scoped activity start/stop,
 permission verification, Shizuku and Root connectors, Binder handshakes, heartbeat and cleanup.
-Selected C++ frame-handling algorithms were adapted to Kotlin. This build includes the MaaFramework 6.0.0
-engine and local game pipelines. See MaaFramework-LICENSE.txt. The app retains its own UI, profiles, task rules, frame analysis, EGL rendering,
+Selected C++ frame-handling algorithms were adapted to Kotlin. This build does not include the
+MaaFramework engine. NativeVision.java reimplements matching rules from MaaFramework 6.0.0 in Java. See MaaFramework-LICENSE.txt. The app retains its own UI, profiles, task rules, frame analysis, EGL rendering,
 local storage and checks for operations with side effects. Attribution, upstream objects and SHA-256
 digests for the 58 runtime files are in docs/MaaSources.json. Six are local support files.
 Third-party wrapper lineage includes Genymobile/scrcpy (Apache-2.0).
 https://github.com/Genymobile/scrcpy
+
+Modified by Delta Assistant contributors on 2026-12-25
+Updated the screen wake, lock-screen dismissal and settling times after a cold wake, following
+https://github.com/Aliothmoon/MaaFwApp/tree/41c6c014004897f48fc0be30ea11f69d38997398
+Upstream files: WakeUnlockController.kt, WakeKeyguardSupport.kt, PowerManager.java, WindowManager.java.
 
 Bundled JVM runtime dependencies
 Kotlin standard library 2.3.21, JetBrains and contributors (Apache-2.0)

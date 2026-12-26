@@ -1,6 +1,7 @@
 // Local Delta Assistant adapter, 2026-12-21 (AGPL-3.0). Migrated from PatrolTimer.java, not upstream.
 // The privileged owner keeps a separate listener. It may request WAKEUP once, never unlock or
 // dispatch application work. All deadlines are bounded and death or replacement cancels the plan.
+// A caller that decides for itself also gets late deadlines and those with the screen on (2026-12-25).
 package com.aliothmoon.maafw.schedule;
 
 import android.app.AlarmManager;
@@ -19,11 +20,14 @@ public final class ScheduleRemoteTimer {
     private static final long LATE_MS=5_000L;
     private final Context context;
     private final Wake wake;
+    private final boolean always;
     private volatile Plan active;
 
-    public ScheduleRemoteTimer(Context context,Wake wake){
+    public ScheduleRemoteTimer(Context context,Wake wake){this(context,wake,false);}
+    public ScheduleRemoteTimer(Context context,Wake wake,boolean always){
         this.context=context;
         this.wake=wake;
+        this.always=always;
     }
 
     public synchronized boolean arm(IBinder owner,String token,long elapsed,long wall){
@@ -115,7 +119,7 @@ public final class ScheduleRemoteTimer {
                         waiting=waitUntilDue(delay);
                         return;
                     }
-                    if(delay < -LATE_MS || context.getSystemService(PowerManager.class).isInteractive()){
+                    if(!always && (delay < -LATE_MS || context.getSystemService(PowerManager.class).isInteractive())){
                         Log.i("DeltaTask","patrol.remote.skip late="+(-delay));
                         return;
                     }
@@ -124,7 +128,7 @@ public final class ScheduleRemoteTimer {
                 // Starting or waiting for a command must never block arm, cancellation or Binder death.
                 boolean ok=wake.run(()->{
                     long remaining=left();
-                    return active!=this || remaining>0L || remaining < -LATE_MS;
+                    return active!=this || remaining>0L || !always && remaining < -LATE_MS;
                 });
                 Log.i("DeltaTask","patrol.remote.wake completed="+ok);
             }catch(RuntimeException | LinkageError e){

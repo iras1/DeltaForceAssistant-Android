@@ -147,7 +147,7 @@ final class HomePanel {
         title.setTypeface(null,Typeface.BOLD);
         desk.leading(title,"moon",19,desk.accent);
         unlockButton=desk.compact(wakeHeader,"解锁设置",()->new WakePanel(desk).show());
-        desk.label(wakeCard,"后台调度与锁屏手势设计参考 Aliothmoon/MaaFwApp",12,desk.muted);
+        desk.label(wakeCard,"后台调度与锁屏手势设计使用 Aliothmoon/MaaFwApp",12,desk.muted);
         SharedPreferences prefs=app.devicePrefs();
         TextView wakeInfo=desk.label(wakeCard,"到点上号时，助手会自动唤醒屏幕。开启「自动解锁」后，助手还会尝试解锁。上号操作中途息屏会影响脚本运行，其余时间无需亮屏。",12,desk.muted);
         wakeInfo.setLineSpacing(desk.d(2),1f);

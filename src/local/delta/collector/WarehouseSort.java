@@ -44,7 +44,7 @@ final class WarehouseSort {
             else if("整理".equals(v.heading)){
                 if(openingAt<0)openingAt=now;
                 if(first<0 || now-first>=2000)action=Action.OPEN;
-            }else if(openingAt<0 && elapsed>=30000)result="整理失败，未找到仓库整理按钮";
+            }else if(openingAt<0 && elapsed>=Waits.page)result="整理失败，未找到仓库整理按钮";
         }else if(v.is("SortPanel")){
             if(panelAt<0)panelAt=now;
             if(leaving || first<0 || now-panelAt>=10000)action=Action.BACK;

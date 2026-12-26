@@ -85,6 +85,7 @@ public final class CraftTest {
         }
     }
     public static void main(String[]args){
+        ShortWaits.set();
         for(int width:new int[]{1280,1565,1920}){
             starts(width);point(width);
         }

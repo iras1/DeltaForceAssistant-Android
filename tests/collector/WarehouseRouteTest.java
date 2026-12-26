@@ -16,12 +16,14 @@ public final class WarehouseRouteTest {
     static void openAndConfirm(int w){
         WarehouseRoute r=new WarehouseRoute(0,true);
         ok(r.step(1,marked(1,"Warehouse",w,"整理"),false)==TAP && r.sort.action==WarehouseSort.Action.OPEN);
+        ok(r.x==w-316 && r.y==664 && r.radius==0);
         ok(r.relocate(2,marked(2,"Warehouse",w,"整理")) && r.x==w-316 && r.y==664);
         r.ack(3,SENT);
         ok(r.step(150,marked(150,"Warehouse",w,"整理"),false)==WAIT);
         ok(r.step(270,view(270,"Unknown",w),false)==WAIT);
         ok(r.step(500,view(500,"SortPanel",w),false)==WAIT);
         ok(r.step(650,marked(650,"SortPanel",w,"整理"),false)==TAP && r.sort.action==WarehouseSort.Action.CONFIRM);
+        ok(r.x==w-118 && r.y==664);
         ok(r.relocate(700,marked(700,"SortPanel",w,"整理")) && r.x==w-118 && r.y==664);
         r.ack(710,SENT);
         ok(r.step(850,marked(850,"SortPanel",w,"整理"),false)==WAIT);
@@ -34,6 +36,7 @@ public final class WarehouseRouteTest {
     }
     static void sorting(int w)throws Exception{
         WarehouseRoute notice=new WarehouseRoute(0,true);
+        ok(notice.step(0,new EntryMap.View(view(0,"Observation",w).frame,"Observation",-1,-1),false)==WAIT);
         EntryMap.View prompt=WarehouseRoute.locate(view(1,"Observation",w),null);
         ok(notice.step(1,prompt,false)==TAP);
         ok(!notice.relocate(2,view(2,"Lobby",w)));notice.ack(2,NOT_SENT);
@@ -77,6 +80,7 @@ public final class WarehouseRouteTest {
         ok(panel.step(10500,view(10500,"Warehouse",w),false)==WAIT && panel.sort.failed());
     }
     public static void main(String[] args)throws Exception{
+        ShortWaits.set();
         for(int w:new int[]{1280,1565,1920}){
             openAndConfirm(w);
             sorting(w);
@@ -92,7 +96,9 @@ public final class WarehouseRouteTest {
                 ok(r.step(2007,view(2007,"Overview",w),false)==TAP && r.radius==2);
                 ok(r.relocate(2008,view(2008,"Overview",w)));
                 r.ack(2009,UNKNOWN);
-                ok(r.step(5000,view(5000,"Overview",w),false)==WAIT);
+                // An uncertain send is retried from a new frame like any other.
+                ok(r.step(4008,view(4008,"Overview",w),false)==WAIT);
+                ok(r.step(4100,view(4100,"Overview",w),false)==TAP);r.ack(4101,NOT_SENT);
                 ok(r.step(5100,view(5100,"Lobby",w),false)==TAP);
                 ok(r.relocate(5200,view(5200,"Lobby",w)));
                 r.ack(5300,SENT);

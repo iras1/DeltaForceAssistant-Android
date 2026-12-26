@@ -103,7 +103,9 @@ public final class PanelChecks {
             panel.show();
             check(ui.shows("当前资源版本：内置") && !ui.shows("GitHub Releases"));
             Button previous=ui.buttons.get(0),builtin=ui.buttons.get(1),fetch=ui.buttons.get(2);
-            check(ui.toggle.enabled && !ui.toggle.checked && !fetch.enabled && !builtin.enabled);
+            check(ui.toggle.enabled && ui.toggle.checked && fetch.enabled && !builtin.enabled);
+            ui.toggle.setChecked(false);
+            check(!ui.toggle.checked && !fetch.enabled);
             ui.toggle.setChecked(true);
             check(fetch.enabled);
             mirror.set(keys,1,ResourceChecks.EMPTY);

@@ -33,13 +33,8 @@ final class LinkGate {
             page = "";
             return Decision.RESUME;
         }
-        // One acknowledgement. A second appearance ~500 ms later is not a recovery.
-        // Allow a slow first normal frame to be confirmed by a second one.
-        if (okAt >= 0) {
-            if (error && now - okAt >= 700 || !normal && now - okAt >= 3000 || now - okAt >= 6000)
-                return Decision.EXPIRED;
-            return Decision.PAUSE;
-        }
+        // The same notice may need another tap. The shared window above still ends the wait.
+        if (error && okAt >= 0 && now - okAt < 2000) return Decision.PAUSE;
         if (error) {
             okAt = now;
             return Decision.OK;

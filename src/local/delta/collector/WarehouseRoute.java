@@ -9,17 +9,17 @@ final class WarehouseRoute {
     private long since,paused=-1,lastId=-1,lastCapture=-1,lastTap=-1;
     private int repeats;
     private String previous="",proposed="",sent="";
-    private boolean visited,exit,uncertain;
+    private boolean visited,exit;
     int x,y,radius;
     String result="";
     WarehouseRoute(long now){this(now,false);}
     WarehouseRoute(long now,boolean tidy){since=now;sort=tidy?new WarehouseSort():null;}
     boolean inReadingWindow(long now){
-        return !sorting() && !exit && !net.active() && (!visited || now-since<5000);
+        return !sorting() && !exit && !net.active() && (!visited || now-since<Waits.balance);
     }
     long deadline(long now){
         if(net.active())return now+1000;
-        long limit=visited && !exit && !sorting()?5000:30000;
+        long limit=visited && !exit && !sorting()?Waits.balance:Waits.page;
         return Math.max(now+1,Math.min(now+1200,since+limit));
     }
     static EntryMap.View locate(EntryMap.View v,EntryMap.Graph g)throws Exception{
@@ -42,7 +42,12 @@ final class WarehouseRoute {
     private Step offer(EntryMap.View v){
         proposed=v.page;x=v.x;y=v.y;
         radius=v.is("Confirm")?net.confirmRadius():RetryAim.button(v.page,sent.equals(v.page)?repeats:0);
+        aimSort(v);
         return Step.TAP;
+    }
+    private void aimSort(EntryMap.View v){
+        if(!sorting() || sort.action==null || sort.action==WarehouseSort.Action.BACK)return;
+        x=WarehouseSort.center(v);y=664;radius=0;
     }
     Step step(long now,EntryMap.View v,boolean saved){
         if(!result.isEmpty())return Step.END;
@@ -65,11 +70,10 @@ final class WarehouseRoute {
         }
         if(normal && !previous.equals(page)){
             previous=page;since=now;
-            uncertain=false;
         }
         if("Observation".equals(page) || "ResourceNotice".equals(page)){
-            if(now-since>=30000)return finish("通知未关闭");
-            return sent.equals(page) && now-lastTap<800?Step.WAIT:offer(v);
+            if(now-since>=Waits.page)return finish("通知未关闭");
+            return !v.hasTarget() || sent.equals(page) && now-lastTap<800?Step.WAIT:offer(v);
         }
         if("Lobby".equals(page) && visited)return finish(saved?"已刷新哈夫币余额":"哈夫币识别失败，保留原记录");
         if("Warehouse".equals(page) || "SortPanel".equals(page))visited=true;
@@ -78,34 +82,33 @@ final class WarehouseRoute {
             if(normal)sort.step(now,v,now-since);
             if(searching && sort.opening())since=now;
             if(sort.action!=null){
-                if(now-since>=32000){sort.action=null;return finish("整理失败，返回仓库超时");}
-                if(sort.action==WarehouseSort.Action.BACK && sent.equals(page) && (uncertain || now-lastTap<2000)){
+                if(now-since>=Waits.page+2000){sort.action=null;return finish("整理失败，返回仓库超时");}
+                if(sort.action==WarehouseSort.Action.BACK && sent.equals(page) && now-lastTap<2000){
                     sort.action=null;return Step.WAIT;
                 }
+                if(!sort.ready(v)){sort.action=null;return Step.WAIT;}
                 return offer(v);
             }
-            if(sorting())return now-since>=30000?finish("整理失败，未确认仓库画面"):Step.WAIT;
+            if(sorting())return now-since>=Waits.page?finish("整理失败，未确认仓库画面"):Step.WAIT;
             since=now;
         }
         // A covered or dropped frame must not extend the OCR window. Still re-locate
         // the back arrow on a fresh warehouse frame before issuing any return gesture.
-        if(visited && !exit && (saved || now-since>=5000)){exit=true;since=now;}
+        if(visited && !exit && (saved || now-since>=Waits.balance)){exit=true;since=now;}
         if(visited && !exit)return Step.WAIT;
-        if(now-since>=30000)return finish(saved?"余额已刷新，返回大厅超时":"读取余额路径超时，保留原记录");
+        if(now-since>=Waits.page)return finish(saved?"余额已刷新，返回大厅超时":"读取余额路径超时，保留原记录");
         if(!normal || !v.hasTarget() || visited && !v.is("Warehouse"))return Step.WAIT;
-        if(sent.equals(page) && (uncertain || now-lastTap<2000))return Step.WAIT;
+        if(sent.equals(page) && now-lastTap<2000)return Step.WAIT;
         return offer(v);
     }
     boolean relocate(long now,EntryMap.View v){
         if(v==null || proposed.isEmpty() || !v.is(proposed) || !v.hasTarget() ||
                 v.frame.id<=lastId || v.frame.captured<=lastCapture || v.frame.captured>now)return false;
         boolean tidy=sorting() && sort.action!=null;
-        if(net.active()?!net.inWindow(now):now-since>=(tidy?32000:30000))return false;
+        if(net.active()?!net.inWindow(now):now-since>=Waits.page+(tidy?2000:0))return false;
         if(tidy && !sort.ready(v))return false;
         lastId=v.frame.id;lastCapture=v.frame.captured;x=v.x;y=v.y;
-        if(tidy && sort.action!=WarehouseSort.Action.BACK){
-            x=WarehouseSort.center(v);y=664;radius=0;
-        }
+        aimSort(v);
         return true;
     }
     void ack(long now,Pending.Send result){
@@ -113,7 +116,7 @@ final class WarehouseRoute {
         if(sorting() && sort.action!=null){
             if(sort.action==WarehouseSort.Action.BACK && result!=Pending.Send.NOT_SENT){
                 repeats=sent.equals(proposed)?repeats+1:1;
-                sent=proposed;uncertain=result==Pending.Send.UNKNOWN;
+                sent=proposed;
             }
             sort.ack(now,result);
             if(result!=Pending.Send.NOT_SENT)lastTap=now;
@@ -122,7 +125,7 @@ final class WarehouseRoute {
             if("Exception".equals(proposed))net.notSent(LinkGate.Decision.OK);
         }else{
             repeats=sent.equals(proposed)?repeats+1:1;
-            sent=proposed;lastTap=now;uncertain=result==Pending.Send.UNKNOWN;
+            sent=proposed;lastTap=now;
         }
         proposed="";
     }

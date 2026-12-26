@@ -104,10 +104,54 @@ final class Round {
     void interrupt(Idle owned,long now,String failure,boolean started) {
         if(owned==null || owned!=idle || !end.isEmpty() || now<previousNow)
             throw new IllegalStateException("invalid interrupted handoff");
-        status(started?"已开始制造，时间待复查":Summary.REFILL_FULL.equals(failure)?
-                "补料时仓库空间不足，未开工":"制造中断，"+failure);
+        status(started?"已开始制造，时间待复查":"制造中断，"+failure);
         log.add(name()+" · "+states[station]);
         end(failure,now);
+    }
+    // One station failed, not the round. Look at its card once more, then leave it for the next round.
+    private final boolean[] interrupted=new boolean[4];
+    private boolean leftStation,astray;
+    private int detours;
+    void skip(Idle owned,long now,String failure,boolean started) {
+        if(owned==null || owned!=idle || !end.isEmpty() || now<previousNow)
+            throw new IllegalStateException("invalid interrupted handoff");
+        idle=null;leftStation=true;
+        previousNow=afterSend=now;
+        // Another look cannot free storage. Report it with the other full stations and continue.
+        if(Summary.REFILL_FULL.equals(failure)){
+            status(failure);
+            manufactured[station]=true;
+            advance(now);
+            return;
+        }
+        log.add(name()+" · 制造中断，"+failure);
+        if(!interrupted[station]){
+            interrupted[station]=true;stationAt=now;
+            return;
+        }
+        status(started?"已开始制造，时间待复查":"制造中断，"+failure);
+        manufactured[station]=failed[station]=true;
+        advance(now);
+    }
+    // The host navigates back to the overview. Every later decision uses a new frame.
+    boolean lost(long now) {
+        if(!end.isEmpty() || idle!=null || issued)return false;
+        if(!leftStation && !(astray && blocked>=0 && now-blocked>=Waits.astray && detours<3))return false;
+        if(!leftStation)detours++;
+        leftStation=astray=false;
+        pending.pause(now);
+        return true;
+    }
+    void returned(long now) {
+        previousNow=stationAt=now;
+        blocked=-1;back=null;
+        pending.resume(now);
+        log.add("已回到制造总览，继续其余制造站");
+    }
+    void abandon(long now,String why,boolean retryable) {
+        previousNow=now;
+        retryableFailure|=retryable;
+        end(why,now);
     }
     // The caller supplies a result, not a gesture. An interrupted opening can return
     // to this station for a fresh read (e.g. a late reward on the second image).
@@ -229,12 +273,14 @@ final class Round {
     private Action unmatched(long now, String cause) {
         pending.interrupt();
         if (blocked < 0) blocked = now;
-        return now - blocked >= 30000 ? pageTimeout(cause, now) : Action.WAIT;
+        return now - blocked >= Waits.page ? pageTimeout(cause, now) : Action.WAIT;
     }
     Action cancel(long now) {
         if (!end.isEmpty()) return Action.DONE;
         return end("测试中止", now);
     }
+    // The finished station was confirmed on this overview. Its other cards are just as new.
+    void sameFrame(Frame f) { afterSend=f.captured-1; }
     private Action inspect(long now, Frame f) {
         if (station < 0) {
             while (next < 4 && (enabled & (1 << stationAtIndex(next))) == 0) next++;
@@ -306,7 +352,9 @@ final class Round {
                         return Action.WAIT;
                     }
                 }
+                // One overview shows all four cards. Continue with the next station on it.
                 advance(now);
+                return inspect(now, f);
             }
         }
         return Action.WAIT;
@@ -389,14 +437,18 @@ final class Round {
             }
             examined=lastOwner;
             if (blocked < 0) blocked = now;
-            if (now - blocked >= 30000) return pageTimeout("奖励画面未关闭", now);
+            if (now - blocked >= Waits.page) return pageTimeout("奖励画面未关闭", now);
             if (lastClose < 0 || now - lastClose >= 1000) {
                 lastClose = now;
                 return propose(Action.CLOSE, f.width/2, 676);
             }
             return Action.WAIT;
         }
-        if (!"Overview".equals(page)) return unmatched(now, "未恢复制造总览");
+        if (!"Overview".equals(page)) {
+            astray="Unknown".equals(page);
+            return unmatched(now, "未恢复制造总览");
+        }
+        astray=false;
         if (rewardOpen) {
             rewardOpen = false;
             pending.interrupt(); stationAt = now;

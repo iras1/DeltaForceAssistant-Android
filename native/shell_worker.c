@@ -3,6 +3,7 @@
  * Privilege separation adapted from Aliothmoon/MaaFwApp 66ba63ed, launcher.c.
  * The existing controller supplies a one-use invitation on stdin, never argv.
  * No mount changes, file ownership repair or background root supervisor.
+ * 2026-12-25: keep ext_data_rw as adb shell does, to read the note left by a waiting task.
  */
 #define _GNU_SOURCE
 #include <grp.h>
@@ -15,7 +16,7 @@ int main(int argc, char **argv) {
     const int detach = !strcmp(argv[3], "detach");
     if (!detach && strcmp(argv[3], "direct")) return 11;
     // Keep only shell, input, audio, log, storage, readproc and wakelock groups.
-    const gid_t groups[] = {2000, 1004, 1005, 1007, 1015, 1028, 3009, 3010};
+    const gid_t groups[] = {2000, 1004, 1005, 1007, 1015, 1028, 1078, 3009, 3010};
     if (setgroups(sizeof(groups) / sizeof(groups[0]), groups)) return 12;
     if (setresgid(2000, 2000, 2000)) return 13;
     if (setresuid(2000, 2000, 2000)) return 14;

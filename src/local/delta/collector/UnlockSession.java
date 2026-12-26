@@ -4,6 +4,7 @@ import android.app.Instrumentation;
 import com.aliothmoon.maafw.schedule.ScheduleWakeLock;
 import android.app.KeyguardManager;
 import android.content.Context;
+import android.hardware.display.DisplayManager;
 import static com.aliothmoon.maafw.constant.WakeUnlockResult.*;
 
 import android.os.PowerManager;
@@ -60,49 +61,38 @@ final class UnlockSession implements WakeUnlockController.Host {
     public void sleepDisplay(){
         ScreenPower.change(power,false,this::cancelled,3000,2000);
     }
-    // Only the standalone test lacks the alarm receiver's screen wake lease.
-    private boolean testing;
-    private PowerManager.WakeLock testScreen;
+    // Held through the whole attempt, or the lock screen may go dark before the input is finished.
+    private boolean keepLit;
+    private PowerManager.WakeLock screen;
     public boolean wakeDisplay(){
-        if(testing){
-            if(cancelled())return false;
-            boolean lit=power.isInteractive();
-            if(cancelled())return false;
-            if(lit)return true;
-            testScreen=ScheduleWakeLock.screen(shell,15000L,"delta:unlockTestScreen",true);
-            if(testScreen!=null && waitFor(1500,power::isInteractive))return !cancelled();
-            if(cancelled())return false;
+        if(cancelled())return false;
+        if(keepLit)screen=ScheduleWakeLock.screen(shell,60000L,"delta:unlockScreen",true);
+        if(screen==null || !waitFor(1500,power::isInteractive)){
+            ScreenPower.change(power,true,this::cancelled,6000,350);
+            if(!waitFor(5000,power::isInteractive))return false;
         }
-        ScreenPower.change(power,true,this::cancelled,6000,350);
-        return waitFor(5000,power::isInteractive);
+        // Interactive is reported before the panel is on. Slow phones need the difference.
+        Display display=shell.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        waitFor(2000,()->display==null || display.getState()==Display.STATE_ON || display.getState()==Display.STATE_UNKNOWN);
+        return !cancelled();
     }
+    private final KeyguardDismissal dismissal=new KeyguardDismissal();
+    public boolean dismissInterrupted(){return dismissal.interrupted();}
     public boolean dismiss(){
-        return !keyguard() || BoundedCommand.run(new String[]{"/system/bin/wm","dismiss-keyguard"},
-                5000,16384,this::cancelled).success();
+        return !keyguard() || dismissal.request() ||
+                BoundedCommand.run(new String[]{"/system/bin/wm","dismiss-keyguard"},
+                        5000,16384,this::cancelled).success();
     }
     private boolean safe(){return !cancelled.getAsBoolean() && power.isInteractive() && locked();}
-    private boolean lockScreenFocused()throws Exception{
-        if(!safe())return false;
-        BoundedCommand.Result window=BoundedCommand.run(
-                new String[]{"/system/bin/dumpsys","-t","2","window","displays"},
-                3000,8*1024*1024,cancelled);
-        if(!window.success())return false;
-        for(String line:window.output.split("\n")){
-            if(!line.contains("mCurrentFocus="))continue;
-            return (line.contains("NotificationShade") || line.contains("StatusBar")
-                    || line.contains("Keyguard") || line.contains("Bouncer")) && safe();
-        }
-        return false;
-    }
     public boolean sendDigit(int digit){
         try{
-            if(!lockScreenFocused())return false;
+            if(!safe())return false;
             input.sendKeyDownUpSync(KeyEvent.KEYCODE_0+digit);
             return true;
         }catch(Exception failed){return false;}
     }
     public void confirm(){
-        try{if(lockScreenFocused())input.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER);}
+        try{if(safe())input.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER);}
         catch(Exception ignored){} // Auto-submit may have closed the window. Verify below.
     }
     public int replay(byte[] data){
@@ -119,14 +109,8 @@ final class UnlockSession implements WakeUnlockController.Host {
         byte[] gesture=method==WakeSecret.GESTURE?data:null;
         PowerManager.WakeLock cpu=null;
         try{
-            testing=testDelay>0;
-            if(testing){
-                try{
-                    cpu=power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"delta:unlockTest");
-                    cpu.setReferenceCounted(false);
-                    cpu.acquire(60000L);
-                }catch(RuntimeException denied){cpu=null;}
-            }
+            keepLit=true;
+            if(testDelay>0)cpu=ScheduleWakeLock.acquire(shell,60000L,"delta:unlockTest");
             int code=testDelay>0 ? WakeUnlockController.testUnlock(this,testDelay,pin,gesture)
                     : WakeUnlockController.unlock(this,pin,gesture);
             switch(code){
@@ -142,10 +126,10 @@ final class UnlockSession implements WakeUnlockController.Host {
                 default:return "未确认解锁，请手动验证，已停止自动输入";
             }
         }finally{
-            ScheduleWakeLock.release(testScreen);
-            testScreen=null;
-            testing=false;
-            if(cpu!=null)try{if(cpu.isHeld())cpu.release();}catch(RuntimeException ignored){}
+            ScheduleWakeLock.release(screen);
+            screen=null;
+            keepLit=false;
+            ScheduleWakeLock.release(cpu);
         }
     }
 }

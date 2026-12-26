@@ -1,6 +1,5 @@
 package local.delta.collector;
 
-import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import java.io.IOException;
@@ -9,9 +8,9 @@ import java.io.InputStream;
 final class ReconnectVisual {
     private final ImageSearch title,button;
 
-    ReconnectVisual(Context context){
-        try(InputStream a=context.getAssets().open("disconnect_prompt.png");
-            InputStream b=context.getAssets().open("reconnect_button.png")){
+    ReconnectVisual(MaaReader.Files assets){
+        try(InputStream a=assets.open("disconnect_prompt.png");
+            InputStream b=assets.open("reconnect_button.png")){
             title=read(a);button=read(b);
         }catch(IOException e){throw new IllegalStateException("缺少重连模板",e);}
     }

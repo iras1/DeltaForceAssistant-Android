@@ -7,7 +7,7 @@ import static com.aliothmoon.maafw.constant.WakeUnlockResult.*;
 public final class UnlockChecks implements WakeUnlockController.Host {
     boolean locked, secure=true, cancel, lockAllowed=true, canLock=true, awake=true;
     boolean wakeAllowed=true, canDismiss=true, accept, face, fallback, cancelOnLock;
-    int dismissCount, digits, confirms, replays, sleeps;
+    int interruptions, dismissCount, digits, confirms, replays, sleeps;
     long t, lockedAt, sleepAt, wakeAt;
     public boolean cancelled(){return cancel;}
     public boolean lockNow(){
@@ -33,6 +33,11 @@ public final class UnlockChecks implements WakeUnlockController.Host {
         if(!secure && canDismiss)locked=false;
         return canDismiss;
     }
+    public boolean dismissInterrupted(){
+        if(interruptions<=0)return false;
+        interruptions--;
+        return true;
+    }
     public void pause(long ms){t+=ms;if(face)locked=false;}
     public long now(){return t;}
     public boolean waitFor(long ms,BooleanSupplier check){
@@ -40,17 +45,21 @@ public final class UnlockChecks implements WakeUnlockController.Host {
         while(!cancel && t<end && !check.getAsBoolean())t+=100;
         return check.getAsBoolean();
     }
-    public boolean sendDigit(int ignored){digits++;return true;}
+    long inputAt;
+    public boolean sendDigit(int ignored){if(digits++==0)inputAt=t;return true;}
     public void confirm(){confirms++;if(accept)locked=false;}
-    public int replay(byte[] data){replays++;if(accept)locked=false;return OK;}
+    public int replay(byte[] data){inputAt=t;replays++;if(accept)locked=false;return OK;}
     int test(long delay,byte[] pin,byte[] gesture){
         return WakeUnlockController.testUnlock(this,delay,pin,gesture);
     }
     public static void main(String[] args){
         byte[] synthetic=new byte[6];
-        assert WakeUnlockController.bouncerSettleMs(Long.MIN_VALUE)==1200;
-        assert WakeUnlockController.bouncerSettleMs(500)==2200;
+        assert WakeUnlockController.bouncerSettleMs(Long.MIN_VALUE)==2000;
+        assert WakeUnlockController.bouncerSettleMs(500)==3000;
         assert WakeUnlockController.bouncerSettleMs(Long.MAX_VALUE)==5000;
+        assert WakeUnlockController.gestureSettleMs(0)==2400;
+        assert WakeUnlockController.gestureSettleMs(200)==2800;
+        assert WakeUnlockController.gestureSettleMs(Long.MAX_VALUE)==3000;
         UnlockChecks h=new UnlockChecks();
         h.secure=false;
         assert h.test(500,null,null)==OK && h.sleepAt==4100 && h.wakeAt==4600;
@@ -81,6 +90,15 @@ public final class UnlockChecks implements WakeUnlockController.Host {
         assert h.test(500,synthetic,null)==UNSUPPORTED && h.digits==0;
         h=new UnlockChecks();
         assert WakeUnlockController.unlock(h,synthetic,null)==OK && h.digits==0 && h.sleeps==0;
+        // 300 ms before leaving the first page, then the password page settles.
+        h=new UnlockChecks();h.locked=true;h.accept=true;
+        assert WakeUnlockController.unlock(h,synthetic,null)==OK && h.inputAt==2300 && h.dismissCount==1;
+        h=new UnlockChecks();h.locked=true;h.accept=true;
+        assert WakeUnlockController.unlock(h,null,synthetic)==OK && h.inputAt==2400 && h.dismissCount==0;
+        // The system cancels the first dismissal. Ask once more, however often it is reported.
+        h=new UnlockChecks();h.locked=true;h.accept=true;h.interruptions=9;
+        assert WakeUnlockController.unlock(h,synthetic,null)==OK && h.dismissCount==2;
+        assert h.inputAt==1800 && h.digits==synthetic.length && h.confirms==1;
         System.out.println("PASS Maa test lock, wake, swipe, PIN, replay, cancellation and no retries (synthetic)");
     }
 }

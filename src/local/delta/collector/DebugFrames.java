@@ -29,7 +29,15 @@ final class DebugFrames {
     }
     private Sample latest,earlier,action;
     private String task="-",step="等待游戏画面",lastInput="";
-    private boolean frozen;
+    private boolean frozen,pinned;
+    // Reuse the earlier-frame slot. Never allocate another bitmap or capture outside the game.
+    synchronized void pinWarning(){
+        if(frozen || pinned || latest==null)return;
+        Sample old=earlier;
+        earlier=latest.flat && old!=null && !old.flat?old:latest;
+        pinned=true;
+        retire(old);
+    }
     synchronized void begin(String task){
         if(frozen)return;
         clear();this.task=task;
@@ -54,10 +62,28 @@ final class DebugFrames {
             next=new Sample(copy,frame,primary,step);
         }catch(OutOfMemoryError | RuntimeException unavailable){return;}
         Sample old=earlier,previous=latest;
-        if(previous!=null && (earlier==null || (!previous.flat &&
+        if(!pinned && previous!=null && (earlier==null || (!previous.flat &&
                 (next.flat || earlier.flat || next.elapsed-earlier.elapsed>=1500))))earlier=previous;
         latest=next;
         retire(previous);retire(old);
+    }
+    private long shotAt=-1,shotNumber=-1;
+    private int[] shotGrid;
+    long shotFrame(){return shotNumber;}
+    /** A smaller copy of the latest picture. An unchanged one is left out unless a tap follows. */
+    synchronized Bitmap shot(boolean tap){
+        if(frozen || latest==null || latest.number==shotNumber || !tap && shotAt>=0 && latest.elapsed-shotAt<1500)return null;
+        Bitmap from=latest.image,small=Bitmap.createScaledBitmap(from,Math.round(from.getWidth()*540f/from.getHeight()),540,true);
+        if(small==from)small=from.copy(Bitmap.Config.ARGB_8888,false);
+        int[] grid=new int[32*18];
+        long change=0;
+        for(int i=0;i<grid.length;i++){
+            int c=grid[i]=small.getPixel((i%32*2+1)*small.getWidth()/64,(i/32*2+1)*small.getHeight()/36);
+            if(shotGrid!=null)change+=Math.abs((c>>8&255)-(shotGrid[i]>>8&255));
+        }
+        if(!tap && shotGrid!=null && change<grid.length*2L){small.recycle();return null;}
+        shotGrid=grid;shotAt=latest.elapsed;shotNumber=latest.number;
+        return small;
     }
     synchronized void beforeInput(String id,int x,int y,int ex,int ey,int duration){
         if(frozen || !task.equals(id) || latest==null)return;
@@ -65,9 +91,10 @@ final class DebugFrames {
         lastInput="请求触控 ("+x+", "+y+") → ("+ex+", "+ey+")，"+duration+" ms，是否送达见日志";
     }
     synchronized void freeze(){frozen=true;}
+    synchronized boolean empty(){return latest==null;}
     synchronized void clear(){
         for(Sample s:new Sample[]{latest,earlier,action})if(s!=null)Diagnostics.release(s.image);
-        latest=earlier=action=null;
+        latest=earlier=action=null;pinned=false;
         task="-";
     }
     synchronized void append(ZipOutputStream zip)throws IOException{
@@ -75,7 +102,7 @@ final class DebugFrames {
         if(latest==null)index.append("没有可用的游戏识别帧，未补拍当前屏幕。\n");
         Sample[] samples={latest,action,earlier};
         String[] paths={"screen.png","frames/before-input.png","frames/earlier.png"};
-        String[] titles={"最近识别帧","请求触控前","较早识别帧"};
+        String[] titles={"最近识别帧","请求触控前",pinned?"首次警告附近":"较早识别帧"};
         for(int i=0;i<samples.length;i++){
             Sample s=samples[i];
             if(s==null)continue;

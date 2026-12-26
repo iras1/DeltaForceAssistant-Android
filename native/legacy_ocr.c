@@ -1,10 +1,11 @@
 #include <jni.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 #include <dlfcn.h>
 #include <onnxruntime_c_api.h>
 
-// One recognizer per reader. Android uses the ORT shipped by Maa, never a second core.
+// One recognizer per reader.
 typedef struct {
     const OrtApi *api;
     void *library;
@@ -35,12 +36,11 @@ static void error(JNIEnv *env, const char *why) {
 }
 #define TRY(expr) do { OrtStatus *s=(expr); if(s){error(env,a->GetErrorMessage(s));a->ReleaseStatus(s);goto done;} } while(0)
 
-JNIEXPORT jlong JNICALL Java_local_delta_collector_LegacyOcr_create(
+JNIEXPORT jlong JNICALL Java_local_delta_bridge_OcrModel_create(
         JNIEnv *env, jclass type, jbyteArray model, jintArray geometry) {
     (void)type;
-    // Resolve after Maa has initialized its controller. Linking ORT first changes
-    // C++ allocator resolution in the control unit on Android.
-    void *library=dlopen("libonnxruntime.so",RTLD_NOW|RTLD_LOCAL);
+    // Threads that ran the model still call its thread-local destructors when they exit.
+    void *library=dlopen("libonnxruntime.so",RTLD_NOW|RTLD_LOCAL|RTLD_NODELETE);
     if(!library){error(env,"OCR runtime unavailable");return 0;}
     const OrtApiBase *(*base)(void)=dlsym(library,"OrtGetApiBase");
     const OrtApi *a=base?base()->GetApi(ORT_API_VERSION):NULL;
@@ -57,7 +57,7 @@ JNIEXPORT jlong JNICALL Java_local_delta_collector_LegacyOcr_create(
     jlong result=0;
     TRY(a->CreateEnv(ORT_LOGGING_LEVEL_WARNING,"legacy",&r->env));
     TRY(a->CreateSessionOptions(&opts));
-    TRY(a->SetIntraOpNumThreads(opts,2));
+    TRY(a->SetIntraOpNumThreads(opts,4));
     bytes=(*env)->GetByteArrayElements(env,model,NULL);
     if(!bytes)goto done;
     TRY(a->CreateSessionFromArray(r->env,bytes,(*env)->GetArrayLength(env,model),opts,&r->session));
@@ -81,7 +81,7 @@ done:
     return result;
 }
 
-JNIEXPORT jintArray JNICALL Java_local_delta_collector_LegacyOcr_infer(
+JNIEXPORT jintArray JNICALL Java_local_delta_bridge_OcrModel_infer(
         JNIEnv *env,jclass type,jlong handle,jfloatArray pixels,jint h,jint w) {
     (void)type;
     Reader *r=(Reader*)(intptr_t)handle;
@@ -110,16 +110,18 @@ JNIEXPORT jintArray JNICALL Java_local_delta_collector_LegacyOcr_infer(
     if(element!=ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || dims[0]!=1 || dims[1]<1 ||
        dims[1]>4096 || dims[2]<1 || dims[2]>100000){error(env,"OCR output");goto done;}
     TRY(a->GetTensorMutableData(output,&raw));
-    indices=malloc((size_t)dims[1]*sizeof(*indices));
+    // Best class of every step, followed by its probability as float bits.
+    indices=malloc(2*(size_t)dims[1]*sizeof(*indices));
     if(!indices){error(env,"OCR indices");goto done;}
     for(int t=0;t<dims[1];t++){
         const float *row=(float*)raw+t*dims[2];
         int best=0;
         for(int i=1;i<dims[2];i++)if(row[i]>row[best])best=i;
         indices[t]=best;
+        memcpy(&indices[dims[1]+t],&row[best],sizeof(jint));
     }
-    result=(*env)->NewIntArray(env,(jsize)dims[1]);
-    if(result)(*env)->SetIntArrayRegion(env,result,0,(jsize)dims[1],indices);
+    result=(*env)->NewIntArray(env,(jsize)(2*dims[1]));
+    if(result)(*env)->SetIntArrayRegion(env,result,0,(jsize)(2*dims[1]),indices);
 done:
     free(indices);
     if(shape)a->ReleaseTensorTypeAndShapeInfo(shape);
@@ -128,6 +130,6 @@ done:
     (*env)->ReleaseFloatArrayElements(env,pixels,data,JNI_ABORT);
     return result;
 }
-JNIEXPORT void JNICALL Java_local_delta_collector_LegacyOcr_dispose(JNIEnv *env,jclass type,jlong handle) {
+JNIEXPORT void JNICALL Java_local_delta_bridge_OcrModel_dispose(JNIEnv *env,jclass type,jlong handle) {
     (void)env;(void)type;dispose((Reader*)(intptr_t)handle);
 }

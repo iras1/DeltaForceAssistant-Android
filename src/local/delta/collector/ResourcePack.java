@@ -1,6 +1,9 @@
 package local.delta.collector;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
@@ -9,10 +12,15 @@ import java.security.PublicKey;
 import java.security.Signature;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import local.delta.bridge.ScriptHost;
 
-/** A version replaces the entire overlay. No paths or code come from the server. */
+/** A version replaces the entire overlay: data, and optionally pictures and the game script. The signed
+ *  manifest holds the hash of the whole file, so nothing in it is read before that hash matches. */
 final class ResourcePack {
     // Set by the local transport, never by fields in a signed manifest. Codes are persisted.
     enum Origin {
@@ -25,8 +33,9 @@ final class ResourcePack {
             throw new IOException("Invalid cached origin");
         }
     }
-    static final String MANIFEST="manifest.json", SIGNATURE="manifest.sig";
-    static final int MAX_MANIFEST=4096, MAX_SIGNATURE=128;
+    static final String MANIFEST="manifest.json", SIGNATURE="manifest.sig", FILE="script.zip";
+    static final String SCRIPT="classes.dex", FORMAT="delta-game-v3";
+    static final int MAX_MANIFEST=4096, MAX_SIGNATURE=128, MAX_BYTES=1<<20, MAX_UNPACKED=4<<20;
     static final ResourcePack BUILTIN=new ResourcePack();
     final long version;
     final String fingerprint,notes,source;
@@ -35,6 +44,9 @@ final class ResourcePack {
     final List<String> terms;
     final Map<String,String> directory;
     final int slot;
+    /** Null when the built-in script runs with the data and pictures of this version. */
+    final byte[] script;
+    private final Map<String,byte[]> files;
 
     private ResourcePack(){
         slot=-1;
@@ -46,6 +58,8 @@ final class ResourcePack {
         game=GameData.BUILTIN;
         terms=WarehouseTerms.BUILTIN;
         directory=Collections.singletonMap(WarehouseTerms.FILE,"{\"additionalTerms\":[]}");
+        files=Collections.emptyMap();
+        script=null;
     }
 
     private ResourcePack(int slot,Manifest manifest,byte[] data,Origin origin)throws Exception{
@@ -57,9 +71,37 @@ final class ResourcePack {
         this.origin=origin;
         source=(manifest.test?"本地测试 · ":"")+origin.label;
         notes=manifest.notes;
-        game=GameData.parse(data);
+        files=unpack(data);
+        byte[] rules=files.get(WarehouseTerms.FILE);
+        if(rules==null)throw new IOException("Missing game data");
+        game=GameData.parse(rules);
         terms=game.terms;
-        directory=Collections.singletonMap(WarehouseTerms.FILE,new String(data,StandardCharsets.UTF_8));
+        directory=Collections.singletonMap(WarehouseTerms.FILE,new String(rules,StandardCharsets.UTF_8));
+        script=files.get(SCRIPT);
+    }
+
+    private static Map<String,byte[]> unpack(byte[] data)throws IOException{
+        Map<String,byte[]> files=new HashMap<>();
+        byte[] block=new byte[8192];
+        int total=0;
+        try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(data))){
+            for(ZipEntry entry;(entry=zip.getNextEntry())!=null;){
+                String name=entry.getName();
+                if(!name.equals(WarehouseTerms.FILE) && !name.equals(SCRIPT) && !name.matches("assets/[A-Za-z0-9_.-]{1,64}"))
+                    throw new IOException("Unexpected file");
+                ByteArrayOutputStream out=new ByteArrayOutputStream();
+                for(int n;(n=zip.read(block))!=-1;out.write(block,0,n))
+                    if((total+=n)>MAX_UNPACKED)throw new IOException("Oversized resource");
+                if(files.put(name,out.toByteArray())!=null)throw new IOException("Repeated file");
+            }
+        }catch(IllegalArgumentException invalid){throw new IOException("Invalid file name");}
+        return files;
+    }
+
+    /** A picture or graph replaced by this version, or null for the one in the APK. */
+    InputStream open(String name){
+        byte[] file=files.get("assets/"+name);
+        return file==null?null:new ByteArrayInputStream(file);
     }
 
     String id(){return version==0?"builtin":Long.toString(version);}
@@ -101,16 +143,16 @@ final class ResourcePack {
 
         private Manifest(byte[] raw,String channel,long apkCode)throws Exception{
             Map<String,Object> m=ResourceJson.object(raw,MAX_MANIFEST);
-            if(m.size()!=10 || !"delta-game-v2".equals(m.get("format"))
-                    || !channel.equals(m.get("channel")) || !WarehouseTerms.FILE.equals(m.get("file")))
+            if(m.size()!=10 || !FORMAT.equals(m.get("format"))
+                    || !channel.equals(m.get("channel")) || !FILE.equals(m.get("file")))
                 throw new IOException("Unexpected manifest");
             test=channel.equals("test");
             long min=number(m,"minApkCode"),max=number(m,"maxApkCode");
-            if(number(m,"api")!=WarehouseTerms.API || apkCode<min || apkCode>max)
+            if(number(m,"api")!=ScriptHost.API || apkCode<min || apkCode>max)
                 throw new IOException("Incompatible resource");
             version=number(m,"version");
             long bytes=number(m,"size");
-            if(bytes>WarehouseTerms.MAX_BYTES)throw new IOException("Oversized dictionary");
+            if(bytes>MAX_BYTES)throw new IOException("Oversized resource");
             size=(int)bytes;
             if(!(m.get("sha256") instanceof String) || !(m.get("notes") instanceof String))
                 throw new IOException("Missing resource information");

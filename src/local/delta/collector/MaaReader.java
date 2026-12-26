@@ -1,33 +1,50 @@
 package local.delta.collector;
 
 import android.graphics.Bitmap;
-import java.io.File;
-import java.nio.file.Files;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.util.Arrays;
-import java.util.Iterator;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Single owner. Each Locate/Inspect group consumes the exact same immutable bitmap. */
+/** Single owner. Every query about a frame reads the same pixels. */
 final class MaaReader implements AutoCloseable {
-    private static native String open(String bundle);
-    private static native void bitmap(int[] argb, int width);
-    private static native long postQuery(String entry,String overrides);
-    private static native String finishQuery(long id);
-    private static String query(String entry,String overrides){
-        return finishQuery(postQuery(entry,overrides));
+    private final NativeVision engine;
+    private int width;
+    private EntryMap.Hit find(String entry,String changes)throws Exception{
+        return engine.query(entry,changes,pixels,width,pixels.length/width);
     }
-    private static native int dispatch(Object handler,int x,int y,int endY,int duration,int span);
-    private static native void release();
+    // The next frame reuses the pixels, so a cancelled task also waits for the search to end.
+    private static EntryMap.Hit finish(Future<EntryMap.Hit> search)throws Exception{
+        boolean cancelled=false;
+        try{
+            while(true)try{return search.get();}
+            catch(InterruptedException stop){cancelled=true;}
+            catch(ExecutionException failed){
+                Throwable cause=failed.getCause();
+                if(cause instanceof Exception)throw (Exception)cause;
+                throw (Error)cause;
+            }
+        }finally{if(cancelled)Thread.currentThread().interrupt();}
+    }
+    private int dispatch(Actuator handler,int x,int y,int endY,int duration,int span){
+        boolean lifecycle=(x==-1 && y==-1)||(x==-2 && y==-2);
+        if(!lifecycle && (pixels==null || x<0 || y<0 || y>=720 || x+span>width))return 0;
+        if(span<1 || span>8 || ((lifecycle || duration!=0) && span!=1))return 0;
+        if(duration!=0 && !((y==165 && endY==640 && duration==150) ||
+                (y==590 && endY==330 && duration==750)))return 0;
+        int offset=span==1?0:java.util.concurrent.ThreadLocalRandom.current().nextInt(span);
+        return handler.apply(x+offset,y)?1:0;
+    }
     private LegacyVision vision;
     private LegacyVision active;
     private int networkX=-1,networkY=-1;
-    void useLegacy(android.content.Context app){
-        try{vision=new LegacyVision(app);}
-        catch(Exception|LinkageError failure){reportLegacy(failure);}
-    }
     private static void reportLegacy(Throwable failure){
         System.err.println("Legacy vision unavailable: "+failure.getClass().getSimpleName());
     }
@@ -39,6 +56,8 @@ final class MaaReader implements AutoCloseable {
     void gameData(GameData game){data=game;craftReader.season=game.season;}
     private final CraftReader craftReader=new CraftReader();
     final RoundTerms resources;
+    // Looks for the page while the first reader takes the text of the same frame.
+    private final ExecutorService helper=Executors.newSingleThreadExecutor();
     private int[] pixels;
     private boolean closed;
     private boolean started, finished, switching, switchFailed;
@@ -49,7 +68,7 @@ final class MaaReader implements AutoCloseable {
         volatile String reply;
         volatile boolean called;
         Actuator(Host host){this.host=host;}
-        // Maa's acknowledgement only means we have taken ownership. The journal uses reply.
+        // Dispatch acknowledgement only means we have taken ownership. The journal uses reply.
         public synchronized boolean apply(int x,int y) {
             if(called)return false;
             called=true;
@@ -64,8 +83,8 @@ final class MaaReader implements AutoCloseable {
     private String submit(int x,int y,int span,Host host) {
         Actuator action=new Actuator(host);
         int done=dispatch(action,x,y,y,0,span);
-        if(!action.called && done==0)return "entry_frame_changed_no_input Maa callback not invoked";
-        return action.reply==null?"result unknown after Maa dispatch":action.reply;
+        if(!action.called && done==0)return "entry_frame_changed_no_input callback not invoked";
+        return action.reply==null?"result unknown after dispatch":action.reply;
     }
     String stopForSwitch(int from,int to,Host host){
         if(closed || started || switching)throw new IllegalStateException("pre-launch switch only");
@@ -91,13 +110,13 @@ final class MaaReader implements AutoCloseable {
     }
     String click(long freshId,int x,int y,int radius,Host host){
         if(closed || finished || freshId < 0 || freshId!=currentId || x<0 || y<0 || y>=720 ||
-                pixels==null || x>=pixels.length/720)
-            return "entry_frame_changed_no_input changed Maa frame";
+                pixels==null || x>=width)
+            return "entry_frame_changed_no_input changed frame";
         currentId=-1;
-        if(networkX>=0 && y==495 && (x==pixels.length/1440+160 || x==pixels.length/1440+10)){
+        if(networkX>=0 && y==495 && (x==width/2+160 || x==width/2+10)){
             x=networkX;y=networkY;
         }
-        RetryAim.Band band=RetryAim.band(x,radius,pixels.length/720);
+        RetryAim.Band band=RetryAim.band(x,radius,width);
         return submit(band.left,y,band.width,host);
     }
     interface Swipe {String perform(int x,int fromY,int toY,int ms)throws Exception;}
@@ -109,7 +128,7 @@ final class MaaReader implements AutoCloseable {
         Actuator action=new Actuator((u,v)->host.perform(u,v,endY,ms));
         int done=dispatch(action,x,y,endY,ms,1);
         if(!action.called && done==0)return "entry_frame_changed_no_input swipe callback not invoked";
-        return action.reply==null?"result unknown after Maa swipe":action.reply;
+        return action.reply==null?"result unknown after swipe":action.reply;
     }
     final String version;
     JSONObject describeResources(JSONObject event)throws Exception{
@@ -117,27 +136,19 @@ final class MaaReader implements AutoCloseable {
                 .put("warehouseTermsCount",resources.warehouseFullTerms.size()).put("resourceFallback",resources.fallback);
     }
     private static final Pattern CLOCK = Pattern.compile("(?<!\\d)(\\d{1,3})[:：]([0-5]\\d)[:：]([0-5]\\d)(?!\\d)");
-    MaaReader(File dir) throws Exception {
-        this(dir,RoundTerms.builtIn());
-    }
-    MaaReader(File dir,RoundTerms round) throws Exception {
-        this(dir,round,new File(dir,"maa/libstation.so"));
-    }
-    MaaReader(File dir,RoundTerms round,File bridge) throws Exception {
+    interface Files {InputStream open(String name)throws java.io.IOException;}
+    MaaReader(RoundTerms round,Files assets) throws Exception {
         resources=round==null?RoundTerms.builtIn():round;
-        System.load(bridge.getAbsolutePath());
-        File bundle=new File(dir,"bundle");
-        graph=new JSONObject(new String(Files.readAllBytes(new File(bundle,"pipeline/claims.json").toPath()),"UTF-8"));
-        for(Iterator<String> it=graph.keys(); it.hasNext();) {
-            String key=it.next();
-            JSONObject node=graph.getJSONObject(key);
-            if(node.has("action") && !("NavClick".equals(key) && "Click".equals(node.getString("action"))
-                    && !node.has("next") && !node.has("on_error")))
-                throw new IllegalArgumentException("unexpected pipeline action");
+        try(InputStream in=assets.open("maa_claims.json")){
+            ByteArrayOutputStream text=new ByteArrayOutputStream();
+            byte[] block=new byte[8192];
+            for(int n;(n=in.read(block))!=-1;)text.write(block,0,n);
+            graph=new JSONObject(text.toString("UTF-8"));
         }
-        if(!graph.has("NavClick"))throw new IllegalArgumentException("missing navigation graph");
         locations=new LocateOverrides(graph,resources);
-        synchronized(MaaReader.class){version=open(bundle.getAbsolutePath());}
+        vision=new LegacyVision(assets);
+        engine=new NativeVision(graph,assets,vision.text);
+        version="native-vision-140";
     }
     String line(Bitmap b,int x,int y,int width,int height)throws Exception{
         if(!closed && vision!=null){
@@ -149,35 +160,19 @@ final class MaaReader implements AutoCloseable {
         currentId=-1;
         if(closed || x<0 || y<0 || width<=0 || height<=0 ||
                 x+width>b.getWidth() || y+height>b.getHeight())return "";
-        int w=Math.max(1280,Math.min(width,1920));
-        if(pixels==null || pixels.length!=w*720)pixels=new int[w*720];
-        else Arrays.fill(pixels,0);
-        if(width>w || height>720){
-            int[] source=new int[width*height];
-            b.getPixels(source,0,width,x,y,width,height);
-            float ratio=Math.min(w/(float)width,720f/height);
-            int rw=Math.max(1,Math.round(width*ratio)),rh=Math.max(1,Math.round(height*ratio));
-            for(int j=0;j<rh;j++)for(int i=0;i<rw;i++)
-                pixels[j*w+i]=source[(int)((long)j*height/rh)*width+(int)((long)i*width/rw)];
-            Arrays.fill(source,0);width=rw;height=rh;
-        }else b.getPixels(pixels,0,w,x,y,width,height);
-        bitmap(pixels,w);
-        return OverviewSync.text(this::find,0,0,width,height,w);
+        this.width=width;
+        pixels=new int[width*height];
+        b.getPixels(pixels,0,width,x,y,width,height);
+        return vision.text.line(pixels,width,0,0,width,height).text;
     }
     private void moveAll(JSONObject out,JSONArray nodes,int dx,int dy)throws Exception {
         for(int i=0;i<nodes.length();i++)locations.move(out,nodes.getString(i),dx,dy);
     }
-    private String[] inspect(int dx,int dy)throws Exception {
+    private EntryMap.Hit inspect(int dx,int dy)throws Exception {
         JSONObject override=new JSONObject();
         moveAll(override,graph.getJSONObject("Inspect").getJSONArray("next"),dx,dy);
         moveAll(override,graph.getJSONObject("Rails").getJSONArray("all_of"),dx,dy);
-        return query("Inspect",override.toString()).split("\n",4);
-    }
-    private EntryMap.Hit find(String key,String changes)throws Exception {
-        String[] s=query(key,changes).split("\n",4);
-        JSONObject best=s.length<4 || s[3].isEmpty()?null:new JSONObject(s[3]).optJSONObject("best");
-        return new EntryMap.Hit(s[0],Integer.parseInt(s[1]),Integer.parseInt(s[2]),
-                best==null?"":best.optString("text",""));
+        return find("Inspect",override.toString());
     }
     private EntryMap.Hit textFirst(String key,String changes)throws Exception{
         if(active!=null && key.equals("CraftRead")){
@@ -213,7 +208,7 @@ final class MaaReader implements AutoCloseable {
     }
     private EntryMap.Hit visual(String key,String changes)throws Exception{
         if(!data.navigation.isEmpty() && ("NavFront".equals(key) || "NavModeTitle".equals(key)))
-            changes=EntryMap.adjust(changes,pixels.length/720,data);
+            changes=EntryMap.adjust(changes,width,data);
         if(active!=null && key.equals("NavOverlay") && active.hud.close.found()){
             ImageSearch.Hit c=active.hud.close;
             return new EntryMap.Hit("NavClose",c.x-15,c.y-14);
@@ -276,8 +271,7 @@ final class MaaReader implements AutoCloseable {
         if(b.getHeight()!=720 || w<1280 || w>1920)throw new IllegalArgumentException("unsupported canvas");
         if(pixels==null || pixels.length!=w*720)pixels=new int[w*720];
         b.getPixels(pixels,0,w,0,0,w,720);
-        currentId=-1;
-        bitmap(pixels,w);
+        width=w;
         currentId=id;
         active=null;craftReader.legacy=null;craftReader.fallback=null;networkX=networkY=-1;
         if(vision!=null){
@@ -290,15 +284,14 @@ final class MaaReader implements AutoCloseable {
             networkY=confirm?active.confirm.y:495;
             return new Round.Frame(id,capture,confirm?"Confirm":"Exception","----",ms,w,0,0);
         }
-        // Maa checks overlays on its native copy while legacy reads the same frame.
-        // Always join before any further query, input, frame replacement or release.
         boolean legacy=cardsNeeded && active!=null;
         boolean reward=false,overview=false;
         Round.Frame pending=null;
         char[] known=null;
-        String location;
+
         int dx=0,dy=0;
-        long job=postQuery("Locate",locations.forWidth(w,legacy));
+        String where=locations.forWidth(w,legacy);
+        Future<EntryMap.Hit> search=helper.submit(()->find("Locate",where));
         try{
             if(legacy){
                 reward=active.reward();
@@ -318,15 +311,14 @@ final class MaaReader implements AutoCloseable {
             active=null;reward=overview=false;known=null;pending=null;
             Arrays.fill(ms,-1);
             reportLegacy(failure);
-        }finally{location=finishQuery(job);}
-        String[] loc=location.split("\n",4);
-        if(legacy && "Unknown".equals(loc[0]) && !reward && !overview)
-            loc=query("Locate",locations.fallback(w)).split("\n",4);
-        String page=loc[0].startsWith("Wait") && !loc[0].equals("WaitFull")?"Wait":loc[0];
+        }
+        EntryMap.Hit loc=finish(search);
+        if(legacy && loc.is("Unknown") && !reward && !overview)loc=find("Locate",locations.fallback(w));
+        String page=loc.name.startsWith("Wait") && !loc.is("WaitFull")?"Wait":loc.name;
         if("Unknown".equals(page) && reward)page="Reward";
         else if("Unknown".equals(page) && overview)page="Overview";
         else if("Overview".equals(page)){
-            dx=Integer.parseInt(loc[1])-153;dy=Integer.parseInt(loc[2])-134;
+            dx=loc.x-153;dy=loc.y-134;
         }
         if(!cardsNeeded || !page.equals("Overview")){
             if(pending!=null && "Unknown".equals(page))return pending;
@@ -339,12 +331,11 @@ final class MaaReader implements AutoCloseable {
                 char state=known!=null?known[i]:active.card(i,dx,dy,ms);
                 if(state!='?'){cards.append(state);continue;}
             }
-            String[] result=inspect(dx+258*(i%2),dy+270*(i/2));
+            EntryMap.Hit result=inspect(dx+258*(i%2),dy+270*(i/2));
             char state;
-            switch(result[0]){
+            switch(result.name){
                 case "Timer":
-                    JSONObject best=new JSONObject(result[3]).optJSONObject("best");
-                    Matcher m=CLOCK.matcher(best==null?"":best.optString("text",""));
+                    Matcher m=CLOCK.matcher(result.text);
                     if(m.find()){
                         ms[i]=(Integer.parseInt(m.group(1))*3600L+Integer.parseInt(m.group(2))*60L
                                 +Integer.parseInt(m.group(3)))*1000;
@@ -364,11 +355,9 @@ final class MaaReader implements AutoCloseable {
     }
     @Override public void close(){
         if(closed)return;
-        closed=true;
+        closed=true;helper.shutdown();
         if(vision!=null)try{vision.close();}catch(Exception failure){reportLegacy(failure);}
         active=vision=null;craftReader.legacy=null;
-        synchronized(MaaReader.class){release();}
-        if(pixels!=null)Arrays.fill(pixels,0);
         pixels=null;
     }
 }

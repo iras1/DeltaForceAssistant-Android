@@ -261,5 +261,17 @@
         next=remote.active;next.handler.tick();
         SystemClock.t+=10_000L;next.run();
         check(keys[0]==1 && owner.linked==null && heldLocks==0);
+        // The guard decides for itself. It also gets a late deadline with the screen on.
+        ScheduleRemoteTimer guard=new ScheduleRemoteTimer(c,cancelled->{
+            check(!cancelled.getAsBoolean());
+            keys[0]++;
+            return true;
+        },true);
+        screen=true;
+        check(guard.arm(owner,"f",SystemClock.t+2000L,0));
+        next=guard.active;next.handler.tick();
+        SystemClock.t+=10_000L;next.run();
+        check(keys[0]==2 && guard.active==null && owner.linked==null && heldLocks==0);
+        screen=false;
         System.out.println("PASS independent timer, long idle, near deadline, Binder death, stale cancellation, denied listener/lock, late/awake skip, one command outside monitor");
     }

@@ -56,8 +56,11 @@ public final class CraftFlowTest {
     }
     void send(CraftView one,CraftView check,CraftFlow.Move move){
         expect(one,move);
-        ok(!f.relocate(one.frame.captured,one));
-        ok(f.relocate(check.frame.captured,check));
+        if(f.usesDecisionFrame())ok(f.useDecision(one));
+        else{
+            ok(!f.relocate(one.frame.captured,one));
+            ok(f.relocate(check.frame.captured,check));
+        }
         ok(f.x>=0 && f.y>=0 && f.x<w && f.y<720);
         f.ack(check.frame.captured+1,SENT);
     }
@@ -79,6 +82,8 @@ public final class CraftFlowTest {
         r=new Round(Round.Mode.ONCE,1<<station,null,1<<station);
         ok(r.step(0,page(0,"I").frame)==Round.Action.WAIT);
         f=new CraftFlow(r.idleStation(),new CraftPass.Plan(new String[]{a},100),0);
+        // The frame that offered the idle card opens it.
+        expect(page(0,"I"),OPEN);ok(f.usesDecisionFrame());f.ack(1,NOT_SENT);
         CraftView overview=page(50,"I");
         expect(overview,OPEN);ok(f.useDecision(overview));f.ack(51,SENT);
         CraftView top=list(100,false,"丙");
@@ -92,12 +97,22 @@ public final class CraftFlowTest {
         CraftView open=recipe(1600,Button.FILL);
         expect(open,FILL);ok(f.useDecision(open));f.ack(1601,SENT);
         CraftView buy=quote(1720,"50");
-        expect(buy,SUBMIT);ok(!f.usesDecisionFrame() && !f.useDecision(buy));
-        ok(!f.relocate(2230,quote(2230,"200")));f.ack(2231,NOT_SENT);
+        expect(buy,SUBMIT);ok(f.usesDecisionFrame() && f.useDecision(buy) && f.x==w/2 && f.y==585);f.ack(1721,SENT);
+        fill(100,a);
+        expect(quote(700,""),WAIT);expect(quote(900,"65,0"),WAIT);expect(quote(1100,"1,01"),WAIT);
+        expect(quote(1300,"101"),CLOSE);
+        init(Long.MAX_VALUE,a);
+        CraftView need=recipe(150,Button.FILL);
+        expect(need,FILL);ok(f.useDecision(need));f.ack(151,SENT);
+        CraftView any=quote(700,"465,058");
+        expect(any,SUBMIT);ok(f.usesDecisionFrame() && f.useDecision(any) && f.x==w/2 && f.y==585);f.ack(701,SENT);
+        expect(quote(1200,"465,058"),WAIT);
+        CraftView made=recipe(2400,Button.START);
+        expect(made,START);ok(f.useDecision(made) && f.x==w-165-side);f.ack(2401,SENT);
+        ok(f.quantity==150);
         init(0,a);
         CraftView start=recipe(160,Button.START);
-        expect(start,START);ok(!f.usesDecisionFrame() && !f.useDecision(start));
-        ok(!f.relocate(200,recipe(200,Button.STOP)));f.ack(201,NOT_SENT);
+        expect(start,START);ok(f.usesDecisionFrame() && f.useDecision(start));f.ack(161,NOT_SENT);
     }
     void normal(){
         init(0,a);
@@ -205,6 +220,12 @@ public final class CraftFlowTest {
         send(quote(1000,"~363,867"),quote(1040,"~363,867"),SUBMIT);
         expect(recipe(2900,Button.FILL),WAIT);
         send(recipe(5100,Button.FILL),recipe(5200,Button.FILL),FILL);
+        // A changed price was accepted. Finish this recipe, also through repeated changes.
+        submit(6000,"110000");
+        submit(7000,"~120000");submit(8700,"~125000");
+        send(recipe(9500,Button.START),recipe(9600,Button.START),START);ok(f.target().equals(a));
+        fill(100000,a,b);
+        submit(300,"90000");
         send(quote(6000,"110000"),quote(6200,"110000"),CLOSE);
         expect(recipe(6400,Button.FILL),WAIT);ok(f.target().equals(b));
         fill(100000,a);
@@ -312,18 +333,16 @@ public final class CraftFlowTest {
     void verification(){
         EditorFake editor=new EditorFake();editor.active=false;
         pendingPayment(editor);
-        expect(dialog(1000,false),WAIT);expect(dialog(1300,false),INTERRUPTED);
+        expect(dialog(1300,false),INTERRUPTED);
         ok(f.retryable && editor.writes==0 && f.outcome.contains("设置游戏二级密码"));
         for(boolean success:new boolean[]{true,false}){
             editor=new EditorFake();
             pendingPayment(editor);
-            expect(dialog(1050,false),WAIT);
+            // One clear dialog is enough. Confirm still waits for the complete mask.
             send(dialog(1180,false),dialog(1240,false),FOCUS_VERIFY);
             ok(f.x==w/2-183 && f.y==335 && editor.writes==1);
-            expect(dialog(1400,false),WAIT);expect(dialog(1600,true),WAIT);
-            expect(dialog(1800,true),CONFIRM_VERIFY);
-            ok(!f.relocate(1890,dialog(1890,false)));f.ack(1891,NOT_SENT);
-            expect(dialog(2000,true),WAIT);
+            expect(dialog(1400,false),WAIT);expect(dialog(1600,false),WAIT);
+            expect(dialog(1800,true),CONFIRM_VERIFY);f.ack(1891,NOT_SENT);
             send(dialog(2160,true),dialog(2220,true),CONFIRM_VERIFY);
             ok(f.x==w/2+161 && f.y==575);
             expect(dialog(2390,true),WAIT);
@@ -335,23 +354,28 @@ public final class CraftFlowTest {
         }
         editor=new EditorFake();editor.response=0;
         pendingPayment(editor);
-        expect(dialog(1050,false),WAIT);
         send(dialog(1180,false),dialog(1240,false),FOCUS_VERIFY);
-        expect(dialog(1510,false),INTERRUPTED);ok(f.retryable && editor.writes==1);
+        // A missed tap is repeated on the next dialog, three times at most.
+        expect(dialog(1510,false),WAIT);
+        send(dialog(12000,false),dialog(12100,false),FOCUS_VERIFY);
+        send(dialog(24000,false),dialog(24100,false),FOCUS_VERIFY);
+        expect(dialog(36000,false),INTERRUPTED);ok(f.retryable && editor.writes==3);
+        editor=new EditorFake();editor.response=0;
+        pendingPayment(editor);
+        send(dialog(1180,false),dialog(1240,false),FOCUS_VERIFY);
+        editor.response=3;
+        send(dialog(12000,false),dialog(12100,false),FOCUS_VERIFY);
+        expect(dialog(13000,true),CONFIRM_VERIFY);ok(editor.writes==2);
         editor=new EditorFake();pendingPayment(editor);
-        expect(dialog(1050,false),WAIT);
-        send(dialog(1180,false),dialog(1240,false),FOCUS_VERIFY);
-        expect(dialog(1800,true),WAIT);
+        send(dialog(1050,false),dialog(1240,false),FOCUS_VERIFY);
         send(dialog(2200,true),dialog(2300,true),CONFIRM_VERIFY);
         expect(dialog(61049,true),WAIT);expect(dialog(61050,true),INTERRUPTED);ok(f.retryable && editor.writes==1);
     }
     EditorFake afterConfirmation(Pending.Send reply){
         EditorFake editor=new EditorFake();pendingPayment(editor);
-        expect(dialog(1050,false),WAIT);
-        send(dialog(1180,false),dialog(1240,false),FOCUS_VERIFY);
-        expect(dialog(1800,true),WAIT);
-        expect(dialog(2200,true),CONFIRM_VERIFY);
-        ok(f.relocate(2300,dialog(2300,true)));f.ack(2301,reply);
+        send(dialog(1050,false),dialog(1240,false),FOCUS_VERIFY);
+        CraftView full=dialog(2200,true);
+        expect(full,CONFIRM_VERIFY);ok(f.useDecision(full));f.ack(2301,reply);
         return editor;
     }
     void missedPaymentToast(){
@@ -459,6 +483,41 @@ public final class CraftFlowTest {
         expect(page(91000,"I"),DONE);
         ok(f.outcome.contains("待核对"));
     }
+    void scroll(long t,CraftFlow.Move move,boolean top,String... names){
+        send(list(t,top,names),list(t+40,top,names),move);
+    }
+    // The row went by while the list was still moving, or one page was misread.
+    void missedRow(){
+        init(0,a,b);
+        scroll(200,NEXT_PAGE,true,"丙","丁");
+        scroll(2000,NEXT_PAGE,false,"戊","己");
+        scroll(4000,NEXT_PAGE,false,"庚","辛");
+        scroll(6000,NEXT_PAGE,false,"庚","辛");
+        scroll(8000,TO_TOP,false,"庚","辛");
+        scroll(10000,NEXT_PAGE,true,"丙","丁");
+        send(list(12000,false,"戊",a),list(12040,false,"戊",a),SELECT);
+        ok(f.target().equals(a));
+        // Not in the game at all: one more pass, then the next choice.
+        init(0,a,b);
+        long t=200;
+        for(int pass=0;pass<2;pass++){
+            scroll(t,NEXT_PAGE,true,"丙","丁");
+            scroll(t+=2000,NEXT_PAGE,false,"庚","辛");
+            scroll(t+=2000,NEXT_PAGE,false,"庚","辛");
+            if(pass==0)scroll(t+=2000,TO_TOP,false,"庚","辛");
+            t+=2000;
+        }
+        expect(list(t,false,"庚","辛"),WAIT);
+        ok(f.target().equals(b));
+        // The list moved under the tap. The row is above, not below.
+        init(0,a,b);
+        scroll(200,NEXT_PAGE,true,"丙","丁");
+        send(list(2000,false,"戊",a),list(2040,false,"戊",a),SELECT);
+        scroll(2700,TO_TOP,false,"庚","辛");
+        scroll(4500,NEXT_PAGE,true,"丙","丁");
+        send(list(6500,false,"戊",a),list(6540,false,"戊",a),SELECT);
+        expect(recipe(7200,Button.FILL),FILL);
+    }
     void exclusions(){
         java.util.List<String> saved=new java.util.ArrayList<>();
         java.util.List<Integer> booked=new java.util.ArrayList<>();
@@ -524,7 +583,7 @@ public final class CraftFlowTest {
         for(String page:new String[]{"Full","WaitFull"}){
             fill(100,a,b);submit(500,"50");
             expect(page(1100,page),INTERRUPTED);
-            ok(f.outcome.equals(Summary.REFILL_FULL) && !f.started() && f.target().equals(a));
+            ok(f.outcome.equals(Summary.REFILL_FULL) && f.stationOnly && !f.started() && f.target().equals(a));
             expect(recipe(2250,Button.START),INTERRUPTED);
             fill(100,a,b);submit(500,"50");submit(2400,"~155");
             expect(page(3100,page),INTERRUPTED);
@@ -541,10 +600,11 @@ public final class CraftFlowTest {
         ok(!f.started());
     }
     public static void main(String[] args){
+        ShortWaits.set();
         for(int width:new int[]{1280,1565,1920})for(int station=0;station<4;station++){
             CraftFlowTest test=new CraftFlowTest(width,station);
             test.progressAndRetry();test.singleFrame();test.normal();test.choose();test.purchase();test.link();
-            test.verification();test.missedPaymentToast();test.discontinuities();test.warehouse();test.exclusions();
+            test.verification();test.missedPaymentToast();test.discontinuities();test.warehouse();test.missedRow();test.exclusions();
         }
         System.out.println("PASS "+checks+" station flow assertions across three widths and four stations");
     }

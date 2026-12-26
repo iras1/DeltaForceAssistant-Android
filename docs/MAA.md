@@ -26,7 +26,7 @@
 | 活动与分身 | PickerSession、ScreenService → ActivityUtils → ActivityManagerBridge | 保留系统分身选择和原来的组件检查。游戏启动后按画面判断，焦点和窗口字段仅用于诊断。 |
 | 输入 | MaaInput → InputControlUtils → TouchPointerSequence | 原生屏显式指定显示号 0，虚拟屏用对应显示号。按下前失败可走系统命令，已发送或结果不明时尝试取消，不重新派发触控。 |
 | 命令与电源 | BoundedCommand、ScreenPower → WakeUnlockController、Polling | 命令从启动、读取到退出共用时限。亮屏和休眠采用单方向请求，分别反馈状态已到达、命令已受理、拒绝或取消。 |
-| 解锁 | Main / PatrolHandoff → ScreenService → UnlockSession → WakeUnlockController | 设置自测在授权服务内上锁、等待锁屏、尝试息屏、等待 0.5 或 15 秒，再按无密码、PIN 或已录手势解锁。定时任务直接进入唤醒解锁。保留单轮防重、PIN 窗口检查、系统身份验证和独立的游戏业务。 |
+| 解锁 | Main / PatrolHandoff → ScreenService → UnlockSession → WakeUnlockController | 设置自测在授权服务内上锁、等待锁屏、尝试息屏、等待 0.5 或 15 秒，再按无密码、PIN 或已录手势解锁。定时任务直接进入唤醒解锁。保留单轮防重、系统身份验证和独立的游戏业务。 |
 | 手势 | TouchStreamParser → TouchCoordMapper → UnlockGestureCodec → GestureData | 录制入口和采集器保持原样。旧 DGR2 由 GestureData 解码后交给 UnlockGestureReplay 缩放和回放。保留 Android 本地加密存储，不记录轨迹。 |
 
 ### 游戏启停与多分身
@@ -46,13 +46,19 @@
 
 ### 保留的业务
 
-1.3.1 优先使用旧版文字与画面识别，缺失的结果由 MaaFramework 补充。新版专有页面与动作定位继续使用 MaaFramework。助手处理分身、物品和金额复核、配方、预算、队列、提醒、游戏音量及领取和制造记账。浏览时允许列表移动，未知画面等待新帧。普通导航、进入制造站、翻页、领取、关闭奖励和打开一键补齐清单直接使用当前画面定位。列表滚动结束后按当前页选择配方。确认购买、开工和二级验证仍在操作前重新识别。已发出的购买、领取或开工先核实结果，不重放。游戏识别路径没有加入包名、前台、系统焦点或厂商白名单要求。
+识别全部由助手完成。LegacyVision 和 LegacyOcr 先读取画面，同时由 NativeVision 查找页面标志，缺失的结果、新版页面与动作定位也由它按 assets/maa_claims.json 查找图标、颜色和文字。文字识别使用 4 个线程。助手处理分身、物品和金额复核、配方、预算、队列、提醒、游戏音量及领取和制造记账。浏览时允许列表移动，未知画面等待新帧。所有点击都用当前画面定位，认清一次就操作，只有断网提示会再看一张画面。制造总览的一张画面同时用于四个站，不需要操作的站不再单独截图。列表滚动停稳后再截图，按当前页选择配方。确认二级密码前，圆点数量须与密码位数一致。已发出的购买、领取或开工先看新画面，按钮仍在时可以再次点击。每个页面出现可识别的下一页就继续，否则等到时限，时限集中在 Waits.java。单站页面卡住时先回总览重试一次，仍不行则跳过本站。中途离开总览时自动返回，每轮最多三次。游戏识别路径没有加入包名、前台、系统焦点或厂商白名单要求。
 
 ### 点击时序
 
-MaaFwApp 的触控方法负责按下与抬起，MaaFramework 的控制层还会在两者间留出时间。自 Maa.2 起，单点按压参照 [MaaFramework v6.0.0 ControllerAgent::handle_click 第 466–469 行](https://github.com/MaaXYZ/MaaFramework/blob/eef3b7d052259603924e8079a87985ef9e9efbec/source/MaaFramework/Controller/ControllerAgent.cpp#L466-L469) 的 50 毫秒间隔。按压时序由本地输入通道执行。该版源码文件的 SHA-256 为 `dc177b47425bee573a1ddba335a94db6c51136721b4510631c58489fdad24df8`。此处选用一个固定的时序对照版本，未判定 MaaEnd 发布包的引擎版本。
+MaaFwApp 的触控方法负责按下与抬起，MaaFramework 的控制层会在两者间留出时间。自 Maa.2 起，单点按压参照 [MaaFramework v6.0.0 ControllerAgent::handle_click 第 466–469 行](https://github.com/MaaXYZ/MaaFramework/blob/eef3b7d052259603924e8079a87985ef9e9efbec/source/MaaFramework/Controller/ControllerAgent.cpp#L466-L469) 的 50 毫秒间隔。按压时序由本地输入通道执行。该版源码文件的 SHA-256 为 `dc177b47425bee573a1ddba335a94db6c51136721b4510631c58489fdad24df8`。此处选用一个固定的时序对照版本，未判定 MaaEnd 发布包的引擎版本。
 
 只改变 Maa 游戏点击的按下到抬起间隔。单击收到取消请求时发 CANCEL，原有滑动距离与时长、系统解锁及业务防重保持原状。系统输入兼容路径仅在直接注入尚未开始时使用。
+
+### 解锁时序
+
+2026-12-25 起，唤醒解锁对齐 [MaaFwApp 2026-12-24 的版本](https://github.com/Aliothmoon/MaaFwApp/tree/41c6c014004897f48fc0be30ea11f69d38997398)。先由授权进程直接点亮主屏，未点亮再发 KEYCODE_WAKEUP。等主屏真正亮起后再等 300 毫秒请求解除锁屏，系统取消这次请求时只重发一次。密码页至少等 2 秒，录制手势至少等 2.4 秒，不区分冷热唤醒。整个过程保持亮屏，每次到点只输入一次。未解锁时跳过本轮并保留计划，连续 3 次失败才关闭自动解锁。
+
+两处与上游不同。不发电源键，以免把已亮的屏幕关掉。未引入临时修改荣耀和华为防误触系统设置的实验选项。
 
 ### 虚拟屏操作前唤醒主屏
 
@@ -76,12 +82,12 @@ Local 与 App 必须使用不同的安装和更新通道。只在授权测试机
 使用 PowerShell 7、JDK 17、Android SDK 35 和 NDK r27d。参见 [构建说明](BUILD.md)。构建阶段仅在临时目录替换 Local 的 Java 包名、Provider、AIDL 标识与更新界面。应用常规源码保留原标识。编译器、D8 与依赖参见 [锁定清单](../tools/kotlin.json)。
 
 - `tools/Test-MaaSources.ps1` 核对当前运行层每一份文件，传入 `-UpstreamGit` 后还会按固定提交逐个核对上游对象。该仓库仅用于离线校验。
-- `tools/Test-MaaRuntime.ps1` 运行 13 组主机测试。可选传入原包名构建的暂存目录，再对实际编译类和 APK 增加 8 组检查。模拟 Android 类型只存在于测试目录。
+- `tools/Test-MaaRuntime.ps1` 运行 14 组主机测试。可选传入原包名构建的暂存目录，再对实际编译类和 APK 增加 8 组检查。模拟 Android 类型只存在于测试目录。
 - `tools/Test-MaaPackage.ps1` 分别接受未签名 App 或签名前后的 Local。核对清单身份、更新通道、DEX 类定义、架构、许可证与条目内容。Local 还校验指定的测试证书和 v3 签名。正式签名与测试签名均不随源码交付。
 
 ## 游戏识别
 
-原生屏和虚拟屏通过 MaaInstall 加载同一份 assets/maa.index。MaaReader 使用 native/bridge.c 调用 MaaFramework 6.0.0。CollectTask 和 CraftTaskHost 保留关键动作前复核、预算、断网恢复与记账。手动配方仅在本机存储。识别资源随 APK 更新。
+原生屏和虚拟屏使用同一份脚本和识别资源。GameScript 是一轮任务的脚本入口，CollectTask 通过 local.delta.bridge 为它提供截图、点击和记录。更新包里的脚本由 ScriptModule 加载，见[更新说明](RECOGNITION.md)。MaaReader 调用 NativeVision，文字识别经 native/legacy_ocr.c 使用 ONNX Runtime。NativeVision 的模板、颜色与文字匹配规则参照 MaaFramework 6.0.0，以 Java 重新实现。CollectTask 和 CraftTaskHost 保留关键动作前复核、预算、断网恢复与记账。手动配方仅在本机存储。安装包内置完整的脚本和识别资源，也可随签名更新包更新。
 
 tests/reference 中的旧实现和图片只供历史对照。tests/collector.ps1 使用当前游戏流程和内存模拟数据。整机测试与模拟结果应分开记录。
 
@@ -89,4 +95,4 @@ tests/reference 中的旧实现和图片只供历史对照。tests/collector.ps1
 
 修改日期为 2026-12-21。保留 [MaaFwApp 许可](../licenses/MaaFwApp-AGPL-3.0.txt)、[改动与来源](../licenses/Maa-Runtime-NOTICE.txt) 以及 [第三方声明](../assets/THIRD-PARTY.md)。对应源码与构建脚本随正式版提供。未引入 MaaEnd 业务脚本、全局系统限制修改或上游品牌。
 
-Android ARM64 包内的 ONNX Runtime 版本为 1.29.0。参见[该版本的第三方声明](ONNXRuntime-1.29.0-ThirdPartyNotices.txt) 和 [Microsoft 上游原文](https://github.com/microsoft/onnxruntime/blob/v1.29.0/ThirdPartyNotices.txt)。MaaFramework 6.0.0 的[源码](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0)与[编译依赖](BUILD.md)可供复核。
+Android ARM64 包内的 ONNX Runtime 版本为 1.20.0，来自官方 onnxruntime-android 发行包。参见[第三方声明](../assets/ONNXRuntime-ThirdPartyNotices.txt)。识别规则参照的 MaaFramework 6.0.0 [源码](https://github.com/MaaXYZ/MaaFramework/tree/v6.0.0)与[编译依赖](BUILD.md)可供复核。

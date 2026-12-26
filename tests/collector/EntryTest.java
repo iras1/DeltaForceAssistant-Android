@@ -87,9 +87,28 @@ public final class EntryTest {
                 }
             }
     }
+    // Times of a real run: the picture was half a second younger than the tap and took 1.2 seconds to read.
+    private static void noticeChecks(){
+        EntryFlow e=fresh(Round.Mode.AUTO);
+        check(e.step(1074,view("Notice",50,1280,0))==TAP);
+        e.ack(1140,SENT);
+        check(e.step(2885,view("Notice",1640,1280,0))==WAIT);
+        check(e.step(4000,view("Lobby",3000,1280,0))==TAP);
+        e=fresh(Round.Mode.AUTO);
+        check(e.step(1074,view("Notice",50,1280,0))==TAP);
+        e.ack(1140,SENT);
+        check(e.step(4200,view("Notice",3139,1280,0))==WAIT);
+        check(e.step(4400,view("Notice",3140,1280,0))==TAP && e.radius==2);
+        e=fresh(Round.Mode.AUTO);
+        check(e.step(1074,view("Notice",50,1280,0))==TAP);
+        e.ack(1140,NOT_SENT);
+        check(e.step(1500,view("Notice",1300,1280,0))==TAP);
+    }
     public static void main(String[] args)throws Exception{
+        ShortWaits.set();
         for(int width:new int[]{1280,1565,1920})observationChecks(width);
         for(int width:new int[]{1280,1565,1920})modeChecks(width);
+        noticeChecks();
         for(Round.Mode mode:Round.Mode.values())for(int width:new int[]{1280,1565,1920}){
             boolean auto=mode==Round.Mode.AUTO;
             EntryFlow e=fresh(mode);
@@ -197,7 +216,9 @@ public final class EntryTest {
             check(e.retryAt==(auto?1890801:0));
             e=fresh(mode);
             action(e,"Exception",0,width,SENT);
-            check(e.step(700,view("Exception",700,width,0))==END && e.end.equals("连接超时"));
+            check(e.step(700,view("Exception",700,width,0))==WAIT);
+            action(e,"Exception",2100,width,SENT);
+            check(e.step(90000,view("Exception",90000,width,0))==END && e.end.equals("连接超时"));
             e=fresh(mode);
             check(e.step(0,view("Login",0,width,0))==WAIT);
             check(e.step(20000,view("Wait",20000,width,0))==WAIT);

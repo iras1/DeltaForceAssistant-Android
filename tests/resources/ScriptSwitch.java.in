@@ -1,0 +1,85 @@
+package local.delta.collector;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CancellationException;
+import local.delta.bridge.RoundReport;
+import local.delta.bridge.Script;
+import local.delta.bridge.ScriptHost;
+
+/** Runs the actual CollectTask.play and retire methods with scripts that fail in different ways. */
+public final class ScriptSwitch implements ScriptHost {
+    static final List<String> log=new ArrayList<>();
+    static Script updated;
+    static final class ScriptModule {
+        static Script open(Object pack)throws Exception{
+            if(updated==null)throw new ClassNotFoundException("local.delta.script.GameScript");
+            return updated;
+        }
+    }
+    static final class GameScript implements Script {
+        public RoundReport run(ScriptHost host,boolean inspect,boolean flowTest){
+            log.add("builtin");
+            return new RoundReport("内置完成",false,false,"");
+        }
+    }
+    static final class Diagnostics {static void error(String where,Throwable failure){log.add("error");}}
+    static final class ResourcePack {
+        static final ResourcePack BUILTIN=new ResourcePack(null);
+        final byte[] script;
+        ResourcePack(byte[] script){this.script=script;}
+    }
+    static final class RecognitionResources {
+        enum Control {RETIRE}
+        void control(Control action){log.add("retire");}
+    }
+    static final class Main {final RecognitionResources recognition=new RecognitionResources();}
+    final Main host=new Main();
+    ResourcePack pack=new ResourcePack(new byte[]{1});
+    boolean seen,faulty,stopped;
+    void progress(String text){}
+    void check()throws InterruptedException{if(stopped)throw new InterruptedException("已停止");}
+
+    /* round methods */
+
+    static void expect(boolean seen,Script script,String text,String steps)throws Exception{
+        log.clear();updated=script;
+        ScriptSwitch task=new ScriptSwitch();task.seen=seen;
+        RoundReport report=task.play(false,false);
+        if(!report.text.contains(text) || !log.toString().equals(steps))
+            throw new AssertionError(report.text+" "+log+", expected "+text+" "+steps);
+        if(report.failed!=text.startsWith("已暂停") || (task.pack==ResourcePack.BUILTIN)!=text.equals("内置完成"))
+            throw new AssertionError("state after "+text);
+    }
+    static void passes(Exception stop,boolean cancelled)throws Exception{
+        log.clear();
+        updated=(host,inspect,flow)->{throw stop;};
+        ScriptSwitch task=new ScriptSwitch();task.stopped=cancelled;
+        try{task.play(false,false);}
+        catch(InterruptedException | CancellationException expected){
+            if(!log.isEmpty())throw new AssertionError("a stop is not a script fault "+log);
+            return;
+        }
+        throw new AssertionError("a stop started another script");
+    }
+    public static void main(String[] args)throws Exception{
+        expect(false,(host,inspect,flow)->new RoundReport("更新完成",false,false,""),"更新完成","[]");
+        expect(false,(host,inspect,flow)->new RoundReport("已暂停：网络",true,true,""),"已暂停：网络","[]");
+        expect(false,null,"内置完成","[error, retire, builtin]");
+        String all="[error, retire, builtin]";
+        expect(false,(host,inspect,flow)->{throw new NoSuchMethodError("bridge");},"内置完成",all);
+        expect(false,(host,inspect,flow)->{throw new ExceptionInInitializerError();},"内置完成",all);
+        expect(false,(host,inspect,flow)->{throw new IllegalStateException("graph");},"内置完成",all);
+        expect(true,(host,inspect,flow)->{throw new NullPointerException();},"已暂停：更新的脚本","[error, retire]");
+        expect(true,(host,inspect,flow)->{throw new AbstractMethodError();},"已暂停：更新的脚本","[error, retire]");
+        expect(true,(host,inspect,flow)->{throw new StackOverflowError();},"已暂停：更新的脚本","[error, retire]");
+        passes(new InterruptedException("停止"),false);
+        passes(new CancellationException("停止"),false);
+        passes(new IllegalStateException("closed while stopping"),true);
+        ScriptSwitch builtin=new ScriptSwitch();builtin.pack=ResourcePack.BUILTIN;log.clear();
+        if(!builtin.play(true,false).text.equals("内置完成"))throw new AssertionError("built-in");
+        builtin.faulty=true;builtin.retire();
+        if(!log.toString().equals("[builtin]") || builtin.faulty)throw new AssertionError("built-in cannot be retired "+log);
+        System.out.println("PASS updated script: runs, cannot start -> built-in in the same round, breaks later -> next round, user stop untouched");
+    }
+}

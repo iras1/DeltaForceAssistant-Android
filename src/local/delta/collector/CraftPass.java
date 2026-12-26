@@ -63,7 +63,9 @@ final class CraftPass {
         CraftFlow.Move move=current().step(now,v);
         flush();
         if(move==CraftFlow.Move.DONE || move==CraftFlow.Move.RESCAN || move==CraftFlow.Move.INTERRUPTED){
-            if(move==CraftFlow.Move.INTERRUPTED){
+            if(move==CraftFlow.Move.INTERRUPTED && flow.stationOnly){
+                round.skip(flow.idle,now,flow.outcome,flow.started());
+            }else if(move==CraftFlow.Move.INTERRUPTED){
                 round.retryableFailure|=flow.retryable;
                 round.interrupt(flow.idle,now,flow.outcome,flow.started());
             }else round.resume(flow.idle,now,move==CraftFlow.Move.DONE?flow.outcome:null,flow.endAt);

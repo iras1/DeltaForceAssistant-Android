@@ -20,10 +20,10 @@ import java.util.List;
 final class LocalRelease implements AutoCloseable, ResourceReleases.Connector {
     static final String REPO="offline/recognition";
     static final String BASE="/"+REPO+"/releases/";
-    static final String LATEST=BASE+"latest/download/";
+    static final String LATEST=BASE+"download/recognition-v3/";
     static final String TAG=BASE+"download/resources-v";
     static final String CUSTOM="recognition.example.org";
-    static final String R2="/recognition/v2/";
+    static final String R2="/recognition/v3/";
     private final HttpServer http;
     final List<String> requests=Collections.synchronizedList(new ArrayList<String>());
     final List<String> received=Collections.synchronizedList(new ArrayList<String>());
@@ -43,9 +43,13 @@ final class LocalRelease implements AutoCloseable, ResourceReleases.Connector {
         http.start();
     }
 
-    void set(KeyPair keys,long version,byte[] bytes)throws Exception{
+    void set(KeyPair keys,long version,byte[] rules)throws Exception{
+        pack(keys,version,Collections.singletonMap(WarehouseTerms.FILE,rules));
+    }
+
+    void pack(KeyPair keys,long version,java.util.Map<String,byte[]> files)throws Exception{
         this.version=version;
-        data=bytes;
+        data=ResourcePackager.pack(files);
         raw=ResourcePackager.manifest(version,25,25,"测试资源 "+version,data);
         signature=ResourcePackager.sign(keys,raw);
         requests.clear();
@@ -60,18 +64,18 @@ final class LocalRelease implements AutoCloseable, ResourceReleases.Connector {
 
     ResourcePack.Verifier mirror(Path root)throws Exception{
         version=1;
-        raw=Files.readAllBytes(root.resolve("releases/latest/download/manifest.json"));
-        signature=Files.readAllBytes(root.resolve("releases/latest/download/manifest.sig"));
-        data=Files.readAllBytes(root.resolve("releases/download/resources-v1/game-data.json"));
+        raw=Files.readAllBytes(root.resolve("releases/download/recognition-v3/manifest.json"));
+        signature=Files.readAllBytes(root.resolve("releases/download/recognition-v3/manifest.sig"));
+        data=Files.readAllBytes(root.resolve("releases/download/resources-v1/script.zip"));
         return new ResourcePack.Verifier(Files.readAllBytes(root.resolve("test-public.spki")),25,"test");
     }
 
     ResourcePack.Verifier cloudMirror(Path root)throws Exception{
-        Path prefix=root.resolve("r2/recognition/v2");
+        Path prefix=root.resolve("r2/recognition/v3");
         version=1;
         raw=Files.readAllBytes(prefix.resolve("latest/manifest.json"));
         signature=Files.readAllBytes(prefix.resolve("latest/manifest.sig"));
-        data=Files.readAllBytes(prefix.resolve("resources-v1/game-data.json"));
+        data=Files.readAllBytes(prefix.resolve("resources-v1/script.zip"));
         return new ResourcePack.Verifier(Files.readAllBytes(root.resolve("test-public.spki")),25,"test");
     }
 
@@ -103,7 +107,7 @@ final class LocalRelease implements AutoCloseable, ResourceReleases.Connector {
             String name=path.substring(path.lastIndexOf('/')+1);
             String versioned=TAG+version+"/";
             if(path.startsWith(LATEST)){
-                redirect(x,redirect==null?"https://github.com"+versioned+name:redirect);
+                redirect(x,redirect==null?"https://release-assets.githubusercontent.com/assets/"+name+"?local=1":redirect);
                 return;
             }
             if(path.startsWith(versioned)){
@@ -113,7 +117,7 @@ final class LocalRelease implements AutoCloseable, ResourceReleases.Connector {
             if(path.startsWith(R2)){
                 if(redirect!=null){redirect(x,redirect);return;}
                 boolean latest=path.equals(R2+"latest/manifest.json") || path.equals(R2+"latest/manifest.sig");
-                if(!latest && !path.equals(R2+"resources-v"+version+"/game-data.json")){
+                if(!latest && !path.equals(R2+"resources-v"+version+"/script.zip")){
                     x.sendResponseHeaders(404,-1);return;
                 }
                 if(latest && !"no-cache".equals(x.getRequestHeaders().getFirst("Cache-Control"))){

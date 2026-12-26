@@ -14,7 +14,7 @@ final class StartCheck {
     boolean started(){return started;}
     String outcome(){return result;}
     int radius(){return sent()?6:0;}
-    boolean expired(long now){return began>=0 && now-began>=30000;}
+    boolean expired(long now){return began>=0 && now-began>=Waits.page;}
     void pauseFor(long delay){
         if(began>=0)began+=delay;
         if(lastSent>=0)lastSent+=delay;

@@ -25,6 +25,8 @@ public final class RoundHooks {
     private static final class NativeStop {void hide(){}}
     private static final class KeepAlive {
         boolean active;
+        boolean stopped;
+        void finish(){stopped=true;}
         boolean isRoundActive(){return active;}
         void beginRound(Object owner,Object window,boolean virtual){active=true;}
         void endRound(){active=false;}
@@ -35,6 +37,15 @@ public final class RoundHooks {
         static void endTask(String id){}
     }
     private static final class PatrolWake {static void cancel(Object owner){}}
+    private Object waitingPass=new Object();
+    private Runnable retained;
+    private static final class PatrolAlarmReceiver {
+        static boolean retainWaitService(RoundHooks owner,Object pass,Runnable finish){
+            check(!owner.keepAlive.active && pass==owner.waitingPass);
+            owner.retained=finish;
+            return true;
+        }
+    }
     private static final class PatrolService {static void starting(Object owner){}}
     private enum ServiceAction { OPEN }
     private final KeepAlive keepAlive=new KeepAlive();
@@ -50,7 +61,7 @@ public final class RoundHooks {
     private void cancelStartup(){}
     private void cancelPendingGameClose(){}
     private void cancelPatrolWait(){}
-    private void stopPatrol(){}
+    private void stopPatrol(){keepAlive.finish();}
     private void trackPlan(boolean track){}
     private void cancelBinding(){}
     private boolean nativeMode(){return nativeScreen;}
@@ -70,6 +81,7 @@ public final class RoundHooks {
         task=new Run();
         Run executing=task;
         check(!recognition.status().running);
+        check(recognition.control(RecognitionResources.Control.DISABLE)); // Update during the round, not before it.
         beginRound(false);
         RoundResources first=roundResources;
         beginRound();
@@ -84,6 +96,8 @@ public final class RoundHooks {
                 destroying=destroy;
                 finishTask(destroy);
                 check(executing.cancelled && task==null);
+                check(keepAlive.stopped!=destroy && (retained!=null)==destroy);
+                if(destroy){retained.run();check(keepAlive.stopped);}
             }else{
                 endRound();
                 check(task==executing);

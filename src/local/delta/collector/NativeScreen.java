@@ -27,24 +27,19 @@ final class NativeScreen {
         for(int y=0,i=0;y<720;y+=8)for(int x=0;x<canvas;x+=8)grid[i++]=b.getPixel(x,y);
         return grid;
     }
-    private static final long INPUT_LIMIT_MS=4500;
     private String changed(long time,String detail){
-        return CHANGED_BEFORE_INPUT+" "+detail+" ageMs="+(SystemClock.elapsedRealtime()-time)+" limitMs="+INPUT_LIMIT_MS;
+        return CHANGED_BEFORE_INPUT+" "+detail+" ageMs="+(SystemClock.elapsedRealtime()-time)+" limitMs="+Waits.frame;
     }
-    private String difference(int[] before,int[] after,int x,int y,boolean recipeScroll){
-        int diff=0,local=0,count=0,stride=(canvas+7)/8;
+    private static String difference(int[] before,int[] after){
+        int diff=0;
         for(int i=0;i<before.length;i++){
             int a=before[i],b=after[i];
             boolean changed=Math.abs((a&255)-(b&255))+Math.abs(((a>>8)&255)-((b>>8)&255))
                     +Math.abs(((a>>16)&255)-((b>>16)&255))>120;
             if(changed)diff++;
-            if(Math.abs(i%stride*8-x)<72 && Math.abs(i/stride*8-y)<32){
-                count++;if(changed)local++;
-            }
         }
-        if(diff*4<before.length && (recipeScroll || local*4<count))return null;
-        String cause=diff*4>=before.length?(local*4>=count?"global_local":"global"):"local";
-        return "reason="+cause+" global="+diff+"/"+before.length+" local="+local+"/"+count;
+        // Button animation is normal. Only a different page stops this tap, and the next frame tries again.
+        return diff*4<before.length?null:"reason=global global="+diff+"/"+before.length;
     }
     private int width,height,canvas;
     void cancel(){cancelled=true;reference=null;capture.cancel();}
@@ -55,12 +50,18 @@ final class NativeScreen {
         Bitmap raw=null;
         try{
             captured=0;reference=null;
+            int misses=0;
             long now,deadline=SystemClock.elapsedRealtime()+10000;
             while(true){
                 require(!cancelled && SystemClock.elapsedRealtime()<deadline);
                 failure=7;
                 now=SystemClock.elapsedRealtime();
-                raw=capture.take(0,0);
+                try{raw=capture.take(0,0);}
+                catch(IOException busy){
+                    // A loaded phone may miss one capture. Three in a row is a real failure.
+                    if(cancelled || ++misses>=3)throw busy;
+                    Thread.sleep(300);continue;
+                }
                 if(raw==null)continue; // Retry once in PNG format on an unsupported raw layout.
                 failure=5;
                 require(!cancelled && SystemClock.elapsedRealtime()<deadline);
@@ -106,7 +107,7 @@ final class NativeScreen {
             require(time>0 && token==sequence && Math.min(a,c)>=0 && Math.max(a,c)<canvas
                     && Math.min(b,d)>=0 && Math.max(b,d)<720);
             int[] prior=reference;
-            if(SystemClock.elapsedRealtime()-time>=INPUT_LIMIT_MS)return changed(time,"reason=expired_before_capture");
+            if(SystemClock.elapsedRealtime()-time>=Waits.frame)return changed(time,"reason=expired_before_capture");
             int oldWidth=width,oldHeight=height;
             Bitmap current=frame(new long[2]);
             captured=0;
@@ -116,10 +117,10 @@ final class NativeScreen {
             require(!cancelled && prior!=null && fresh!=null);
             reference=null;
             if(width!=oldWidth || height!=oldHeight)return changed(time,"reason=size old="+oldWidth+"x"+oldHeight+" new="+width+"x"+height);
-            String delta=difference(prior,fresh,a,b,recipeScroll && ms>0 && a==c && b!=d);
+            String delta=difference(prior,fresh);
             if(delta!=null)return changed(time,delta);
             require(!cancelled);
-            if(SystemClock.elapsedRealtime()-time>=INPUT_LIMIT_MS)return changed(time,"reason=expired_after_capture");
+            if(SystemClock.elapsedRealtime()-time>=Waits.frame)return changed(time,"reason=expired_after_capture");
             long started=SystemClock.elapsedRealtime();
             String first=input.send(0,x(a),y(b),x(c),y(d),ms,()->!cancelled);
             if(!twice || !first.isEmpty())return first;

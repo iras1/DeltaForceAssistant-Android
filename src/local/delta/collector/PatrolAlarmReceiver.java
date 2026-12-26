@@ -67,6 +67,20 @@ public final class PatrolAlarmReceiver extends ScheduleReceiver<PatrolAlarmRecei
                 && token.equals(context.getSharedPreferences(RECORD,Context.MODE_PRIVATE).getString(TOKEN,""));
     }
 
+    // Main thread only. One pending ticket; the callback owns only its idle service lease.
+    private static Runnable finishWaitService;
+    static boolean retainWaitService(Context context,Pass pass,Runnable finish){
+        if(pass==null || pass.test || pass.flowTest || !current(context,pass) || finishWaitService!=null)return false;
+        finishWaitService=finish;
+        return true;
+    }
+    static void releaseWaitService(){
+        Runnable finish=finishWaitService;
+        finishWaitService=null;
+        if(finish!=null)finish.run();
+        else PatrolService.stopUnowned();
+    }
+
     static boolean deferExcluded(Context context,Pass pass){
         long now=System.currentTimeMillis();
         long allowed=pass.exclusions(context).next(now);
@@ -74,19 +88,23 @@ public final class PatrolAlarmReceiver extends ScheduleReceiver<PatrolAlarmRecei
             SharedPreferences p=Profiles.current(context);
             if(Profiles.ready(p) && Profiles.allowed(p,now)<=now)return false;
             if(current(context,pass)){
-                cancel(context);
+                clearAlarm(context);
                 Profiles.Next next=Profiles.next(context,Profiles.id(context));
-                if(next==null){Profiles.index(context).edit().remove("running").apply();return true;}
-                if(!Profiles.index(context).edit().putString("active",next.id).commit())return true;
+                if(next==null){releaseWaitService();Profiles.index(context).edit().remove("running").apply();return true;}
+                if(!Profiles.index(context).edit().putString("active",next.id).commit()){releaseWaitService();return true;}
                 String entry=Profiles.current(context).getString("entry","");
                 arm(context,createAt(context,entry,next.time,false,false,true,true));
+                PatrolService.rescheduleUnowned();
             }
             return true;
         }
         if(allowed<=now)return false;
         if(current(context,pass)){
-            cancel(context);
-            if(allowed!=Long.MAX_VALUE)arm(context,createAt(context,pass.entry,allowed,false,false,true,true));
+            clearAlarm(context);
+            if(allowed!=Long.MAX_VALUE){
+                arm(context,createAt(context,pass.entry,allowed,false,false,true,true));
+                PatrolService.rescheduleUnowned();
+            }else releaseWaitService();
         }
         return true;
     }
@@ -141,15 +159,23 @@ public final class PatrolAlarmReceiver extends ScheduleReceiver<PatrolAlarmRecei
 
     static int arm(Context context, Pass pass) {
         if(!current(context,pass))return PatrolState.NO_ALARM;
+        if(!pass.test)WakeGuard.waiting(context,pass.token);
         int result=alarms(context).register(pass.token,pass.elapsed,pass.wallTimer?pass.wall:0);
         if(result==ScheduleAlarmManager.NO_ALARM)Diagnostics.event("patrol.alarm.unavailable");
         return result;
     }
 
     static void cancel(Context context) {
+        releaseWaitService();
+        clearAlarm(context);
+    }
+
+    // Replacing a wait during an exclusion keeps the same foreground service.
+    private static void clearAlarm(Context context) {
         // A stopped ticket must not survive process teardown and be restored by a later launch.
         SharedPreferences record=context.getSharedPreferences(RECORD,Context.MODE_PRIVATE);
         if(!record.edit().clear().commit())Diagnostics.event("patrol.cancel.persist.failed");
+        WakeGuard.taken(context);
         PatrolHandoff.cancelPending();
         alarms(context).cancel();
         PatrolWake.releaseWake();
@@ -170,8 +196,24 @@ public final class PatrolAlarmReceiver extends ScheduleReceiver<PatrolAlarmRecei
         SharedPreferences record = context.getSharedPreferences(RECORD, Context.MODE_PRIVATE);
         if (!pass.token.equals(record.getString(TOKEN, "")) || record.getBoolean("wakeDispatched", false)) return false;
         record.edit().putBoolean("wakeDispatched", true).putBoolean("alreadyInUse",PatrolWake.isReady(context)).apply();
+        WakeGuard.taken(context);
         PatrolWake.wake(context);
         return true;
+    }
+
+    /**
+     * The guard found this pass still waiting after its deadline. A forced stop has dropped the alarm,
+     * so register it again before the usual checks. That alarm then arrives as a duplicate.
+     */
+    static void redeliver(Context context,String token){
+        SharedPreferences record=context.getSharedPreferences(RECORD,Context.MODE_PRIVATE);
+        if(!matches(context,token) || record.getBoolean("wakeDispatched",false))return;
+        android.util.Log.i("DeltaTask","到点未收到闹钟，由控制服务叫起");
+        alarms(context).register(token,record.getLong("elapsed",0),
+                record.getBoolean("wallTimer",false)?record.getLong("wall",0):0);
+        PatrolAlarmReceiver receiver=new PatrolAlarmReceiver();
+        Pass pass=receiver.pendingTicket(context,token);
+        if(pass!=null && pass.due())receiver.deliver(context,pass);
     }
 
     @Override protected String action(){return ACTION;}

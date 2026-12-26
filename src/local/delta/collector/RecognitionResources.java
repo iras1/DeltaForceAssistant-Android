@@ -8,7 +8,7 @@ import local.delta.collector.ResourceStore.State;
 
 /** One owner in the app process. Readers never wait for HTTP, parsing, or file sync. */
 final class RecognitionResources {
-    enum Control { ENABLE, DISABLE, PREVIOUS, BUILTIN }
+    enum Control { ENABLE, DISABLE, PREVIOUS, BUILTIN, RETIRE }
     private static final long INTERVAL=TimeUnit.HOURS.toMillis(12);
     private static final long MANUAL_INTERVAL=TimeUnit.MINUTES.toMillis(1);
     private final LongSupplier elapsed;
@@ -17,11 +17,11 @@ final class RecognitionResources {
     private final ResourceMirrors mirrors;
     private final Executor io;
     private final Object writer=new Object();
-    private State state=State.initial();
+    private State state=State.initial(false);
     private int readers;
     private boolean checking,changing,publishingVersion;
     private long generation,nextCheck;
-    private String message,reason="",detail="";
+    private String message,reason="",detail="",retired="";
 
     private RecognitionResources(String offline){
         elapsed=()->0L;
@@ -68,7 +68,8 @@ final class RecognitionResources {
         if(state.pending==null)return;
         if(state.manual)reason="手动回退至"+state.pending.label();
         state=state.idle();
-        message="已切换至"+state.active.label();
+        message=retired.isEmpty()?"已切换至"+state.active.label():retired+" 运行出错，已改用"+state.active.label();
+        retired="";
     }
 
     static final class Status {
@@ -195,6 +196,10 @@ final class RecognitionResources {
                     break;
                 case BUILTIN:
                     change(ticket,before->before.restore(ResourcePack.BUILTIN),"已选择应用内置资源");
+                    break;
+                case RETIRE:
+                    synchronized(this){retired=state.active.label();}
+                    change(ticket,State::retire,"脚本运行出错，本轮结束后停用此版本");
                     break;
             }
         }catch(Exception invalid){

@@ -8,7 +8,7 @@ import android.widget.TextView;
 import local.delta.collector.RecognitionResources.Control;
 import local.delta.collector.RecognitionResources.Status;
 
-/** This panel controls recognition data only. APK updates keep their existing entry points. */
+/** Game script, recognition data and recipes. APK updates keep their existing entry points. */
 final class ResourcePanel extends Panel {
     private final RecognitionResources host;
     private final TextView active,status;
@@ -23,7 +23,7 @@ final class ResourcePanel extends Panel {
         ui.gap(content,6);
         active=ui.strong(content,"",16,ui.ink);
         ui.gap(content,8);
-        enabled=ui.toggle(content,"自动更新识别与配方",false);
+        enabled=ui.toggle(content,"自动更新脚本与配方",false);
         enabled.setOnCheckedChangeListener((button,on)->{
             if(!binding)choose(on?Control.ENABLE:Control.DISABLE);
         });

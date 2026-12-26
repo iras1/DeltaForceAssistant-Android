@@ -365,6 +365,14 @@ public final class PlanChecks {
         fields.put("wakeMethod",WakeSecret.GESTURE);
         fields.put("patrolUnlock",true);
         check(WakeSecret.automatic(prefs));
+        // A failed unlock skips a round. Only three in a row switch it off, a success starts over.
+        for(boolean unlocked:new boolean[]{false,false,true,false,false}){
+            WakeSecret.outcome(prefs,unlocked);
+            check(WakeSecret.automatic(prefs));
+        }
+        WakeSecret.outcome(prefs,false);
+        check(!WakeSecret.automatic(prefs) && !prefs.contains("unlockFailures"));
+        fields.put("patrolUnlock",true);
         fields.put("patrolWake",false);
         WakeSecret.retireWakeSwitch(prefs);
         check(!prefs.contains("patrolWake") && !prefs.getBoolean("patrolUnlock",true));

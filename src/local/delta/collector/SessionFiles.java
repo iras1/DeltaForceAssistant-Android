@@ -6,7 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.zip.*;
 
-/** Only one opt-in run per directory. A previous export survives until a new one is complete. */
+/** One opt-in recording per directory, also across app restarts. A previous export survives until a new one is complete. */
 final class SessionFiles {
     static final class Journal {
         private final File first,older,last,lost;
@@ -69,6 +69,65 @@ final class SessionFiles {
         IncidentArchive.add(zip,name,value.getBytes(StandardCharsets.UTF_8));
     }
     interface Extras{void append(ZipOutputStream zip)throws IOException;}
+    private File kept(int rank){return new File(dir,"frames-"+rank+".zip");}
+    /** Pictures of the latest round with the most serious result: 2 error, 1 warning, 0 neither. */
+    void keep(int rank,Extras pictures)throws IOException{
+        for(int r=rank+1;r<=2;r++)if(kept(r).isFile())return;
+        File part=new File(dir,"frames.part");
+        try{
+            try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(part)))){pictures.append(zip);}
+            Files.move(part.toPath(),kept(rank).toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+        }finally{part.delete();}
+        for(int r=0;r<rank;r++)kept(r).delete();
+    }
+    static final long RECENT=8L<<20,PINNED=4L<<20;
+    private File[] shots(String kind){
+        File[] found=dir.listFiles((parent,name)->name.startsWith(kind) && name.endsWith(".jpg"));
+        if(found==null)return new File[0];
+        java.util.Arrays.sort(found,java.util.Comparator.comparing(File::getName));
+        return found;
+    }
+    private void trim(String kind,long limit){
+        File[] all=shots(kind);
+        long total=0;
+        for(int i=all.length-1;i>=0;i--)if((total+=all[i].length())>limit)all[i].delete();
+    }
+    /** A smaller picture of the work in progress. The newest ones stay. Names sort by time. */
+    void shot(String name,byte[] jpeg)throws IOException{
+        Files.write(new File(dir,"recent-"+name+".jpg").toPath(),jpeg);
+        trim("recent-",RECENT);
+    }
+    /** A warning or an error keeps the pictures that led to it, however long the recording goes on. */
+    void pinShots()throws IOException{
+        File[] all=shots("recent-");
+        for(int i=Math.max(0,all.length-12);i<all.length;i++)
+            Files.move(all[i].toPath(),new File(dir,"pinned-"+all[i].getName().substring(7)).toPath(),StandardCopyOption.REPLACE_EXISTING);
+        trim("pinned-",PINNED);
+    }
+    private void timeline(ZipOutputStream zip)throws IOException{
+        for(String kind:new String[]{"pinned-","recent-"})for(File f:shots(kind)){
+            zip.putNextEntry(new ZipEntry("timeline/"+f.getName().substring(7)));
+            Files.copy(f.toPath(),zip);
+            zip.closeEntry();
+        }
+    }
+    void pictures(ZipOutputStream zip)throws IOException{
+        timeline(zip);
+        for(int r=2;r>=0;r--)if(kept(r).isFile()){
+            try(ZipFile saved=new ZipFile(kept(r))){
+                for(ZipEntry e:java.util.Collections.list(saved.entries())){
+                    zip.putNextEntry(new ZipEntry(e.getName()));
+                    try(InputStream in=saved.getInputStream(e)){
+                        byte[] block=new byte[16384];
+                        for(int k;(k=in.read(block))!=-1;)zip.write(block,0,k);
+                    }
+                    zip.closeEntry();
+                }
+            }
+            return;
+        }
+        text(zip,"frames/index.txt","没有可用的游戏识别帧，未补拍当前屏幕。\n");
+    }
     void seal(String device,String reason,String steps,String task,Extras extras)throws IOException{
         try{
             try(ZipOutputStream zip=new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(temporary)))){
@@ -91,6 +150,8 @@ final class SessionFiles {
     void discard(boolean keepZip){
         events.clear();app.clear();service.clear();
         temporary.delete();
+        for(int r=0;r<=2;r++)kept(r).delete();
+        for(String kind:new String[]{"pinned-","recent-"})for(File f:shots(kind))f.delete();
         if(!keepZip)ready.delete();
         dir.delete();
     }

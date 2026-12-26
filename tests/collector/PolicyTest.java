@@ -36,8 +36,8 @@ public final class PolicyTest {
         expect(r,1000,"Reward",CLOSE);r.ack(1001,SENT);
         expect(r,1500,"Reward",WAIT);
         expect(r,2100,"Reward",CLOSE);r.ack(2101,SENT);
-        expect(r,2500,"IRRR",WAIT);
-        expect(r,3500,"IRRR",CLAIM);r.ack(3501,SENT);
+        // The next station is claimed on the first overview after the reward.
+        expect(r,2500,"IRRR",CLAIM);check(r.station==1);r.ack(2501,SENT);
         expect(r,4000,"Full",WAIT);
         expect(r,4900,"Full",WAIT);
         expect(r,5500,"IRRR",CLAIM);r.ack(5501,SENT);
@@ -63,7 +63,9 @@ public final class PolicyTest {
         r=fresh(mode);
         expect(r,0,"Exception",OK);r.ack(5,SENT);
         expect(r,505,"Exception",WAIT);
-        expect(r,1005,"Exception",DONE);
+        expect(r,1005,"Exception",WAIT);
+        expect(r,2006,"Exception",OK);r.ack(2007,SENT);
+        expect(r,90000,"Exception",DONE);
         check(r.notices.size()==1 && r.notices.get(0).contains("防具台　未检查"));
         r=fresh(mode);
         expect(r,0,"Wait",WAIT);
@@ -92,12 +94,12 @@ public final class PolicyTest {
         expect(r,154500,"IIIL",DONE);
         check(r.receipts[0]==1 && r.receipts[1]==1);
         r=fresh(mode);
-        for(int i=0;i<4;i++)expect(r,i*500,"TIII",WAIT,200000,-1,-1,-1);
-        expect(r,2000,"TIII",DONE,120001,-1,-1,-1);
+        expect(r,0,"TIII",DONE,120001,-1,-1,-1);
+        check(r.states[0].contains("制造中") && "空闲".equals(r.states[1]) && "空闲".equals(r.states[3]));
         r=fresh(mode);
         for(int i=0;i<5;i++)expect(r,i*500,"TIII",WAIT,120000,-1,-1,-1);
-        expect(r,121999,"TIII",WAIT,1000,-1,-1,-1);
-        expect(r,122000,"TIII",DONE,1000,-1,-1,-1);
+        expect(r,119999,"TIII",WAIT,1000,-1,-1,-1);
+        expect(r,120000,"TIII",DONE,1000,-1,-1,-1);
         r=fresh(mode);
         for(int i=0;i<4;i++)expect(r,i*500,"TIII",WAIT,1000,-1,-1,-1);
         expect(r,2500,"RIII",CLAIM);
@@ -123,7 +125,7 @@ public final class PolicyTest {
             expect(r,at+1620,"Reward",CLOSE);
             check(r.receipts[i]==1 && r.receipts[0]==0);
             r.ack(at+1650,SENT);
-            expect(r,at+2200,idle,WAIT);
+            expect(r,at+2200,idle,i==3?DONE:WAIT);
             expect(r,at+2900,idle,i==3?DONE:WAIT,-1,-1,80000-at-2900,99000-at-2900);
         }
         check(r.end.equals("完成") && r.notices.isEmpty());
@@ -189,13 +191,19 @@ public final class PolicyTest {
         expect(r,1200,"IIII",WAIT);
         check(r.receipts[0]==1);
         r=fresh(Round.Mode.ONCE);
-        expect(r,0,"IIII",WAIT);check(r.receipts[0]==0);
+        expect(r,0,"IIII",DONE);check(r.receipts[0]==0 && "空闲".equals(r.states[3]));
+        // One frame settles every card before the first claim.
+        r=fresh(Round.Mode.ONCE);
+        expect(r,0,"TLRR",CLAIM,200000,-1,-1,-1);
+        check(r.station==2 && r.states[0].startsWith("制造中") && "未解锁".equals(r.states[1]) && r.states[3]==null);
+        r=fresh(Round.Mode.ONCE);
+        expect(r,0,"?III",WAIT);
         expect(r,1000,"Unknown",WAIT);
         expect(r,31000,"Unknown",DONE);
         check(r.end.equals("未恢复制造总览") && r.retryableFailure);
         for(String page:new String[]{"Unknown","Error","Full"}){
             r=fresh(Round.Mode.AUTO);
-            expect(r,0,"IIII",WAIT);
+            expect(r,0,"?III",WAIT);
             expect(r,1000,page,WAIT);
             expect(r,31000,page,DONE);
             check(r.retryableFailure);
@@ -208,8 +216,7 @@ public final class PolicyTest {
         expect(r,5000,"Error",WAIT);
         expect(r,6000,"RRRR",CLAIM);r.ack(6001,SENT);
         expect(r,30499,"RRRR",CLAIM);r.ack(30499,SENT);expect(r,30500,"RRRR",WAIT);
-        for(int i=0;i<3;i++)expect(r,31000+i*500,"RIII",WAIT);
-        expect(r,33000,"RIII",DONE);
+        expect(r,31000,"RIII",DONE);
         check(r.notices.size()==1 && r.notices.get(0).contains("重试后仍待领取") && r.receipts[0]==0);
         r=fresh(Round.Mode.ONCE);
         begin(r);r.ack(501,SENT);
@@ -249,7 +256,7 @@ public final class PolicyTest {
         r=fresh(Round.Mode.ONCE);
         begin(r);r.ack(501,SENT);
         expect(r,900,"TIII",WAIT,200000,-1,-1,-1);
-        expect(r,1450,"TIII",WAIT,199000,-1,-1,-1);
+        expect(r,1450,"TIII",DONE,199000,-1,-1,-1);
         check(r.ends[0]==200900 && r.receipts[0]==0 && r.states[0].contains("结果未确认"));
         r=fresh(Round.Mode.ONCE);
         begin(r);r.ack(501,UNKNOWN);
@@ -350,6 +357,7 @@ public final class PolicyTest {
         check(new RetryPlan(base,10,true,DailyExclusions.OFF).plan(0,new long[]{600000})==base+610000);
     }
     public static void main(String[] args) {
+        ShortWaits.set();
         for(Round.Mode mode : Round.Mode.values()) { windows(mode); network(mode); timers(mode); tabs(mode); staggered(mode); }
         safety(); schedule();
         System.out.println("PASS "+passed+" policy assertions");

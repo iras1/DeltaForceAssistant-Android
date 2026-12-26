@@ -78,7 +78,6 @@ final class HomePermissions {
         result=desk.label(details,"",12,desk.accent);
         showResult();
         desk.gap(details,5);
-        hint(details,ScheduleHints.recovery(hasPopupSettings()));
         autoState=setting(details,"后台自启动","助手被清理后，允许系统到时重新启动它。请在系统设置中确认。",this::autoStart);
         if(hasPopupSettings())
             popupState=setting(details,"后台弹出界面","允许助手从后台打开任务台。部分手机还需同时开启悬浮窗。",this::backgroundWindow);

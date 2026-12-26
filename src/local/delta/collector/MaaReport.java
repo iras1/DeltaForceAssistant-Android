@@ -48,8 +48,6 @@ final class MaaReport {
     }
     static String failure(String end,Round round){
         if(round==null)return "已暂停："+end;
-        if(Summary.REFILL_FULL.equals(end) && round.station>=0)
-            return "已暂停："+Summary.NAMES[round.station]+" · "+end+"\n"+rows(round);
         if("连接超时".equals(end))return "已暂停："+Summary.build(true,round.reportStates(),0);
         return "已暂停："+end+"\n"+rows(round);
     }

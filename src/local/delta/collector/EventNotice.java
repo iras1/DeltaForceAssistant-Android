@@ -1,6 +1,5 @@
 package local.delta.collector;
 
-import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import java.io.IOException;
@@ -9,10 +8,10 @@ import java.io.InputStream;
 /** Only the close glyph is needed. Optional carousel arrows have no bearing on the result. */
 final class EventNotice {
     private final ImageSearch normal,large;
-    EventNotice(AssetManager assets)throws IOException{
+    EventNotice(MaaReader.Files assets)throws IOException{
         this(template(assets),true);
     }
-    private static Bitmap template(AssetManager assets)throws IOException{
+    private static Bitmap template(MaaReader.Files assets)throws IOException{
         try(InputStream in=assets.open("event_close.png")){
             Bitmap image=BitmapFactory.decodeStream(in);
             if(image==null)throw new IOException("无法读取活动关闭键模板");

@@ -136,14 +136,58 @@ final class DebugStore {
                 "没有有效行情","部门状态未确认","收益快照不可用","游戏提示无法领取","服务已连接",
                 "已停止","已断开","已暂停：","技术中心：","工作台：","制药台：","防具台：",
                 "已进入","已返回","已打开","已完成","已关闭","模式选择","游戏加载","已点确认重连","游戏网络断开");
+        java.util.Collections.addAll(terms,"整理失败，打开整理面板超时","整理失败，整理手势未发送",
+                "整理失败，未找到仓库整理按钮","整理失败，未确认仓库画面","整理失败，返回仓库超时",
+                "整理失败，已退出整理面板","整理失败，未确认完成",
+                "读取整理后的哈夫币余额",
+                "读取余额路径超时，保留原记录","余额已刷新，返回大厅超时","仓库返回大厅超时",
+                "目标未识别或手势未发出","手势已发出，页面未变化","读取不到新画面",
+                "未发送","已发送","整理成功","整理失败","识别资源","仓库返回大厅");
+        // Fixed messages of the script and the task. A shortened one could say the opposite of what happened.
+        java.util.Collections.addAll(terms,
+                "读取四站等级、产物和倒计时","部分站点未读清，保留未确认站点原记录","前往仓库整理物品","前往仓库读取哈夫币余额","未读清四站，已保留上次记录",
+                "已同步四站","已同步可识别的制造站，其余保留上次记录","核对制造计划","画面离开制造总览，正在返回","通知未关闭",
+                "已刷新哈夫币余额","哈夫币识别失败，保留原记录","整理","二级密码验证超时","重新核对制造站",
+                "未进入制造站","已回总览，重新核对","补料超时","补齐清单未关闭","补料结果待核对",
+                "奖励页延迟显示","进入烽火地带后加载","游戏登录选择页","进入游戏确认","重返行动",
+                "执勤报道","活动通知","活动弹窗","设备安全风险","已进入观察期",
+                "大厅特勤处入口","切回升级制造","取消钓鱼资源下载","制造站详情","一键补齐清单",
+                "启动前已有的奖励","正在重新连接","确认重连","网络异常","错误提示",
+                "未取得新画面","导航已取消","登录选择页超时","请手动登录，已跳过本轮","发送结果未知",
+                "已开始制造，时间待复查","制造中断","已领取","测试中止","仓库提示未消失",
+                "领取错误提示未消失","奖励画面未关闭","未恢复制造总览","点击领取","关闭弹窗",
+                "返回升级制造","确认网络异常","进入制造站","返回配方列表顶部","下翻配方列表",
+                "打开补齐清单","确认补料","点击生产","返回总览","定位验证框",
+                "提交验证","识别组件已就绪","支付验证阶段异常，请核对本次结果","更新的脚本运行出错，下一轮改用内置脚本","更新的脚本无法启动，本轮改用内置脚本",
+                "二级密码验证失败，请核对游戏账号和密码，未再次尝试","再次出现二级密码验证，请核对游戏账号和密码","请在更多选项中设置游戏二级密码","未参与本轮","请先确认上一分身已关闭",
+                "轮转","无法安排分身轮转","入口已变化，请检查游戏入口","本轮异常，正在关闭游戏","流程测试中",
+                "正在自动收菜","已到点，等待解锁","预览重连读取失败","前台保活未启动，请保持助手运行","开始执行本轮任务",
+                "本轮结束","已释放任务常亮锁","防顶号","已避开排除时段，顺延至","已安排精确闹钟",
+                "已安排普通闹钟","系统闹钟未设置成功，请保持助手运行","下次上线时间","已恢复等待中的定时巡检","定时任务已到时，等待 Shizuku 连接",
+                "已到时","检查唤醒与解锁状态","屏幕已亮，系统已解锁","无法确认本次预约仍有效，已停止以避免重复执行","无法保存轮转进度",
+                "唤醒测试完成","屏幕可用，系统已解锁","正在检查系统锁屏状态","定时唤醒测试","无法安排下一次定时任务，请检查任务计划",
+                "定时唤醒与解锁","正在唤醒并确认系统锁屏","解锁配置或服务不可用，请重新设置","手机仍锁定，请手动解锁","无法完成解锁测试，请检查解锁设置和控制服务版本",
+                "四站状态已同步","流程测试已结束","控制器=","模式=","无渲染器",
+                "已记录诊断步骤，继续等待","无法安排异常重试，请检查任务计划","游戏入口或会话已变化，未执行关闭。","主屏已点亮，未请求解锁","未确认主屏点亮，继续按游戏画面判断",
+                "等待游戏画面超时","正在重新检测画面","已获取游戏画面","继续识别","控制服务已断开或发生切换，请核对游戏画面后重新启动任务",
+                "下一轮即将开始，保留游戏","等待期间服务暂不可用，保留预约","服务或启动异常","服务、任务调度或游戏启动","未检测到已选分身，请在首页重新选择。",
+                "等待期间控制服务断开，已保留定时计划","独立唤醒暂不可用，保留系统闹钟","已结束本轮，继续轮转","保留下次预约","关闭服务失败",
+                "启动游戏画面超时，已重试 3 次","分身入口已变化，请检查游戏入口","未找到已绑定入口","正在创建虚拟屏并启动游戏","虚拟屏已连接",
+                "等待游戏画面","本轮异常","未取得操作位置，未发送","结果待核对","打开整理面板",
+                "确认整理","退出整理面板","重试后仍待领取","制造中","生产中");
         java.util.Collections.sort(terms,(a,b)->Integer.compare(b.length(),a.length()));
         StringBuilder p=new StringBuilder();
         for(String word:terms){
             if(p.length()>0)p.append('|');
             p.append(java.util.regex.Pattern.quote(word));
         }
-        return java.util.regex.Pattern.compile(p.toString());
+        // Times, levels and countdowns of our own messages. A negation is never dropped.
+        return java.util.regex.Pattern.compile(p+"|[未已无不](?:"+p+")|[01]\\d-[0-3]\\d [0-2]\\d:[0-5]\\d(?::[0-5]\\d)?"
+                +"|(?<!\\d)\\d{1,3}:[0-5]\\d:[0-5]\\d(?!\\d)|Lv\\.[123]|（\\d/\\d）");
     }
+    // Item names from the game's own recipe list, never what was recognised or typed.
+    private static final java.util.Set<String> ITEMS=java.util.concurrent.ConcurrentHashMap.newKeySet();
+    static void items(java.util.Collection<String> names){ITEMS.addAll(names);}
     static String safeRun(String text){
         if(text==null || text.isEmpty())return "";
         StringBuilder safe=new StringBuilder();
@@ -152,8 +196,15 @@ final class DebugStore {
             if(line.matches("[01][0-9]-[0-3][0-9] [0-2][0-9]:[0-5][0-9](:[0-5][0-9])?"))safe.append(line);
             else{
                 int before=safe.length();
-                java.util.regex.Matcher m=WORDS.matcher(line.substring(0,Math.min(line.length(),500)));
-                while(m.find())safe.append(m.group());
+                for(String part:line.substring(0,Math.min(line.length(),500)).split(" · ")){
+                    StringBuilder kept=new StringBuilder();
+                    if(ITEMS.contains(part.trim()))kept.append(part);
+                    else{
+                        java.util.regex.Matcher m=WORDS.matcher(part);
+                        while(m.find())kept.append(m.group());
+                    }
+                    if(kept.length()>0)safe.append(safe.length()>before?" · ":"").append(kept);
+                }
                 if(before==safe.length())safe.append("[内容已隐藏]");
             }
             safe.append('\n');

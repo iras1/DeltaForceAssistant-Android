@@ -480,7 +480,7 @@
     {
       "path": "maa/com/aliothmoon/maafw/remote/internal/WakeUnlockController.kt",
       "kind": "adapted",
-      "sha256": "c9deefbcf4bb76a1f258675c194756f397197c489d20befadb4bef91458c6f34",
+      "sha256": "05b1f73ae19f52b8f584f0437228160e2a9efb103c1ae8edb0ea5c1b979db313",
       "upstream": [
         {
           "path": "app/src/main/java/com/aliothmoon/maafw/remote/internal/WakeUnlockController.kt",
@@ -617,7 +617,7 @@
     {
       "path": "maa/com/aliothmoon/maafw/schedule/ScheduleRemoteTimer.java",
       "kind": "local",
-      "sha256": "56bafdd1e670595dfc71a43fb288ffc631458f9a9e961e586cbd8a01cc14959e",
+      "sha256": "decca2440d2775fc749e27a32262f31752daace331c46031c63dd631be026204",
       "upstream": []
     },
     {
@@ -663,7 +663,7 @@
     {
       "path": "maa/com/aliothmoon/maafw/service/RunForegroundService.kt",
       "kind": "adapted",
-      "sha256": "5a93df101fc58fdc8183360e2e7271a35c1c0d7636f17d2aa53cdad263afec5b",
+      "sha256": "7bf7a7f10ce29a6bbe2b70380bedab2e642469a9d472b3eb791c11c5e90de430",
       "upstream": [
         {
           "path": "app/src/main/java/com/aliothmoon/maafw/service/RunForegroundService.kt",

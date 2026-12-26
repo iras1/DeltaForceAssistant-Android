@@ -15,13 +15,10 @@
 
 ## 从仓库根目录运行
 
-先将 [MaaFramework 6.0.0 Android ARM64 压缩包](https://github.com/MaaXYZ/MaaFramework/releases/tag/v6.0.0) 放在下方 MaaArchive 指定的位置。文件名 MAA-android-aarch64-v6.0.0.zip，SHA-256 为 4135762ec087f90e672a1a22a063c9c9bf5d487b85183975d7d805b36bb3a86f。脚本校验后提取头文件和九个动态库，以 NDK 编译 libstation.so。引擎压缩包不随代码提交。
-
-先设置 JAVA_HOME 和 ANDROID_SDK_ROOT 指向本机工具目录。另安装 Android NDK r27d，将 ANDROID_NDK_HOME 指向该 NDK 根目录，以便编译 ARM64 工作进程。依赖缓存单独存放在仓库外。
+先设置 JAVA_HOME 和 ANDROID_SDK_ROOT 指向本机工具目录。另安装 Android NDK r27d，将 ANDROID_NDK_HOME 指向该 NDK 根目录，以便编译 ARM64 工作进程和文字识别接口。依赖缓存单独存放在仓库外。
 
 ```powershell
 $build = @{
-    MaaArchive = Join-Path $env:LOCALAPPDATA 'TeqinchuAssistant/deps/MAA-android-aarch64-v6.0.0.zip'
     Jdk = $env:JAVA_HOME
     Platform = Join-Path $env:ANDROID_SDK_ROOT 'platforms/android-35'
     BuildTools = Join-Path $env:ANDROID_SDK_ROOT 'build-tools/35.0.0'
@@ -31,35 +28,19 @@ $build = @{
 ./build.ps1 @build -Variant App -Offline
 ```
 
-第一次会按 [dependencies.json](../tools/dependencies.json) 下载并核对 7 份存档。Shizuku API 13.1.5 的 api、provider、shared、aidl 使用 .zip 缓存名，内容为原始 AAR。ort.aar 仅提供编译所需的 ONNX Runtime 1.20 C 接口头文件。旧版文字识别在 Maa 初始化后复用引擎自带的运行库，不打包第二套运行库或 Java 绑定。libsu 6.0.0 的 core、service 保持 AAR。离线时预置同名、同哈希的文件即可。哈希异常时先查来源，不要直接改锁定值。
+第一次会按 [dependencies.json](../tools/dependencies.json) 下载并核对 7 份存档。Shizuku API 13.1.5 的 api、provider、shared、aidl 使用 .zip 缓存名，内容为原始 AAR。ort.aar 提供 ONNX Runtime 1.20.0 的 C 接口头文件和 ARM64 运行库，不打包 Java 绑定。libsu 6.0.0 的 core、service 保持 AAR。离线时预置同名、同哈希的文件即可。哈希异常时先查来源，不要直接改锁定值。
 
 构建按 [assets.json](../tools/assets.json) 核对完整的 assets 目录，拒绝额外文件。变更资源时需复核来源、分发权和内容，再更新清单。额外加入两份根目录许可证、libsu 的 main.jar 和 ARM64 动态库，逐项核对包内哈希。输出在 build 下独立子目录中，终端最后打印路径。源文件、原生库及模型请保持原字节。临时编译文件在系统临时目录的 delta-apk-* 下。
 
 核对两个输出可以分别运行 `Get-FileHash -Algorithm SHA256 -LiteralPath $apk`。若整包不一致，先逐项比较 ZIP 内的 classes.dex、resources.arsc、清单、动态库和资源。更换编译器、资源或签名后不可沿用旧校验值。当前构建可能提示使用过时 API 或 D8 局部变量调试信息不完整，应以退出码和产物复核结果为准。
 
-## 1.4.0 识别与配方资源
+## 脚本、识别与配方更新
 
 默认构建仅使用内置资源。联网版本需要在构建时指定资源公钥和至少一个来源。双渠道配置、离线制包、版本兼容及目录布局见[资源更新说明](RECOGNITION.md)。资源签名与 APK 签名各自独立。
 
-## 1.3.1 原生库瘦身
-
-默认使用 Slim。Windows x64 的 NDK r27d 提供 llvm-strip.exe，默认与 clang.exe 同目录，也可用 `-LlvmStripPath` 指定。构建脚本在临时目录处理 MaaFramework、MaaUtils、MaaControlUnit、MaaCustomControlUnit 和 libc++_shared 五个库，核对工具及[处理前后哈希](../tools/native-size.json)。OpenCV、OCR、桥接库和启动器保持原样。全部 11 个库沿用原加载方式。调试时可用 `-NativeSize Original` 保留原始符号。
-
-用同一变体、相同依赖及独立输出目录比较两个未签名包。以下示例需 Python 3.10 或以上，无第三方模块。脚本校验运行段、动态符号、依赖关系、页对齐以及其他条目是否一致。反例只在内存中构造。
-
-```powershell
-$pair = Join-Path $env:TEMP ('native-size-' + [guid]::NewGuid())
-./build.ps1 @build -Variant App -Offline -NativeSize Original -OutputDirectory "$pair/original"
-./build.ps1 @build -Variant App -Offline -OutputDirectory "$pair/slim"
-$before = "$pair/original/collector-arm64-v8a-unsigned.apk"
-$after = "$pair/slim/collector-arm64-v8a-unsigned.apk"
-python -B tests/size_elf.py $before $after Slim
-python -B tests/size_elf_negative.py $before $after
-```
-
 ## 运行层和业务回归
 
-主机测试使用模拟 Android 环境和合成数据。单独准备 org.json:json:20240303 的 JAR（SHA-256 为 `3CF6CD6892E32E2B4C1C39E0F52F5248A2F5B37646FDFBB79A66B46B618414ED`），用于验证配方、队列、弹药迁移和收益计算。测试不会安装应用或发送网络通知。离线入口运行 13 组测试，包含权限与交易恢复、双屏、命令超时、特权连接、调度、诊断、音量和业务控制器。
+主机测试使用模拟 Android 环境和合成数据。单独准备 org.json:json:20240303 的 JAR（SHA-256 为 `3CF6CD6892E32E2B4C1C39E0F52F5248A2F5B37646FDFBB79A66B46B618414ED`），用于验证配方、队列、弹药迁移和收益计算。测试不会安装应用或发送网络通知。离线入口运行 14 组测试，包含权限与交易恢复、双屏、命令超时、特权连接、调度、诊断、音量和业务控制器。
 
 ```powershell
 $test = @{

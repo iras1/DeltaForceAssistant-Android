@@ -26,6 +26,7 @@
             static boolean ready(SharedPreferences p){return true;}
             static long allowed(SharedPreferences p,long now){return TaskPlan.schedule.next(now);}
             static Next next(Context c,String id){
+                if(TaskPlan.schedule.resume==Long.MAX_VALUE)return null;
                 Next n=new Next();n.id="two";n.time=TaskPlan.schedule.resume;
                 return n;
             }
@@ -83,12 +84,22 @@
             for(boolean nativeMode:new boolean[]{true,false}){
                 RecordContext c=setup(nativeMode);
                 PatrolAlarmReceiver.Pass old=arm(c,2000L,false);
+                int[] stopped={0};
+                Runnable finish=()->stopped[0]++;
+                check(PatrolAlarmReceiver.retainWaitService(c,old,finish));
+                check(!PatrolAlarmReceiver.retainWaitService(c,old,finish));
                 Intent stale=PendingIntent.current.intent;
                 check(!PatrolAlarmReceiver.claim(c,old));
                 System.wall+=60_000L; // Changing the wall clock never brings an elapsed trigger forward.
                 receiver.onReceive(c,stale);
                 check(PatrolWake.wakes==0 && starts==0 && PatrolAlarmReceiver.pending(c).remaining()==2000L);
+                check(stopped[0]==0);
                 PatrolAlarmReceiver.cancel(c);
+                int unowned=PatrolService.unowned;
+                PatrolAlarmReceiver.releaseWaitService();
+                // Without a retained lease, as in a recreated process, the leftover service is still stopped.
+                check(PatrolService.unowned==unowned+1);
+                check(stopped[0]==1 && !PatrolAlarmReceiver.retainWaitService(c,old,finish));
                 check(!PatrolAlarmReceiver.recorded(c) && PendingIntent.current==null);
                 SystemClock.t+=2000L;
                 receiver.onReceive(c,stale);
@@ -107,30 +118,70 @@
                 check(starts==1 && PatrolAlarmReceiver.pending(c)==null);
                 PatrolAlarmReceiver.cancel(c);
 
+                // A forced stop drops the alarm. The guard brings the same pass back, once and never early.
+                c=setup(nativeMode);due=arm(c,1_000L,false);
+                check(due.token.equals(WakeGuard.token));
+                PendingIntent.current=null;
+                PatrolAlarmReceiver.redeliver(c,due.token);
+                check(starts==0 && PendingIntent.current!=null && due.token.equals(WakeGuard.token));
+                SystemClock.t+=1_000L;
+                PendingIntent.current=null;
+                PatrolAlarmReceiver.redeliver(c,"stale");
+                check(starts==0 && PendingIntent.current==null);
+                PatrolAlarmReceiver.redeliver(c,due.token);
+                check(starts==1 && PatrolWake.wakes==1 && WakeGuard.token==null);
+                PatrolAlarmReceiver.redeliver(c,due.token);
+                receiver.onReceive(c,PendingIntent.current.intent);
+                check(starts==1 && PatrolWake.wakes==1);
+                check(PatrolAlarmReceiver.claim(c,due));
+                PatrolAlarmReceiver.redeliver(c,due.token);
+                check(starts==1);
+                PatrolAlarmReceiver.cancel(c);
+                c=setup(nativeMode);due=arm(c,0,false);
+                PatrolAlarmReceiver.cancel(c);
+                check(WakeGuard.token==null);
+                PatrolAlarmReceiver.redeliver(c,due.token);
+                check(starts==0 && PatrolWake.wakes==0 && PendingIntent.current==null);
+
+                c=setup(nativeMode);arm(c,0,false);
+                Profiles.current(c).putString("entry","changed");
+                unowned=PatrolService.unowned;
+                receiver.onReceive(c,PendingIntent.current.intent);
+                check(!PatrolAlarmReceiver.recorded(c) && starts==0 && PatrolService.unowned==unowned+1);
+
                 c=setup(nativeMode);arm(c,0,false);warm=true;
                 receiver.onReceive(c,PendingIntent.current.intent);
                 check(deliveries==1 && starts==0 && PatrolWake.wakes==0);
                 PatrolAlarmReceiver.cancel(c);
 
                 c=setup(nativeMode);old=arm(c,0,true);
+                check(PatrolAlarmReceiver.retainWaitService(c,old,finish));
                 TaskPlan.schedule.resume=System.wall+60_000L;
+                int moved=PatrolService.rescheduled;
                 receiver.onReceive(c,PendingIntent.current.intent);
                 due=PatrolAlarmReceiver.pending(c);
                 check(!due.token.equals(old.token) && due.deferred && due.remaining()==60_000L);
+                check(PatrolService.rescheduled==moved+1);
+                check(stopped[0]==1);
                 check(PatrolWake.wakes==0 && starts==0);
                 PatrolAlarmReceiver.cancel(c);
 
                 c=setup(nativeMode);arm(c,0,true);
+                check(stopped[0]==2);
+                check(PatrolAlarmReceiver.retainWaitService(c,PatrolAlarmReceiver.pending(c),finish));
                 Profiles.index(c).putBoolean("running",true);
                 TaskPlan.schedule.resume=System.wall+120_000L;
                 receiver.onReceive(c,PendingIntent.current.intent);
                 due=PatrolAlarmReceiver.pending(c);
                 check(due!=null && due.deferred && "second".equals(due.entry) && due.remaining()==120_000L);
+                check(stopped[0]==2);
+                PatrolAlarmReceiver.releaseWaitService();
                 check(PatrolWake.wakes==0 && starts==0);
                 PatrolAlarmReceiver.cancel(c);
 
                 for(int change=0;change<6;change++){
-                    c=setup(nativeMode);arm(c,0,false);
+                    c=setup(nativeMode);old=arm(c,0,false);
+                    check(stopped[0]==3+change && PatrolAlarmReceiver.retainWaitService(c,old,finish));
                     switch(change){
                         case 0:Profiles.current(c).putString("entry","changed");break;
                         case 1:Profiles.current(c).putInt("mode",2);break;
@@ -140,11 +191,27 @@
                         case 5:PendingIntent.current=null;break;
                     }
                     check(PatrolAlarmReceiver.pending(c)==null && !PatrolAlarmReceiver.recorded(c));
+                    check(stopped[0]==4+change);
                     String[] why={"游戏入口","任务模式","分身","屏幕模式","重启","系统预约"};
                     check(Profiles.current(c).getString(PatrolAlarmReceiver.INTERRUPTION,"").contains(why[change]));
                     check(starts==0 && PatrolWake.wakes==0);
                 }
+                for(boolean rotation:new boolean[]{true,false}){
+                    c=setup(nativeMode);
+                    int before=stopped[0];
+                    check(PatrolAlarmReceiver.retainWaitService(c,arm(c,0,true),finish));
+                    Profiles.index(c).putBoolean("running",rotation);
+                    TaskPlan.schedule.resume=Long.MAX_VALUE;
+                    receiver.onReceive(c,PendingIntent.current.intent);
+                    check(!PatrolAlarmReceiver.recorded(c) && stopped[0]==before+1);
+                    PatrolAlarmReceiver.Pass test=PatrolAlarmReceiver.createAt(c,"first",System.wall+1000,true,false,false,false);
+                    check(!PatrolAlarmReceiver.retainWaitService(c,test,finish));
+                    PatrolAlarmReceiver.cancel(c);
+                    check(stopped[0]==before+1);
+                }
             }
             java.lang.System.out.println("PASS production records both modes, cancel/replace, elapsed/wall, warm/cold, one claim, exclusions, rotation, entry/mode/profile/display/boot/force-stop invalidation");
+            java.lang.System.out.println("PASS guard redelivery both modes: after forced stop, early, stale, duplicate, claimed, cancelled");
+            java.lang.System.out.println("PASS detached foreground service both modes, release once, stale ticket, exclusion, rotation and six invalidations");
         }
     }

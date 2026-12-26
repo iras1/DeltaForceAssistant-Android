@@ -18,10 +18,12 @@ final class CraftTaskHost implements CraftSettings.Catalog,PaymentCheck.Editor {
         return new CraftSettings(task.prefs,task,task);
     }
     public Iterable<String> ranked(int station){
-        if(app.market==null || !app.market.usable(prices)){
-            app.progress("收益快照不可用，跳过最高时薪候选");
+        if(prices==null){
+            app.progress("还没有行情数据，暂时无法按最高时薪选配方");
             return Collections.emptyList();
         }
+        // An older ranking still beats an idle station. The game shows the actual price.
+        if(app.market==null || !app.market.usable(prices))app.progress("行情未能更新，按上次行情选配方");
         return prices.value.candidates(station,StationLevel.current(prefs,station));
     }
     public boolean allowed(int station,String recipe){

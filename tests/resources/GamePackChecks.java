@@ -62,6 +62,6 @@ public final class GamePackChecks {
             check(!restarted.status().state.active.game.season.recipes.get(0).isEmpty());
             check(restarted.control(BUILTIN) && restarted.status().state.active.game==GameData.BUILTIN);
         }
-        System.out.println("PASS v2 signed fixture "+n+" checks incl 19 invalid signed overlays, R2 -> GitHub, restart, leases, rollback");
+        System.out.println("PASS signed fixture "+n+" checks incl 19 invalid signed overlays, R2 -> GitHub, restart, leases, rollback");
     }
 }
